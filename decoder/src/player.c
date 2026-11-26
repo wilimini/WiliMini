@@ -603,7 +603,7 @@ static int receive_frames(AVCodecContext *codec, AVFrame *frame,
         if (*output_count == WARMUP_FRAMES) source_memory("decode");
         av_frame_unref(frame);
         if (*output_count == WARMUP_FRAMES) {
-            if (video_output_finish() < 0) return -1;
+            if (profile_requested && video_output_finish() < 0) return -1;
             memset(psp_profile_stages, 0, sizeof(psp_profile_stages));
             psp_profile_enabled = profile_requested;
             *measure_start = tick_us();

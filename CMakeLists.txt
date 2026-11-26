@@ -28,7 +28,7 @@ option(BILI_DEVICE_PLAYBACK_CPU_RENDER "Diagnostic SC-only H.264 reconstruction 
 option(BILI_PPSSPP_SCE_MPEG "Use the legacy PPSSPP sceMpeg backend instead of native ME" OFF)
 option(BILI_MEMORY_PROFILE "Log large libc allocations for memory diagnostics" OFF)
 option(BILI_NETWORK_DIAGNOSTICS "Log redacted HTTP connection counts and timings" OFF)
-set(BILI_SKIP_FRAME "8" CACHE STRING "H.264 skip_frame AVDiscard value (8=NONREF, 0=DEFAULT)")
+set(BILI_SKIP_FRAME "0" CACHE STRING "H.264 skip_frame AVDiscard value (0=DEFAULT, 8=NONREF)")
 # The ME pipeline only takes frames without deblocking; other values send
 # deblocked frames back to SC reconstruction.
 set(BILI_SKIP_LOOP_FILTER "48" CACHE STRING "H.264 skip_loop_filter AVDiscard value (48=ALL, 0=DEFAULT)")

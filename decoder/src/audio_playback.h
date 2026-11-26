@@ -87,7 +87,49 @@ static int audio_convert(const AVFrame *frame)
         if (count > (unsigned)(frame->nb_samples - i)) count = frame->nb_samples - i;
         int16_t *dst = audio.pcm[audio.produced % AUDIO_BLOCKS] + audio.fill * 2;
         uint64_t start = sceKernelGetSystemTimeWide();
-        for (unsigned j = 0; j < count; ++j) {
+        unsigned j = 0;
+        if (frame->format == AV_SAMPLE_FMT_FLTP && audio.channels == 2) {
+            const float *src_l = (const float *)frame->extended_data[0] + i;
+            const float *src_r = (const float *)frame->extended_data[1] + i;
+            if ((((uintptr_t)src_l | (uintptr_t)src_r) & 15u) == 0 && count >= 4) {
+                static const float vfpu_max4[4] __attribute__((aligned(16))) = {
+                    32767.0f / 32768.0f, 32767.0f / 32768.0f,
+                    32767.0f / 32768.0f, 32767.0f / 32768.0f
+                };
+                static const float vfpu_min4[4] __attribute__((aligned(16))) = {
+                    -1.0f, -1.0f, -1.0f, -1.0f
+                };
+                int32_t out_l[4] __attribute__((aligned(16)));
+                int32_t out_r[4] __attribute__((aligned(16)));
+                __asm__ volatile(
+                    "lv.q C200, 0(%0)\n\t"
+                    "lv.q C210, 0(%1)\n\t"
+                    :: "r"(vfpu_max4), "r"(vfpu_min4));
+                uint32_t *d32 = (uint32_t *)dst;
+                for (; j + 4 <= count; j += 4) {
+                    __asm__ volatile(
+                        "lv.q    C000, 0(%[sl])\n\t"
+                        "lv.q    C010, 0(%[sr])\n\t"
+                        "vmin.q  C000, C000, C200\n\t"
+                        "vmin.q  C010, C010, C200\n\t"
+                        "vmax.q  C000, C000, C210\n\t"
+                        "vmax.q  C010, C010, C210\n\t"
+                        "vf2in.q C000, C000, 15\n\t"
+                        "vf2in.q C010, C010, 15\n\t"
+                        "sv.q    C000, 0(%[ol])\n\t"
+                        "sv.q    C010, 0(%[or])\n\t"
+                        :
+                        : [sl] "r"(src_l + j), [sr] "r"(src_r + j),
+                          [ol] "r"(out_l), [or] "r"(out_r)
+                        : "memory");
+                    d32[j + 0] = ((uint32_t)out_l[0] & 0xffffu) | ((uint32_t)out_r[0] << 16);
+                    d32[j + 1] = ((uint32_t)out_l[1] & 0xffffu) | ((uint32_t)out_r[1] << 16);
+                    d32[j + 2] = ((uint32_t)out_l[2] & 0xffffu) | ((uint32_t)out_r[2] << 16);
+                    d32[j + 3] = ((uint32_t)out_l[3] & 0xffffu) | ((uint32_t)out_r[3] << 16);
+                }
+            }
+        }
+        for (; j < count; ++j) {
             for (unsigned ch = 0; ch < 2; ++ch) {
                 const unsigned source_ch = audio.channels == 1 ? 0 : ch;
                 int sample;
@@ -187,9 +229,8 @@ static int audio_output_thread(SceSize size, void *arg)
         if (!audio.eof && buffered < audio.min_buffer_blocks) audio.min_buffer_blocks = buffered;
         before = sceKernelGetSystemTimeWide();
         if (!audio.first_output_us) audio.first_output_us = before;
-        int16_t *dma = audio.dma_pcm[audio.blocks % 4];
-        memcpy(dma, audio.pcm[slot], sizeof(audio.dma_pcm[0]));
-        sceKernelDcacheWritebackRange(dma, sizeof(audio.dma_pcm[0]));
+        int16_t *dma = audio.pcm[slot];
+        sceKernelDcacheWritebackRange(dma, sizeof(audio.pcm[0]));
         int ret = sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, dma);
         if (ret < 0) { audio.error = ret; break; }
         uint64_t returned = sceKernelGetSystemTimeWide();
@@ -249,7 +290,7 @@ static int audio_start_workers(const char *run_path)
 {
     int ret;
     (void)run_path;
-    audio.space = sceKernelCreateSema("pcm_space", 0, AUDIO_BLOCKS, AUDIO_BLOCKS, NULL);
+    audio.space = sceKernelCreateSema("pcm_space", 0, AUDIO_BLOCKS - 4, AUDIO_BLOCKS - 4, NULL);
     audio.ready = sceKernelCreateSema("pcm_ready", 0, 0, AUDIO_BLOCKS + 1, NULL);
     audio.go = sceKernelCreateSema("pcm_start", 0, 0, 1, NULL);
     if (audio.space < 0 || audio.ready < 0 || audio.go < 0) return -101;

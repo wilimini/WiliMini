@@ -159,43 +159,57 @@ static inline uint32_t mefp_luma_mix4_1d(uint32_t a, uint32_t b, unsigned frac)
     return (lo & mask) | ((hi & mask) << 8);
 }
 
-static __attribute__((noinline)) void mefp_luma_bilin(
+static __attribute__((noinline, optimize("O2"))) void mefp_luma_bilin(
     uint8_t *d, const uint8_t *s, ptrdiff_t st,
     int w, int h, unsigned fx, unsigned fy, int is_avg)
 {
     if (fx && fy) {
         unsigned wa = (4u - fx) * (4u - fy), wb = fx * (4u - fy),
                  wc = (4u - fx) * fy, wd = fx * fy;
+        uint32_t top[4], topn[4];
+        const int words = w >> 2;
+        uint32_t t0 = mefp_ulw(s);
+        for (int i = 0; i < words; ++i) {
+            uint32_t tn = (i + 1 < words) ? mefp_ulw(s + (i + 1) * 4) : (uint32_t)s[w];
+            top[i] = t0;
+            topn[i] = (t0 >> 8) | (tn << 24);
+            t0 = tn;
+        }
+        s += st;
         for (int row = 0; row < h; ++row) {
-            uint32_t t0 = mefp_ulw(s);
-            uint32_t b0 = mefp_ulw(s + st);
-            for (int col = 0; col < w; col += 4) {
-                uint32_t tnext = (col + 4 < w) ? mefp_ulw(s + col + 4) : (uint32_t)s[col + 4];
-                uint32_t bnext = (col + 4 < w) ? mefp_ulw(s + st + col + 4) : (uint32_t)s[st + col + 4];
-                uint32_t t0n = (t0 >> 8) | (tnext << 24);
-                uint32_t b0n = (b0 >> 8) | (bnext << 24);
-                meq_store4(d + col, mefp_luma_mix4_bilin(t0, t0n, b0, b0n, wa, wb, wc, wd), is_avg);
-                t0 = tnext; b0 = bnext;
+            uint32_t b0 = mefp_ulw(s);
+            for (int i = 0; i < words; ++i) {
+                uint32_t bn = (i + 1 < words) ? mefp_ulw(s + (i + 1) * 4) : (uint32_t)s[w];
+                uint32_t b0n = (b0 >> 8) | (bn << 24);
+                meq_store4(d + i * 4, mefp_luma_mix4_bilin(top[i], topn[i], b0, b0n, wa, wb, wc, wd), is_avg);
+                top[i] = b0;
+                topn[i] = b0n;
+                b0 = bn;
             }
             d += st; s += st;
         }
     } else if (fx) {
+        const int words = w >> 2;
         for (int row = 0; row < h; ++row) {
             uint32_t a0 = mefp_ulw(s);
-            for (int col = 0; col < w; col += 4) {
-                uint32_t anext = (col + 4 < w) ? mefp_ulw(s + col + 4) : (uint32_t)s[col + 4];
-                uint32_t b0 = (a0 >> 8) | (anext << 24);
-                meq_store4(d + col, mefp_luma_mix4_1d(a0, b0, fx), is_avg);
-                a0 = anext;
+            for (int i = 0; i < words; ++i) {
+                uint32_t an = (i + 1 < words) ? mefp_ulw(s + (i + 1) * 4) : (uint32_t)s[w];
+                uint32_t b0 = (a0 >> 8) | (an << 24);
+                meq_store4(d + i * 4, mefp_luma_mix4_1d(a0, b0, fx), is_avg);
+                a0 = an;
             }
             d += st; s += st;
         }
     } else {
+        const int words = w >> 2;
+        uint32_t top[4];
+        for (int i = 0; i < words; ++i) top[i] = mefp_ulw(s + i * 4);
+        s += st;
         for (int row = 0; row < h; ++row) {
-            for (int col = 0; col < w; col += 4) {
-                uint32_t t0 = mefp_ulw(s + col);
-                uint32_t b0 = mefp_ulw(s + st + col);
-                meq_store4(d + col, mefp_luma_mix4_1d(t0, b0, fy), is_avg);
+            for (int i = 0; i < words; ++i) {
+                uint32_t b0 = mefp_ulw(s + i * 4);
+                meq_store4(d + i * 4, mefp_luma_mix4_1d(top[i], b0, fy), is_avg);
+                top[i] = b0;
             }
             d += st; s += st;
         }
@@ -371,7 +385,7 @@ static void mefp_emulated_edge_mc(uint8_t *buf, const uint8_t *src,
     }
 }
 
-/* Exact 8-bit H.264 4x4 IDCT add (matches FFmpeg h264idct_template.c, zero VFPU) */
+/* Exact 8-bit H.264 4x4 IDCT add with 32-bit aligned lw/sw row updates. */
 static void mefp_idct4_add(uint8_t *dst, int16_t *block, int stride)
 {
     block[0] += 32;
@@ -385,16 +399,31 @@ static void mefp_idct4_add(uint8_t *dst, int16_t *block, int stride)
         block[i + 8]  = (int16_t)(z1 - z2);
         block[i + 12] = (int16_t)(z0 - z3);
     }
+    int r0[4], r1[4], r2[4], r3[4];
     for (int i = 0; i < 4; ++i) {
         const unsigned z0 = block[0 + 4 * i] + (unsigned)block[2 + 4 * i];
         const unsigned z1 = block[0 + 4 * i] - (unsigned)block[2 + 4 * i];
         const unsigned z2 = (block[1 + 4 * i] >> 1) - (unsigned)block[3 + 4 * i];
         const unsigned z3 = block[1 + 4 * i] + (unsigned)(block[3 + 4 * i] >> 1);
-        dst[i + 0 * stride] = mefp_clip_u8(dst[i + 0 * stride] + ((int)(z0 + z3) >> 6));
-        dst[i + 1 * stride] = mefp_clip_u8(dst[i + 1 * stride] + ((int)(z1 + z2) >> 6));
-        dst[i + 2 * stride] = mefp_clip_u8(dst[i + 2 * stride] + ((int)(z1 - z2) >> 6));
-        dst[i + 3 * stride] = mefp_clip_u8(dst[i + 3 * stride] + ((int)(z0 - z3) >> 6));
+        r0[i] = (int)(z0 + z3) >> 6;
+        r1[i] = (int)(z1 + z2) >> 6;
+        r2[i] = (int)(z1 - z2) >> 6;
+        r3[i] = (int)(z0 - z3) >> 6;
     }
+#define MEFP_IDCT4_ROW(D, R) do { \
+    uint32_t w; \
+    __asm__ volatile("lw %0, 0(%1)" : "=r"(w) : "r"(D) : "memory"); \
+    uint32_t out = (uint32_t)meq_clip_u8((int)(w & 0xffu) + (R)[0]) | \
+                   ((uint32_t)meq_clip_u8((int)((w >> 8) & 0xffu) + (R)[1]) << 8) | \
+                   ((uint32_t)meq_clip_u8((int)((w >> 16) & 0xffu) + (R)[2]) << 16) | \
+                   ((uint32_t)meq_clip_u8((int)(w >> 24) + (R)[3]) << 24); \
+    __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(D) : "memory"); \
+} while (0)
+    MEFP_IDCT4_ROW(dst,              r0);
+    MEFP_IDCT4_ROW(dst + stride,     r1);
+    MEFP_IDCT4_ROW(dst + 2 * stride, r2);
+    MEFP_IDCT4_ROW(dst + 3 * stride, r3);
+#undef MEFP_IDCT4_ROW
 }
 
 static void mefp_idct4_dc_add(uint8_t *dst, int16_t dc_raw, int stride)
@@ -418,19 +447,26 @@ static void mefp_idct8_add(uint8_t *dst, int16_t *block, int stride)
 {
     block[0] += 32;
     for (int i = 0; i < 8; ++i) {
-        const unsigned a0 = block[i + 0 * 8] + (unsigned)block[i + 4 * 8];
-        const unsigned a2 = block[i + 0 * 8] - (unsigned)block[i + 4 * 8];
-        const unsigned a4 = (block[i + 2 * 8] >> 1) - (unsigned)block[i + 6 * 8];
-        const unsigned a6 = (block[i + 6 * 8] >> 1) + (unsigned)block[i + 2 * 8];
+        const int16_t c0 = block[i + 0 * 8], c1 = block[i + 1 * 8];
+        const int16_t c2 = block[i + 2 * 8], c3 = block[i + 3 * 8];
+        const int16_t c4 = block[i + 4 * 8], c5 = block[i + 5 * 8];
+        const int16_t c6 = block[i + 6 * 8], c7 = block[i + 7 * 8];
+        if (!(c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7))
+            continue;
+
+        const unsigned a0 = c0 + (unsigned)c4;
+        const unsigned a2 = c0 - (unsigned)c4;
+        const unsigned a4 = (c2 >> 1) - (unsigned)c6;
+        const unsigned a6 = (c6 >> 1) + (unsigned)c2;
         const unsigned b0 = a0 + a6;
         const unsigned b2 = a2 + a4;
         const unsigned b4 = a2 - a4;
         const unsigned b6 = a0 - a6;
 
-        const int a1 = -block[i + 3 * 8] + (unsigned)block[i + 5 * 8] - block[i + 7 * 8] - (block[i + 7 * 8] >> 1);
-        const int a3 =  block[i + 1 * 8] + (unsigned)block[i + 7 * 8] - block[i + 3 * 8] - (block[i + 3 * 8] >> 1);
-        const int a5 = -block[i + 1 * 8] + (unsigned)block[i + 7 * 8] + block[i + 5 * 8] + (block[i + 5 * 8] >> 1);
-        const int a7 =  block[i + 3 * 8] + (unsigned)block[i + 5 * 8] + block[i + 1 * 8] + (block[i + 1 * 8] >> 1);
+        const int a1 = -c3 + (unsigned)c5 - c7 - (c7 >> 1);
+        const int a3 =  c1 + (unsigned)c7 - c3 - (c3 >> 1);
+        const int a5 = -c1 + (unsigned)c7 + c5 + (c5 >> 1);
+        const int a7 =  c3 + (unsigned)c5 + c1 + (c1 >> 1);
 
         const int b1 = (a7 >> 2) + (unsigned)a1;
         const int b3 = (unsigned)a3 + (a5 >> 2);
@@ -575,7 +611,6 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
     const int pad_r = use_bilin ? ((mx & 3) ? 1 : 0) : ((mx & 3) ? 3 : 0);
     const int pad_t = use_bilin ? 0 : ((my & 3) ? 2 : 0);
     const int pad_b = use_bilin ? ((my & 3) ? 1 : 0) : ((my & 3) ? 3 : 0);
-    int emu_y = 0;
 
     if (full_mx - pad_l < 0 ||
         full_my - pad_t < 0 ||
@@ -588,7 +623,6 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
                               ew, eh, full_mx - pad_l, full_my - pad_t,
                               pic_width, pic_height);
         src_y = emu_buf + pad_l + pad_t * linesize;
-        emu_y = 1;
     }
 
     if (use_bilin) {
@@ -603,8 +637,10 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
             qfn(dest_y + delta, src_y + delta, linesize);
     }
 
-    const int cmx = mx >> 3;
-    const int cmy = my >> 3;
+    const int cmx = s->is_nonref ? ((mx + 4) >> 3) : (mx >> 3);
+    const int cmy = s->is_nonref ? ((my + 4) >> 3) : (my >> 3);
+    const int cfx = s->is_nonref ? 0 : (mx & 7);
+    const int cfy = s->is_nonref ? 0 : (my & 7);
     const uint8_t *src_cb = ref_cb + cmx + cmy * uvlinesize;
     const uint8_t *src_cr = ref_cr + cmx + cmy * uvlinesize;
 
@@ -615,9 +651,9 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
 
     const int cw = bw >> 1;
     const int ch = height >> 1;
-    const int cx_extra = (mx & 7) ? 1 : 0;
-    const int cy_extra = (my & 7) ? 1 : 0;
-    const int emu_c = emu_y ||
+    const int cx_extra = cfx ? 1 : 0;
+    const int cy_extra = cfy ? 1 : 0;
+    const int emu_c =
         cmx < 0 || cmy < 0 ||
         cmx + cw + cx_extra > (pic_width >> 1) ||
         cmy + ch + cy_extra > (pic_height >> 1);
@@ -627,7 +663,7 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
                               pic_width >> 1, pic_height >> 1);
         src_cb = emu_buf;
     }
-    cfn(dest_cb, src_cb, uvlinesize, ch, mx & 7, my & 7);
+    cfn(dest_cb, src_cb, uvlinesize, ch, cfx, cfy);
 
     if (emu_c) {
         mefp_emulated_edge_mc(emu_buf, src_cr, uvlinesize, uvlinesize,
@@ -635,7 +671,7 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
                               pic_width >> 1, pic_height >> 1);
         src_cr = emu_buf;
     }
-    cfn(dest_cr, src_cr, uvlinesize, ch, mx & 7, my & 7);
+    cfn(dest_cr, src_cr, uvlinesize, ch, cfx, cfy);
 }
 
 static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
@@ -672,6 +708,23 @@ static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
     const int y_full = pt->y_off + 8 * mb->mb_y;
     const int list0  = pt->dir_mask & 1;
     const int list1  = (pt->dir_mask >> 1) & 1;
+
+    /* Zero-drift fast path for non-reference B-frames: for unweighted or
+     * implicit-weighted bipred, use the single closer reference list instead
+     * of running two full MC passes + biweight. Explicit weighted prediction
+     * (use_weight == 1, fades) stays exact. */
+    if (s->is_nonref && list0 && list1 && sl->use_weight != 1) {
+        int list = 0;
+        if (sl->use_weight == 2 &&
+            sl->implicit_weight[pt->ref0][pt->ref1][mb->mb_y & 1] < 32) {
+            list = 1;
+        }
+        int refn = list ? pt->ref1 : pt->ref0;
+        me_mc_dir_part(dsp, s, sl, list, refn, pt->mv[list][0], pt->mv[list][1],
+                       square, height, delta, dest_y, dest_cb, dest_cr,
+                       x_full, y_full, qidx, cidx, 0, emu_buf);
+        return;
+    }
 
     const int weighted =
         (sl->use_weight == 1) ||
@@ -988,18 +1041,11 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         unsigned op = ucmd->op;
         MefpFrameSlot *slot_ptr = ucmd->slot;
         if (op == MEFP_OP_RECON) {
-            uint32_t t0 = *(volatile uint32_t *)0xBC600000u;
             MefpFrameSlot *slot = (MefpFrameSlot *)((uintptr_t)slot_ptr | 0x80000000u);
             me_reconstruct_frame(dsp, slot, q);
             /* Publish the reconstructed planes before `completed` advances:
              * the GE presenter and SC may read them right after. */
             meCoreDcacheWritebackInvalidateAll();
-            uint32_t dt = *(volatile uint32_t *)0xBC600000u - t0;
-            uint32_t prev_lo = q->me_busy_ticks_lo;
-            uint32_t new_lo = prev_lo + dt;
-            if (new_lo < prev_lo) q->me_busy_ticks_hi += 1u;
-            q->me_busy_ticks_lo = new_lo;
-            if (dt > q->me_max_frame_ticks) q->me_max_frame_ticks = dt;
         }
         __asm__ volatile("sync" ::: "memory");
         q->completed = ++done;

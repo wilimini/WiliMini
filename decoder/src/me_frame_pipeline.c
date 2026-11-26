@@ -88,13 +88,18 @@ static int mefp_wait_seq(uint32_t seq)
         return 0;
     }
     unsigned t0 = sceKernelGetSystemTimeLow();
+    for (int spin = 0; spin < 64; ++spin) {
+        if ((int)(mefp_sc_ctrl()->completed - seq) >= 0) goto done_wait;
+        __asm__ volatile("nop; nop; nop; nop; nop; nop; nop; nop");
+    }
     while ((int)(mefp_sc_ctrl()->completed - seq) < 0) {
         if (sceKernelGetSystemTimeLow() - t0 > MEFP_WAIT_TIMEOUT) {
             mefp_stat_error = -211;
             return mefp_stat_error;
         }
-        sceKernelDelayThread(250);
+        sceKernelDelayThread(200);
     }
+done_wait:
     mefp_stat_wait_us += sceKernelGetSystemTimeLow() - t0;
     if (mefp_sc_ctrl()->error) {
         mefp_stat_error = mefp_sc_ctrl()->error;
@@ -484,11 +489,17 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
     const int mb_xy   = sl->mb_xy;
     const int mb_type = h->cur_pic.mb_type[mb_xy];
 
-    if (s->mb_count >= MEFP_MAX_MBS ||
-        s->intra4_count + 16 > MEFP_MAX_MBS * 16 ||
-        mefp_ensure_pools(s, 16, 384) < 0) {
-        mefp_stat_error = AVERROR(ENOMEM);
-        return 0;
+    if (__builtin_expect(
+            s->mb_count >= MEFP_MAX_MBS ||
+            s->intra4_count + 16 > MEFP_MAX_MBS * 16 ||
+            s->mc_count + 16 > s->mc_cap ||
+            s->coeff_count + 384 > s->coeff_cap, 0)) {
+        if (s->mb_count >= MEFP_MAX_MBS ||
+            s->intra4_count + 16 > MEFP_MAX_MBS * 16 ||
+            mefp_ensure_pools(s, 16, 384) < 0) {
+            mefp_stat_error = AVERROR(ENOMEM);
+            return 0;
+        }
     }
 
     h->list_counts[mb_xy] = (uint8_t)sl->list_count;

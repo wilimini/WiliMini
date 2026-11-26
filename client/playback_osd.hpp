@@ -61,7 +61,7 @@ private:
     int subtitleTrack_ = -1, subtitleCue_ = -1;
     void cacheSubtitles(const std::vector<SubtitleTrack>& tracks);
     void drawSubtitles(const PspVideoStatus& status);
-    unsigned count_ = 0, page_ = 1;
+    unsigned count_ = 0, page_ = 1, cleanPage_ = 2;
     uint64_t lastDraw_ = 0;
     bool haveFrame_ = false;
     GeYuvRenderer yuv_;
