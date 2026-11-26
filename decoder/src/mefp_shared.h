@@ -13,7 +13,7 @@
 #include "h264dec.h"
 
 #define MEFP_RING_DEPTH     8
-#define MEFP_FRAME_SLOTS    2
+#define MEFP_FRAME_SLOTS    4
 #define MEFP_MAX_MBS        1680
 #define MEFP_MAX_SLICES     8
 #define MEFP_INIT_MC_PARTS  2048
@@ -99,6 +99,7 @@ typedef struct __attribute__((aligned(64))) {
     int      uvlinesize;
     int      mb_width;
     int      mb_height;
+    int      is_nonref;
     int      block_offset[48];
     unsigned mb_count;
     unsigned slice_count;
@@ -133,7 +134,10 @@ typedef struct __attribute__((aligned(64))) {
     volatile int      error;
     volatile unsigned me_intra_mbs;
     volatile unsigned me_inter_mbs;
-    unsigned          consumer_pad[10];
+    volatile unsigned me_busy_ticks_lo;
+    volatile unsigned me_busy_ticks_hi;
+    volatile unsigned me_max_frame_ticks;
+    unsigned          consumer_pad[7];
     /* Cache line 2+: command ring */
     MefpCmd           cmds[MEFP_RING_DEPTH];
 } MefpRing;

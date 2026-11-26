@@ -1,6 +1,18 @@
 --- a/libavcodec/cabac_functions.h
 +++ b/libavcodec/cabac_functions.h
-@@ -113,18 +113,44 @@
+@@ -89,7 +89,10 @@
+ static void refill2(CABACContext *c){
+     int i;
+     unsigned x;
+-#if !HAVE_FAST_CLZ
++#if defined(__PSP__) && PSP_CABAC_MOVN
++    x = c->low & (unsigned)(-(int)c->low);
++    i = (31 - __builtin_clz(x)) - CABAC_BITS;
++#elif !HAVE_FAST_CLZ
+     x= c->low ^ (c->low-1);
+     i= 7 - ff_h264_norm_shift[x>>(CABAC_BITS-1)];
+ #else
+@@ -113,27 +116,45 @@
  #endif
  
  #ifndef get_cabac_inline
@@ -17,23 +29,31 @@
  
      c->range -= RangeLPS;
 +#if defined(__PSP__) && PSP_CABAC_MOVN
-+    /* Allegrex conditional moves preserve the scalar interval decision while
-+     * avoiding two mask/merge dependency chains. Refill and renormalization
-+     * below remain unchanged. Early clobbers protect all live input values. */
++    /* Allegrex conditional moves + hardware clz renormalization (replaces
++     * ff_h264_norm_shift[] table lookup on every CABAC bit). */
 +    int split = c->range << (CABAC_BITS + 1);
 +    int low = c->low, range = c->range, alternate;
 +    __asm__ (
-+        "subu %[mask], %[split], %[low]\n\t"
-+        "sra  %[mask], %[mask], 31\n\t"
-+        "subu %[alternate], %[low], %[split]\n\t"
-+        "movn %[low], %[alternate], %[mask]\n\t"
-+        "movn %[range], %[lps], %[mask]\n\t"
-+        "xor  %[state], %[state], %[mask]"
++        "subu  %[mask], %[split], %[low]\n\t"
++        "sra   %[mask], %[mask], 31\n\t"
++        "subu  %[alternate], %[low], %[split]\n\t"
++        "movn  %[low], %[alternate], %[mask]\n\t"
++        "movn  %[range], %[lps], %[mask]\n\t"
++        "xor   %[state], %[state], %[mask]\n\t"
++        "clz   %[mask], %[range]\n\t"
++        "addiu %[mask], %[mask], -23\n\t"
++        "sllv  %[range], %[range], %[mask]\n\t"
++        "sllv  %[low], %[low], %[mask]"
 +        : [mask] "=&r" (lps_mask), [alternate] "=&r" (alternate),
 +          [low] "+&r" (low), [range] "+&r" (range), [state] "+r" (s)
 +        : [split] "r" (split), [lps] "r" (RangeLPS));
-+    c->low = low;
++    *state= (ff_h264_mlps_state+128)[s];
++    bit= s&1;
 +    c->range = range;
++    c->low = low;
++    if(!(low & CABAC_MASK))
++        refill2(c);
++    return bit;
 +#else
      lps_mask= ((c->range<<(CABAC_BITS+1)) - c->low)>>31;
  
@@ -41,9 +61,43 @@
      c->range += (RangeLPS - c->range) & lps_mask;
  
      s^=lps_mask;
-+#endif
      *state= (ff_h264_mlps_state+128)[s];
      bit= s&1;
+ 
+     lps_mask= ff_h264_norm_shift[c->range];
+     c->range<<= lps_mask;
+     c->low  <<= lps_mask;
+     if(!(c->low & CABAC_MASK))
+         refill2(c);
+     return bit;
++#endif
+ }
+ #endif
+ 
+@@ -152,12 +173,24 @@
+         refill(c);
+ 
+     range= c->range<<(CABAC_BITS+1);
++#if defined(__PSP__) && PSP_CABAC_MOVN
++    int low = c->low, alt, lt;
++    __asm__ (
++        "subu %[alt], %[low], %[range]\n\t"
++        "slt  %[lt], %[low], %[range]\n\t"
++        "movz %[low], %[alt], %[lt]"
++        : [alt] "=&r" (alt), [lt] "=&r" (lt), [low] "+&r" (low)
++        : [range] "r" (range));
++    c->low = low;
++    return lt ^ 1;
++#else
+     if(c->low < range){
+         return 0;
+     }else{
+         c->low -= range;
+         return 1;
+     }
++#endif
+ }
+ #endif
  
 --- a/libavcodec/cabac.c
 +++ b/libavcodec/cabac.c

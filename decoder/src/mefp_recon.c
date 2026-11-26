@@ -117,75 +117,188 @@ static inline uint32_t mefp_ulw(const uint8_t *p)
     return v;
 }
 
-static inline uint32_t mefp_chroma_mix4(
+static inline uint32_t mefp_chroma_mix4_bilin(
     uint32_t a, uint32_t b, uint32_t c, uint32_t d,
-    unsigned wa, unsigned wb, unsigned wc, unsigned wd, unsigned round, unsigned shift)
+    unsigned wa, unsigned wb, unsigned wc, unsigned wd)
 {
     const uint32_t mask = 0x00ff00ffu;
-    uint32_t lo = ((a & mask) * wa + (b & mask) * wb + (c & mask) * wc + (d & mask) * wd + round) >> shift;
+    uint32_t lo = ((a & mask) * wa + (b & mask) * wb + (c & mask) * wc + (d & mask) * wd + 0x00200020u) >> 6;
     uint32_t hi = (((a >> 8) & mask) * wa + ((b >> 8) & mask) * wb +
-                   ((c >> 8) & mask) * wc + ((d >> 8) & mask) * wd + round) >> shift;
+                   ((c >> 8) & mask) * wc + ((d >> 8) & mask) * wd + 0x00200020u) >> 6;
     return (lo & mask) | ((hi & mask) << 8);
+}
+
+static inline uint32_t mefp_chroma_mix4_1d(
+    uint32_t a, uint32_t b, unsigned wa, unsigned wb)
+{
+    const uint32_t mask = 0x00ff00ffu;
+    uint32_t lo = ((a & mask) * wa + (b & mask) * wb + 0x00040004u) >> 3;
+    uint32_t hi = (((a >> 8) & mask) * wa + ((b >> 8) & mask) * wb + 0x00040004u) >> 3;
+    return (lo & mask) | ((hi & mask) << 8);
+}
+
+/* Fast SWAR 2-tap bilinear luma MC for non-reference B-frames (zero temporal drift). */
+static inline uint32_t mefp_luma_mix4_bilin(
+    uint32_t a, uint32_t b, uint32_t c, uint32_t d,
+    unsigned wa, unsigned wb, unsigned wc, unsigned wd)
+{
+    const uint32_t mask = 0x00ff00ffu;
+    uint32_t lo = ((a & mask) * wa + (b & mask) * wb + (c & mask) * wc + (d & mask) * wd + 0x00080008u) >> 4;
+    uint32_t hi = (((a >> 8) & mask) * wa + ((b >> 8) & mask) * wb +
+                   ((c >> 8) & mask) * wc + ((d >> 8) & mask) * wd + 0x00080008u) >> 4;
+    return (lo & mask) | ((hi & mask) << 8);
+}
+
+static inline uint32_t mefp_luma_mix4_1d(uint32_t a, uint32_t b, unsigned frac)
+{
+    if (frac == 2u) return meq_avg4(a, b);
+    const uint32_t mask = 0x00ff00ffu;
+    unsigned wa = 4u - frac, wb = frac;
+    uint32_t lo = ((a & mask) * wa + (b & mask) * wb + 0x00020002u) >> 2;
+    uint32_t hi = (((a >> 8) & mask) * wa + ((b >> 8) & mask) * wb + 0x00020002u) >> 2;
+    return (lo & mask) | ((hi & mask) << 8);
+}
+
+static __attribute__((noinline)) void mefp_luma_bilin(
+    uint8_t *d, const uint8_t *s, ptrdiff_t st,
+    int w, int h, unsigned fx, unsigned fy, int is_avg)
+{
+    if (fx && fy) {
+        unsigned wa = (4u - fx) * (4u - fy), wb = fx * (4u - fy),
+                 wc = (4u - fx) * fy, wd = fx * fy;
+        for (int row = 0; row < h; ++row) {
+            uint32_t t0 = mefp_ulw(s);
+            uint32_t b0 = mefp_ulw(s + st);
+            for (int col = 0; col < w; col += 4) {
+                uint32_t tnext = (col + 4 < w) ? mefp_ulw(s + col + 4) : (uint32_t)s[col + 4];
+                uint32_t bnext = (col + 4 < w) ? mefp_ulw(s + st + col + 4) : (uint32_t)s[st + col + 4];
+                uint32_t t0n = (t0 >> 8) | (tnext << 24);
+                uint32_t b0n = (b0 >> 8) | (bnext << 24);
+                meq_store4(d + col, mefp_luma_mix4_bilin(t0, t0n, b0, b0n, wa, wb, wc, wd), is_avg);
+                t0 = tnext; b0 = bnext;
+            }
+            d += st; s += st;
+        }
+    } else if (fx) {
+        for (int row = 0; row < h; ++row) {
+            uint32_t a0 = mefp_ulw(s);
+            for (int col = 0; col < w; col += 4) {
+                uint32_t anext = (col + 4 < w) ? mefp_ulw(s + col + 4) : (uint32_t)s[col + 4];
+                uint32_t b0 = (a0 >> 8) | (anext << 24);
+                meq_store4(d + col, mefp_luma_mix4_1d(a0, b0, fx), is_avg);
+                a0 = anext;
+            }
+            d += st; s += st;
+        }
+    } else {
+        for (int row = 0; row < h; ++row) {
+            for (int col = 0; col < w; col += 4) {
+                uint32_t t0 = mefp_ulw(s + col);
+                uint32_t b0 = mefp_ulw(s + st + col);
+                meq_store4(d + col, mefp_luma_mix4_1d(t0, b0, fy), is_avg);
+            }
+            d += st; s += st;
+        }
+    }
 }
 
 static inline void mefp_chroma_store4(uint8_t *d, uint32_t value, unsigned avg)
 {
     if (avg) {
-        uint32_t old = mefp_ulw(d);
+        uint32_t old;
+        __asm__ volatile("lw %0, 0(%1)" : "=r"(old) : "r"(d) : "memory");
         value = (old | value) - (((old ^ value) & 0xfefefefeu) >> 1);
     }
-    __asm__ volatile("usw %0, 0(%1)" :: "r"(value), "r"(d) : "memory");
+    __asm__ volatile("sw %0, 0(%1)" :: "r"(value), "r"(d) : "memory");
 }
 
-static inline void mefp_chroma_exact(uint8_t *d, const uint8_t *s, ptrdiff_t st,
-                                     int h, int x, int y, unsigned width, unsigned avg)
+/* Exact 8-bit chroma MC with row-reuse (50% fewer loads), single-load shift
+ * for s+1 (no overlapping ulw), and aligned lw/sw stores for dst. */
+static __attribute__((noinline)) void mefp_chroma_exact(
+    uint8_t *d, const uint8_t *s, ptrdiff_t st,
+    int h, int x, int y, unsigned width, unsigned avg)
 {
     if (!x && !y) {
-        if (!(((uintptr_t)d | (uintptr_t)st) & 3)) {
-            for (int row = 0; row < h; ++row) {
-                for (unsigned col = 0; col < width; col += 4) {
-                    uint32_t val = mefp_ulw(s + col);
-                    if (avg) {
-                        uint32_t old;
-                        __asm__ volatile("lw %0, 0(%1)" : "=r"(old) : "r"(d + col) : "memory");
-                        val = (old | val) - (((old ^ val) & 0xfefefefeu) >> 1);
-                    }
-                    __asm__ volatile("sw %0, 0(%1)" :: "r"(val), "r"(d + col) : "memory");
-                }
-                d += st; s += st;
-            }
-            return;
-        }
         for (int row = 0; row < h; ++row) {
-            for (unsigned col = 0; col < width; ++col)
-                d[col] = avg ? (uint8_t)((d[col] + s[col] + 1) >> 1) : s[col];
+            for (unsigned col = 0; col < width; col += 4)
+                mefp_chroma_store4(d + col, mefp_ulw(s + col), avg);
             d += st; s += st;
         }
         return;
     }
     if (x && y) {
         unsigned wa = (8 - x) * (8 - y), wb = x * (8 - y), wc = (8 - x) * y, wd = x * y;
-        for (int row = 0; row < h; ++row) {
-            for (unsigned col = 0; col < width; col += 4) {
-                uint32_t val = mefp_chroma_mix4(
-                    mefp_ulw(s + col), mefp_ulw(s + col + 1),
-                    mefp_ulw(s + col + st), mefp_ulw(s + col + st + 1),
-                    wa, wb, wc, wd, 0x00200020u, 6);
-                mefp_chroma_store4(d + col, val, avg);
+        if (width == 8) {
+            uint32_t t0 = mefp_ulw(s);
+            uint32_t t1 = mefp_ulw(s + 4);
+            uint32_t t0n = (t0 >> 8) | (t1 << 24);
+            uint32_t t1n = (t1 >> 8) | ((uint32_t)s[8] << 24);
+            s += st;
+            for (int row = 0; row < h; ++row) {
+                uint32_t b0 = mefp_ulw(s);
+                uint32_t b1 = mefp_ulw(s + 4);
+                uint32_t b0n = (b0 >> 8) | (b1 << 24);
+                uint32_t b1n = (b1 >> 8) | ((uint32_t)s[8] << 24);
+                mefp_chroma_store4(d,     mefp_chroma_mix4_bilin(t0, t0n, b0, b0n, wa, wb, wc, wd), avg);
+                mefp_chroma_store4(d + 4, mefp_chroma_mix4_bilin(t1, t1n, b1, b1n, wa, wb, wc, wd), avg);
+                t0 = b0; t1 = b1; t0n = b0n; t1n = b1n;
+                d += st; s += st;
             }
-            d += st; s += st;
+        } else {
+            uint32_t t0 = mefp_ulw(s);
+            uint32_t t0n = (t0 >> 8) | ((uint32_t)s[4] << 24);
+            s += st;
+            for (int row = 0; row < h; ++row) {
+                uint32_t b0 = mefp_ulw(s);
+                uint32_t b0n = (b0 >> 8) | ((uint32_t)s[4] << 24);
+                mefp_chroma_store4(d, mefp_chroma_mix4_bilin(t0, t0n, b0, b0n, wa, wb, wc, wd), avg);
+                t0 = b0; t0n = b0n;
+                d += st; s += st;
+            }
+        }
+    } else if (x) {
+        unsigned wx0 = 8 - (unsigned)x, wx1 = (unsigned)x;
+        if (width == 8) {
+            for (int row = 0; row < h; ++row) {
+                uint32_t a0 = mefp_ulw(s);
+                uint32_t a1 = mefp_ulw(s + 4);
+                uint32_t b0 = (a0 >> 8) | (a1 << 24);
+                uint32_t b1 = (a1 >> 8) | ((uint32_t)s[8] << 24);
+                mefp_chroma_store4(d,     mefp_chroma_mix4_1d(a0, b0, wx0, wx1), avg);
+                mefp_chroma_store4(d + 4, mefp_chroma_mix4_1d(a1, b1, wx0, wx1), avg);
+                d += st; s += st;
+            }
+        } else {
+            for (int row = 0; row < h; ++row) {
+                uint32_t a0 = mefp_ulw(s);
+                uint32_t b0 = (a0 >> 8) | ((uint32_t)s[4] << 24);
+                mefp_chroma_store4(d, mefp_chroma_mix4_1d(a0, b0, wx0, wx1), avg);
+                d += st; s += st;
+            }
         }
     } else {
-        unsigned frac = x ? (unsigned)x : (unsigned)y;
-        ptrdiff_t step = x ? 1 : st;
-        for (int row = 0; row < h; ++row) {
-            for (unsigned col = 0; col < width; col += 4) {
-                uint32_t val = mefp_chroma_mix4(
-                    mefp_ulw(s + col), mefp_ulw(s + col + step),
-                    0, 0, 8 - frac, frac, 0, 0, 0x00040004u, 3);
-                mefp_chroma_store4(d + col, val, avg);
+        unsigned wy0 = 8 - (unsigned)y, wy1 = (unsigned)y;
+        if (width == 8) {
+            uint32_t t0 = mefp_ulw(s);
+            uint32_t t1 = mefp_ulw(s + 4);
+            s += st;
+            for (int row = 0; row < h; ++row) {
+                uint32_t b0 = mefp_ulw(s);
+                uint32_t b1 = mefp_ulw(s + 4);
+                mefp_chroma_store4(d,     mefp_chroma_mix4_1d(t0, b0, wy0, wy1), avg);
+                mefp_chroma_store4(d + 4, mefp_chroma_mix4_1d(t1, b1, wy0, wy1), avg);
+                t0 = b0; t1 = b1;
+                d += st; s += st;
             }
-            d += st; s += st;
+        } else {
+            uint32_t t0 = mefp_ulw(s);
+            s += st;
+            for (int row = 0; row < h; ++row) {
+                uint32_t b0 = mefp_ulw(s);
+                mefp_chroma_store4(d, mefp_chroma_mix4_1d(t0, b0, wy0, wy1), avg);
+                t0 = b0;
+                d += st; s += st;
+            }
         }
     }
 }
@@ -287,11 +400,15 @@ static void mefp_idct4_add(uint8_t *dst, int16_t *block, int stride)
 static void mefp_idct4_dc_add(uint8_t *dst, int16_t dc_raw, int stride)
 {
     int dc = (dc_raw + 32) >> 6;
+    if (!dc) return;
     for (int j = 0; j < 4; ++j) {
-        dst[0] = mefp_clip_u8(dst[0] + dc);
-        dst[1] = mefp_clip_u8(dst[1] + dc);
-        dst[2] = mefp_clip_u8(dst[2] + dc);
-        dst[3] = mefp_clip_u8(dst[3] + dc);
+        uint32_t w;
+        __asm__ volatile("lw %0, 0(%1)" : "=r"(w) : "r"(dst) : "memory");
+        uint32_t out = (uint32_t)meq_clip_u8((int)(w & 0xffu) + dc) |
+                       ((uint32_t)meq_clip_u8((int)((w >> 8) & 0xffu) + dc) << 8) |
+                       ((uint32_t)meq_clip_u8((int)((w >> 16) & 0xffu) + dc) << 16) |
+                       ((uint32_t)meq_clip_u8((int)(w >> 24) + dc) << 24);
+        __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(dst) : "memory");
         dst += stride;
     }
 }
@@ -363,12 +480,65 @@ static void mefp_idct8_add(uint8_t *dst, int16_t *block, int stride)
 static void mefp_idct8_dc_add(uint8_t *dst, int16_t dc_raw, int stride)
 {
     int dc = (dc_raw + 32) >> 6;
+    if (!dc) return;
     for (int j = 0; j < 8; ++j) {
-        for (int i = 0; i < 8; ++i)
-            dst[i] = mefp_clip_u8(dst[i] + dc);
+        for (int i = 0; i < 8; i += 4) {
+            uint32_t w;
+            __asm__ volatile("lw %0, 0(%1)" : "=r"(w) : "r"(dst + i) : "memory");
+            uint32_t out = (uint32_t)meq_clip_u8((int)(w & 0xffu) + dc) |
+                           ((uint32_t)meq_clip_u8((int)((w >> 8) & 0xffu) + dc) << 8) |
+                           ((uint32_t)meq_clip_u8((int)((w >> 16) & 0xffu) + dc) << 16) |
+                           ((uint32_t)meq_clip_u8((int)(w >> 24) + dc) << 24);
+            __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(dst + i) : "memory");
+        }
         dst += stride;
     }
 }
+
+/* Allegrex hardware min/max weighted & biweighted prediction (zero branches). */
+static __attribute__((noinline)) void mefp_weight_w(
+    uint8_t *block, ptrdiff_t stride, int height,
+    int log2_denom, int weight, int offset, int width)
+{
+    int off = (offset << log2_denom) + (log2_denom ? (1 << (log2_denom - 1)) : 0);
+    for (int y = 0; y < height; ++y, block += stride) {
+        for (int x = 0; x < width; x += 4) {
+            uint32_t w;
+            __asm__ volatile("lw %0, 0(%1)" : "=r"(w) : "r"(block + x) : "memory");
+            uint32_t out = (uint32_t)meq_clip_u8(((int)(w & 0xffu) * weight + off) >> log2_denom) |
+                           ((uint32_t)meq_clip_u8(((int)((w >> 8) & 0xffu) * weight + off) >> log2_denom) << 8) |
+                           ((uint32_t)meq_clip_u8(((int)((w >> 16) & 0xffu) * weight + off) >> log2_denom) << 16) |
+                           ((uint32_t)meq_clip_u8(((int)(w >> 24) * weight + off) >> log2_denom) << 24);
+            __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(block + x) : "memory");
+        }
+    }
+}
+
+static __attribute__((noinline)) void mefp_biweight_w(
+    uint8_t *dst, uint8_t *src, ptrdiff_t stride, int height,
+    int log2_denom, int weightd, int weights, int offset, int width)
+{
+    int off = ((offset + 1) | 1) << log2_denom;
+    int sh = log2_denom + 1;
+    for (int y = 0; y < height; ++y, dst += stride, src += stride) {
+        for (int x = 0; x < width; x += 4) {
+            uint32_t wd, ws;
+            __asm__ volatile("lw %0, 0(%2)\n\tlw %1, 0(%3)" : "=&r"(wd), "=&r"(ws) : "r"(dst + x), "r"(src + x) : "memory");
+            uint32_t out = (uint32_t)meq_clip_u8(((int)(ws & 0xffu) * weights + (int)(wd & 0xffu) * weightd + off) >> sh) |
+                           ((uint32_t)meq_clip_u8(((int)((ws >> 8) & 0xffu) * weights + (int)((wd >> 8) & 0xffu) * weightd + off) >> sh) << 8) |
+                           ((uint32_t)meq_clip_u8(((int)((ws >> 16) & 0xffu) * weights + (int)((wd >> 16) & 0xffu) * weightd + off) >> sh) << 16) |
+                           ((uint32_t)meq_clip_u8(((int)(ws >> 24) * weights + (int)(wd >> 24) * weightd + off) >> sh) << 24);
+            __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(dst + x) : "memory");
+        }
+    }
+}
+
+static void mefp_weight16(uint8_t *b, ptrdiff_t s, int h, int l, int w, int o) { mefp_weight_w(b, s, h, l, w, o, 16); }
+static void mefp_weight8(uint8_t *b, ptrdiff_t s, int h, int l, int w, int o)  { mefp_weight_w(b, s, h, l, w, o, 8); }
+static void mefp_weight4(uint8_t *b, ptrdiff_t s, int h, int l, int w, int o)  { mefp_weight_w(b, s, h, l, w, o, 4); }
+static void mefp_biweight16(uint8_t *d, uint8_t *s, ptrdiff_t st, int h, int l, int wd, int ws, int o) { mefp_biweight_w(d, s, st, h, l, wd, ws, o, 16); }
+static void mefp_biweight8(uint8_t *d, uint8_t *s, ptrdiff_t st, int h, int l, int wd, int ws, int o)  { mefp_biweight_w(d, s, st, h, l, wd, ws, o, 8); }
+static void mefp_biweight4(uint8_t *d, uint8_t *s, ptrdiff_t st, int h, int l, int wd, int ws, int o)  { mefp_biweight_w(d, s, st, h, l, wd, ws, o, 4); }
 
 
 /* Motion compensation and whole-frame reconstruction */
@@ -398,50 +568,70 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
     const uint8_t *ref_cr = (const uint8_t *)((uintptr_t)sl->ref_data[list][refn][2] | 0x80000000u);
 
     const uint8_t *src_y = ref_y + full_mx + full_my * linesize;
-    int extra_width  = (mx & 7) ? -3 : 0;
-    int extra_height = (my & 7) ? -3 : 0;
-    int emu = 0;
+    int bw = 16 >> qidx;
+    if (!square && (delta == 8 || delta == 4)) bw <<= 1;
+    const int use_bilin = s->is_nonref && luma_xy != 0;
+    const int pad_l = use_bilin ? 0 : ((mx & 3) ? 2 : 0);
+    const int pad_r = use_bilin ? ((mx & 3) ? 1 : 0) : ((mx & 3) ? 3 : 0);
+    const int pad_t = use_bilin ? 0 : ((my & 3) ? 2 : 0);
+    const int pad_b = use_bilin ? ((my & 3) ? 1 : 0) : ((my & 3) ? 3 : 0);
+    int emu_y = 0;
 
-    if (full_mx      < 0 - extra_width  ||
-        full_my      < 0 - extra_height ||
-        full_mx + 16 > pic_width  + extra_width ||
-        full_my + 16 > pic_height + extra_height) {
-        mefp_emulated_edge_mc(emu_buf, src_y - 2 - 2 * linesize,
+    if (full_mx - pad_l < 0 ||
+        full_my - pad_t < 0 ||
+        full_mx + bw + pad_r > pic_width ||
+        full_my + height + pad_b > pic_height) {
+        int ew = bw + pad_l + pad_r;
+        int eh = height + pad_t + pad_b;
+        mefp_emulated_edge_mc(emu_buf, src_y - pad_l - pad_t * linesize,
                               linesize, linesize,
-                              21, 21, full_mx - 2, full_my - 2,
+                              ew, eh, full_mx - pad_l, full_my - pad_t,
                               pic_width, pic_height);
-        src_y = emu_buf + 2 + 2 * linesize;
-        emu   = 1;
+        src_y = emu_buf + pad_l + pad_t * linesize;
+        emu_y = 1;
     }
 
-    qpel_mc_func qfn = is_avg
-        ? dsp->qpel.avg_h264_qpel_pixels_tab[qidx][luma_xy]
-        : dsp->qpel.put_h264_qpel_pixels_tab[qidx][luma_xy];
-    qfn = (qpel_mc_func)((uintptr_t)qfn | 0x80000000u);
-    qfn(dest_y, src_y, linesize);
-    if (!square)
-        qfn(dest_y + delta, src_y + delta, linesize);
+    if (use_bilin) {
+        mefp_luma_bilin(dest_y, src_y, linesize, bw, height, (unsigned)(mx & 3), (unsigned)(my & 3), is_avg);
+    } else {
+        qpel_mc_func qfn = is_avg
+            ? dsp->qpel.avg_h264_qpel_pixels_tab[qidx][luma_xy]
+            : dsp->qpel.put_h264_qpel_pixels_tab[qidx][luma_xy];
+        qfn = (qpel_mc_func)((uintptr_t)qfn | 0x80000000u);
+        qfn(dest_y, src_y, linesize);
+        if (!square)
+            qfn(dest_y + delta, src_y + delta, linesize);
+    }
 
-    const uint8_t *src_cb = ref_cb + (mx >> 3) + (my >> 3) * uvlinesize;
-    const uint8_t *src_cr = ref_cr + (mx >> 3) + (my >> 3) * uvlinesize;
+    const int cmx = mx >> 3;
+    const int cmy = my >> 3;
+    const uint8_t *src_cb = ref_cb + cmx + cmy * uvlinesize;
+    const uint8_t *src_cr = ref_cr + cmx + cmy * uvlinesize;
 
     h264_chroma_mc_func cfn = is_avg
         ? dsp->chroma.avg_h264_chroma_pixels_tab[cidx]
         : dsp->chroma.put_h264_chroma_pixels_tab[cidx];
     cfn = (h264_chroma_mc_func)((uintptr_t)cfn | 0x80000000u);
 
+    const int cw = bw >> 1;
     const int ch = height >> 1;
-    if (emu) {
+    const int cx_extra = (mx & 7) ? 1 : 0;
+    const int cy_extra = (my & 7) ? 1 : 0;
+    const int emu_c = emu_y ||
+        cmx < 0 || cmy < 0 ||
+        cmx + cw + cx_extra > (pic_width >> 1) ||
+        cmy + ch + cy_extra > (pic_height >> 1);
+    if (emu_c) {
         mefp_emulated_edge_mc(emu_buf, src_cb, uvlinesize, uvlinesize,
-                              9, 9, mx >> 3, my >> 3,
+                              cw + cx_extra, ch + cy_extra, cmx, cmy,
                               pic_width >> 1, pic_height >> 1);
         src_cb = emu_buf;
     }
     cfn(dest_cb, src_cb, uvlinesize, ch, mx & 7, my & 7);
 
-    if (emu) {
+    if (emu_c) {
         mefp_emulated_edge_mc(emu_buf, src_cr, uvlinesize, uvlinesize,
-                              9, 9, mx >> 3, my >> 3,
+                              cw + cx_extra, ch + cy_extra, cmx, cmy,
                               pic_width >> 1, pic_height >> 1);
         src_cr = emu_buf;
     }
@@ -752,6 +942,12 @@ void mefp_dsp_init(MefpDsp *dsp)
     dsp->chroma.avg_h264_chroma_pixels_tab[1] = mefp_chroma_avg4;
     ff_h264_pred_init(&dsp->hpc, AV_CODEC_ID_H264, 8, 1);
     ff_h264dsp_init(&dsp->h264dsp, 8, 1);
+    dsp->h264dsp.weight_h264_pixels_tab[0]   = mefp_weight16;
+    dsp->h264dsp.weight_h264_pixels_tab[1]   = mefp_weight8;
+    dsp->h264dsp.weight_h264_pixels_tab[2]   = mefp_weight4;
+    dsp->h264dsp.biweight_h264_pixels_tab[0] = mefp_biweight16;
+    dsp->h264dsp.biweight_h264_pixels_tab[1] = mefp_biweight8;
+    dsp->h264dsp.biweight_h264_pixels_tab[2] = mefp_biweight4;
 }
 
 /* Persistent ME worker. One MeJob starts it; it then consumes the command
@@ -768,7 +964,6 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         return 0;
     }
 
-    MefpRing *cached = (MefpRing *)((uintptr_t)j->output | 0x80000000u);
     volatile MefpRing *q = (volatile MefpRing *)((uintptr_t)j->output | 0xA0000000u);
     const MefpDsp *dsp = (const MefpDsp *)((uintptr_t)&mefp_dsp | 0x80000000u);
 
@@ -780,19 +975,31 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
 
     while (!q->stop || done != q->requested) {
         if (done == q->requested) {
-            __asm__ volatile("nop; nop; nop; nop");
+            __asm__ volatile(
+                "nop; nop; nop; nop; nop; nop; nop; nop;"
+                "nop; nop; nop; nop; nop; nop; nop; nop;"
+                "nop; nop; nop; nop; nop; nop; nop; nop;"
+                "nop; nop; nop; nop; nop; nop; nop; nop;");
             continue;
         }
-        MefpCmd *cmd = &cached->cmds[done & (MEFP_RING_DEPTH - 1)];
-        /* Drop stale lines for the command and its slot. The ME D-cache is
-         * 16 KiB, so a whole-cache operation takes about 10 us. */
-        meCoreDcacheWritebackInvalidateAll();
-        if (cmd->op == MEFP_OP_RECON) {
-            MefpFrameSlot *slot = (MefpFrameSlot *)((uintptr_t)cmd->slot | 0x80000000u);
+        /* Read cmd uncached; D-cache was already written back & invalidated at
+         * startup and after the previous MEFP_OP_RECON, so no stale lines exist. */
+        volatile MefpCmd *ucmd = &q->cmds[done & (MEFP_RING_DEPTH - 1)];
+        unsigned op = ucmd->op;
+        MefpFrameSlot *slot_ptr = ucmd->slot;
+        if (op == MEFP_OP_RECON) {
+            uint32_t t0 = *(volatile uint32_t *)0xBC600000u;
+            MefpFrameSlot *slot = (MefpFrameSlot *)((uintptr_t)slot_ptr | 0x80000000u);
             me_reconstruct_frame(dsp, slot, q);
             /* Publish the reconstructed planes before `completed` advances:
              * the GE presenter and SC may read them right after. */
             meCoreDcacheWritebackInvalidateAll();
+            uint32_t dt = *(volatile uint32_t *)0xBC600000u - t0;
+            uint32_t prev_lo = q->me_busy_ticks_lo;
+            uint32_t new_lo = prev_lo + dt;
+            if (new_lo < prev_lo) q->me_busy_ticks_hi += 1u;
+            q->me_busy_ticks_lo = new_lo;
+            if (dt > q->me_max_frame_ticks) q->me_max_frame_ticks = dt;
         }
         __asm__ volatile("sync" ::: "memory");
         q->completed = ++done;

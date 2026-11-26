@@ -4,10 +4,11 @@
  * - 100% ISO/IEC 14496-10 & FFmpeg bit-identical across all 15 sub-pel phases,
  *   block sizes 16/8/4, and put/avg variants.
  * - Zero VFPU instructions (safe on ME).
- * - Uses Allegrex hardware `min`/`max` (zero clip branches), 2-lane 16-bit SWAR
- *   with +4112 bias (strictly non-negative, zero cross-lane borrow), 4-byte
- *   word loads (`ulw`), SWAR byte averaging, sliding-window vertical 6-tap
- *   (no copy_block!), and fused quarter-pel / HV passes (no duplicate H pass!).
+ * - Compact I-cache footprint (~6 KiB total vs 128 KiB unrolled) so all hot
+ *   ME kernels stay resident in ME's 16 KiB I-cache.
+ * - Zero register spilling in 2D HV passes (row-by-row V over eDRAM tmp[]).
+ * - Aligned 32-bit lw/sw stores for dst (H.264 16/8/4 luma destinations are
+ *   always 4-byte aligned), sliding ulw for horizontal 6-tap, hardware min/max.
  */
 #ifndef PSP_ME_QPEL_EXACT_H
 #define PSP_ME_QPEL_EXACT_H
@@ -37,31 +38,33 @@ static inline uint32_t meq_ulw(const uint8_t *p)
 #endif
 }
 
-static inline void meq_usw(uint8_t *p, uint32_t v)
-{
-#ifdef __PSP__
-    __asm__ volatile("usw %0, 0(%1)" :: "r"(v), "r"(p) : "memory");
-#else
-    p[0] = (uint8_t)(v);
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-#endif
-}
-
 static inline uint32_t meq_avg4(uint32_t a, uint32_t b)
 {
     return (a | b) - (((a ^ b) & 0xfefefefeu) >> 1);
 }
 
+/* dst is always 4-byte aligned for H.264 16/8/4 luma partitions and bipred_buf. */
 static inline void meq_store4(uint8_t *dst, uint32_t val, int is_avg)
 {
-    if (is_avg) val = meq_avg4(meq_ulw(dst), val);
-    meq_usw(dst, val);
+#ifdef __PSP__
+    if (is_avg) {
+        uint32_t old;
+        __asm__ volatile("lw %0, 0(%1)" : "=r"(old) : "r"(dst) : "memory");
+        val = meq_avg4(old, val);
+    }
+    __asm__ volatile("sw %0, 0(%1)" :: "r"(val), "r"(dst) : "memory");
+#else
+    if (is_avg) {
+        uint32_t old = meq_ulw(dst);
+        val = meq_avg4(old, val);
+    }
+    dst[0] = (uint8_t)(val);
+    dst[1] = (uint8_t)(val >> 8);
+    dst[2] = (uint8_t)(val >> 16);
+    dst[3] = (uint8_t)(val >> 24);
+#endif
 }
 
-/* Pack 2-lane biased 6-tap sums (bias = +4112 = 0x1010 per lane) into 4 clipped bytes.
- * lo holds pixels (0, 2); hi holds pixels (1, 3). */
 static inline uint32_t meq_pack4_biased(uint32_t lo, uint32_t hi)
 {
     int p0 = (int)((lo & 0xffffu) >> 5) - 128;
@@ -74,9 +77,6 @@ static inline uint32_t meq_pack4_biased(uint32_t lo, uint32_t hi)
            ((uint32_t)meq_clip_u8(p3) << 24);
 }
 
-/* Compute 2-lane biased vertical 6-tap on 4 pixels packed as (lo, hi).
- * Raw 6-tap in [-2550..+10710]; +0x10101010u (+4112 per lane) keeps both lanes
- * strictly in [+1562..+14822] with zero cross-lane borrow/overflow. */
 static inline uint32_t meq_v6_4px(uint32_t r0l, uint32_t r0h,
                                   uint32_t r1l, uint32_t r1h,
                                   uint32_t r2l, uint32_t r2h,
@@ -89,12 +89,8 @@ static inline uint32_t meq_v6_4px(uint32_t r0l, uint32_t r0h,
     return meq_pack4_biased(lo, hi);
 }
 
-/* Fast horizontal 6-tap on 4 consecutive output pixels (src[-2..+6]).
- * Returns 4 packed clipped bytes. */
-static inline uint32_t meq_h6_4px(const uint8_t *s)
+static inline uint32_t meq_h6_from_words(uint32_t w0, uint32_t w1, int s6)
 {
-    uint32_t w0 = meq_ulw(s - 2); /* s[-2], s[-1], s[0], s[1] */
-    uint32_t w1 = meq_ulw(s + 2); /* s[2],  s[3],  s[4], s[5] */
     int s_2 = (int)(w0 & 0xffu);
     int s_1 = (int)((w0 >> 8) & 0xffu);
     int s0  = (int)((w0 >> 16) & 0xffu);
@@ -103,7 +99,6 @@ static inline uint32_t meq_h6_4px(const uint8_t *s)
     int s3  = (int)((w1 >> 8) & 0xffu);
     int s4  = (int)((w1 >> 16) & 0xffu);
     int s5  = (int)(w1 >> 24);
-    int s6  = (int)s[6];
 
     int p0 = ((s0 + s1) * 20 - (s_1 + s2) * 5 + (s_2 + s3) + 16) >> 5;
     int p1 = ((s1 + s2) * 20 - (s0  + s3) * 5 + (s_1 + s4) + 16) >> 5;
@@ -115,11 +110,8 @@ static inline uint32_t meq_h6_4px(const uint8_t *s)
            ((uint32_t)meq_clip_u8(p3) << 24);
 }
 
-/* Raw horizontal 6-tap into int16_t[4] (no shift/clip) for 2D HV passes. */
-static inline void meq_h6_raw4(int16_t *dst, const uint8_t *s)
+static inline void meq_h6_raw4_from_words(int16_t *dst, uint32_t w0, uint32_t w1, int s6)
 {
-    uint32_t w0 = meq_ulw(s - 2);
-    uint32_t w1 = meq_ulw(s + 2);
     int s_2 = (int)(w0 & 0xffu);
     int s_1 = (int)((w0 >> 8) & 0xffu);
     int s0  = (int)((w0 >> 16) & 0xffu);
@@ -128,7 +120,6 @@ static inline void meq_h6_raw4(int16_t *dst, const uint8_t *s)
     int s3  = (int)((w1 >> 8) & 0xffu);
     int s4  = (int)((w1 >> 16) & 0xffu);
     int s5  = (int)(w1 >> 24);
-    int s6  = (int)s[6];
 
     dst[0] = (int16_t)((s0 + s1) * 20 - (s_1 + s2) * 5 + (s_2 + s3));
     dst[1] = (int16_t)((s1 + s2) * 20 - (s0  + s3) * 5 + (s_1 + s4));
@@ -137,16 +128,26 @@ static inline void meq_h6_raw4(int16_t *dst, const uint8_t *s)
 }
 
 /* ---------------- Phase 1, 2, 3: Horizontal (mc10, mc20, mc30) ---------------- */
-static inline void meq_mc_h(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
-                            int size, int qmode, int is_avg)
+static __attribute__((noinline)) void meq_mc_h(
+    uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
+    int size, int qmode, int is_avg)
 {
     /* qmode: 0 = mc20 (half), 1 = mc10 (avg with src+0), 2 = mc30 (avg with src+1) */
     for (int y = 0; y < size; ++y) {
+        uint32_t w0 = meq_ulw(src - 2);
         for (int x = 0; x < size; x += 4) {
-            uint32_t h = meq_h6_4px(src + x);
-            if (qmode == 1)      h = meq_avg4(h, meq_ulw(src + x));
-            else if (qmode == 2) h = meq_avg4(h, meq_ulw(src + x + 1));
+            uint32_t w1 = meq_ulw(src + x + 2);
+            int s6 = (int)src[x + 6];
+            uint32_t h = meq_h6_from_words(w0, w1, s6);
+            if (qmode == 1) {
+                uint32_t orig = (w0 >> 16) | (w1 << 16);
+                h = meq_avg4(h, orig);
+            } else if (qmode == 2) {
+                uint32_t orig = (w0 >> 24) | (w1 << 8);
+                h = meq_avg4(h, orig);
+            }
             meq_store4(dst + x, h, is_avg);
+            w0 = w1;
         }
         dst += stride;
         src += stride;
@@ -154,11 +155,10 @@ static inline void meq_mc_h(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
 }
 
 /* ---------------- Phase 4, 8, 12: Vertical (mc01, mc02, mc03) ---------------- */
-/* Sliding-window 4-column vertical 6-tap: 1 ulw load per 4 output pixels, zero copy_block! */
-static inline void meq_mc_v(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
-                            int size, int qmode, int is_avg)
+static __attribute__((noinline)) void meq_mc_v(
+    uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
+    int size, int qmode, int is_avg)
 {
-    /* qmode: 0 = mc02 (half), 1 = mc01 (avg with row 0), 2 = mc03 (avg with row +1) */
     const uint32_t mask = 0x00ff00ffu;
     for (int x = 0; x < size; x += 4) {
         const uint8_t *s = src + x - 2 * stride;
@@ -195,16 +195,21 @@ static inline void meq_mc_v(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
 }
 
 /* ---------------- Phase 5, 7, 13, 15: Diagonal H+V (mc11, mc31, mc13, mc33) ---------------- */
-/* 1 fast H pass into halfH[] + 1 fused sliding-window V+SWAR-avg pass straight to dst! */
-static inline void meq_mc_diag(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
-                               int size, int dx_v, int dy_h, int is_avg)
+static __attribute__((noinline)) void meq_mc_diag(
+    uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
+    int size, int dx_v, int dy_h, int is_avg)
 {
-    uint32_t halfH[16 * 4]; /* max 16 rows * 4 words = 256 bytes */
+    uint32_t halfH[16 * 4];
     const int words = size >> 2;
     const uint8_t *sh = src + (dy_h ? stride : 0);
     for (int y = 0; y < size; ++y) {
-        for (int w = 0; w < words; ++w)
-            halfH[y * words + w] = meq_h6_4px(sh + (w << 2));
+        uint32_t w0 = meq_ulw(sh - 2);
+        for (int w = 0; w < words; ++w) {
+            int x = w << 2;
+            uint32_t w1 = meq_ulw(sh + x + 2);
+            halfH[y * words + w] = meq_h6_from_words(w0, w1, (int)sh[x + 6]);
+            w0 = w1;
+        }
         sh += stride;
     }
 
@@ -243,92 +248,108 @@ static inline void meq_mc_diag(uint8_t *dst, const uint8_t *src, ptrdiff_t strid
     }
 }
 
+/* Helper: row-by-row 1D vertical 6-tap over raw H tmp[] (zero register spills!). */
+static inline int meq_hv_1px(const int16_t *r0, const int16_t *r1,
+                             const int16_t *r2, const int16_t *r3,
+                             const int16_t *r4, const int16_t *r5, int c)
+{
+    return meq_clip_u8((((int)r2[c] + r3[c]) * 20 - ((int)r1[c] + r4[c]) * 5 +
+                        ((int)r0[c] + r5[c]) + 512) >> 10);
+}
+
 /* ---------------- Phase 6, 10, 14: 2D HV & HV+H (mc21, mc22, mc23) ---------------- */
-/* Computes raw H ONLY ONCE into tmp[(size+5)*size], then fuses V-pass on tmp AND
- * reuses tmp[row 0 or +1] for halfH in mc21/mc23 (eliminates 100% of duplicate H pass!). */
-static inline void meq_mc_hv_and_h(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
-                                   int size, int hmode, int is_avg)
+static __attribute__((noinline)) void meq_mc_hv_and_h(
+    uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
+    int size, int hmode, int is_avg)
 {
     /* hmode: 0 = mc22 (HV only), 1 = mc21 (avg HV with H at y), 2 = mc23 (avg HV with H at y+1) */
     int16_t tmp[21 * 16];
     const uint8_t *sr = src - 2 * stride;
     for (int y = 0; y < size + 5; ++y) {
         int16_t *tr = tmp + y * size;
-        for (int x = 0; x < size; x += 4)
-            meq_h6_raw4(tr + x, sr + x);
+        uint32_t w0 = meq_ulw(sr - 2);
+        for (int x = 0; x < size; x += 4) {
+            uint32_t w1 = meq_ulw(sr + x + 2);
+            meq_h6_raw4_from_words(tr + x, w0, w1, (int)sr[x + 6]);
+            w0 = w1;
+        }
         sr += stride;
     }
 
-    for (int x = 0; x < size; x += 4) {
-        const int16_t *t = tmp + x;
-        uint8_t *d = dst + x;
-        int t0_0 = t[0], t0_1 = t[1], t0_2 = t[2], t0_3 = t[3]; t += size;
-        int t1_0 = t[0], t1_1 = t[1], t1_2 = t[2], t1_3 = t[3]; t += size;
-        int t2_0 = t[0], t2_1 = t[1], t2_2 = t[2], t2_3 = t[3]; t += size;
-        int t3_0 = t[0], t3_1 = t[1], t3_2 = t[2], t3_3 = t[3]; t += size;
-        int t4_0 = t[0], t4_1 = t[1], t4_2 = t[2], t4_3 = t[3]; t += size;
-
-        for (int y = 0; y < size; ++y) {
-            int t5_0 = t[0], t5_1 = t[1], t5_2 = t[2], t5_3 = t[3]; t += size;
-            int q0 = meq_clip_u8(((t2_0 + t3_0) * 20 - (t1_0 + t4_0) * 5 + (t0_0 + t5_0) + 512) >> 10);
-            int q1 = meq_clip_u8(((t2_1 + t3_1) * 20 - (t1_1 + t4_1) * 5 + (t0_1 + t5_1) + 512) >> 10);
-            int q2 = meq_clip_u8(((t2_2 + t3_2) * 20 - (t1_2 + t4_2) * 5 + (t0_2 + t5_2) + 512) >> 10);
-            int q3 = meq_clip_u8(((t2_3 + t3_3) * 20 - (t1_3 + t4_3) * 5 + (t0_3 + t5_3) + 512) >> 10);
-            uint32_t hv = (uint32_t)q0 | ((uint32_t)q1 << 8) | ((uint32_t)q2 << 16) | ((uint32_t)q3 << 24);
-
-            if (hmode == 1) {
-                uint32_t hh = (uint32_t)meq_clip_u8((t2_0 + 16) >> 5) |
-                              ((uint32_t)meq_clip_u8((t2_1 + 16) >> 5) << 8) |
-                              ((uint32_t)meq_clip_u8((t2_2 + 16) >> 5) << 16) |
-                              ((uint32_t)meq_clip_u8((t2_3 + 16) >> 5) << 24);
-                hv = meq_avg4(hh, hv);
-            } else if (hmode == 2) {
-                uint32_t hh = (uint32_t)meq_clip_u8((t3_0 + 16) >> 5) |
-                              ((uint32_t)meq_clip_u8((t3_1 + 16) >> 5) << 8) |
-                              ((uint32_t)meq_clip_u8((t3_2 + 16) >> 5) << 16) |
-                              ((uint32_t)meq_clip_u8((t3_3 + 16) >> 5) << 24);
+    const int16_t *r0 = tmp;
+    const int16_t *r1 = r0 + size;
+    const int16_t *r2 = r1 + size;
+    const int16_t *r3 = r2 + size;
+    const int16_t *r4 = r3 + size;
+    const int16_t *r5 = r4 + size;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; x += 4) {
+            uint32_t hv = (uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 0) |
+                          ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 1) << 8) |
+                          ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 2) << 16) |
+                          ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 3) << 24);
+            if (hmode) {
+                const int16_t *rh = (hmode == 1) ? r2 : r3;
+                uint32_t hh = (uint32_t)meq_clip_u8((rh[x + 0] + 16) >> 5) |
+                              ((uint32_t)meq_clip_u8((rh[x + 1] + 16) >> 5) << 8) |
+                              ((uint32_t)meq_clip_u8((rh[x + 2] + 16) >> 5) << 16) |
+                              ((uint32_t)meq_clip_u8((rh[x + 3] + 16) >> 5) << 24);
                 hv = meq_avg4(hh, hv);
             }
-            meq_store4(d, hv, is_avg);
-            d += stride;
-
-            t0_0 = t1_0; t0_1 = t1_1; t0_2 = t1_2; t0_3 = t1_3;
-            t1_0 = t2_0; t1_1 = t2_1; t1_2 = t2_2; t1_3 = t2_3;
-            t2_0 = t3_0; t2_1 = t3_1; t2_2 = t3_2; t2_3 = t3_3;
-            t3_0 = t4_0; t3_1 = t4_1; t3_2 = t4_2; t3_3 = t4_3;
-            t4_0 = t5_0; t4_1 = t5_1; t4_2 = t5_2; t4_3 = t5_3;
+            meq_store4(dst + x, hv, is_avg);
         }
+        dst += stride;
+        r0 = r1; r1 = r2; r2 = r3; r3 = r4; r4 = r5; r5 += size;
     }
 }
 
 /* ---------------- Phase 9, 11: 2D HV + V (mc12, mc32) ---------------- */
-/* Fuses V-pass on raw H (producing HV) + sliding-window V-pass on src+dx (producing V)
- * into ONE pass directly into dst (zero copy_block, zero halfV/halfHV arrays!). */
-static inline void meq_mc_hv_and_v(uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
-                                   int size, int dx_v, int is_avg)
+/* Zero register spilling: row-by-row HV into hv_buf[16*4] (256B eDRAM stack),
+ * then clean 12-reg sliding-window V pass averaged directly to dst. */
+static __attribute__((noinline)) void meq_mc_hv_and_v(
+    uint8_t *dst, const uint8_t *src, ptrdiff_t stride,
+    int size, int dx_v, int is_avg)
 {
     int16_t tmp[21 * 16];
+    uint32_t hv_buf[16 * 4];
+    const int words = size >> 2;
+
     const uint8_t *sr = src - 2 * stride;
     for (int y = 0; y < size + 5; ++y) {
         int16_t *tr = tmp + y * size;
-        for (int x = 0; x < size; x += 4)
-            meq_h6_raw4(tr + x, sr + x);
+        uint32_t w0 = meq_ulw(sr - 2);
+        for (int x = 0; x < size; x += 4) {
+            uint32_t w1 = meq_ulw(sr + x + 2);
+            meq_h6_raw4_from_words(tr + x, w0, w1, (int)sr[x + 6]);
+            w0 = w1;
+        }
         sr += stride;
+    }
+
+    const int16_t *r0 = tmp;
+    const int16_t *r1 = r0 + size;
+    const int16_t *r2 = r1 + size;
+    const int16_t *r3 = r2 + size;
+    const int16_t *r4 = r3 + size;
+    const int16_t *r5 = r4 + size;
+    for (int y = 0; y < size; ++y) {
+        for (int w = 0; w < words; ++w) {
+            int x = w << 2;
+            hv_buf[y * words + w] =
+                (uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 0) |
+                ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 1) << 8) |
+                ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 2) << 16) |
+                ((uint32_t)meq_hv_1px(r0, r1, r2, r3, r4, r5, x + 3) << 24);
+        }
+        r0 = r1; r1 = r2; r2 = r3; r3 = r4; r4 = r5; r5 += size;
     }
 
     const uint32_t mask = 0x00ff00ffu;
     const uint8_t *sv_base = src + dx_v;
-    for (int x = 0; x < size; x += 4) {
-        const int16_t *t = tmp + x;
+    for (int w = 0; w < words; ++w) {
+        int x = w << 2;
         const uint8_t *s = sv_base + x - 2 * stride;
         uint8_t *d = dst + x;
-
-        int t0_0 = t[0], t0_1 = t[1], t0_2 = t[2], t0_3 = t[3]; t += size;
-        int t1_0 = t[0], t1_1 = t[1], t1_2 = t[2], t1_3 = t[3]; t += size;
-        int t2_0 = t[0], t2_1 = t[1], t2_2 = t[2], t2_3 = t[3]; t += size;
-        int t3_0 = t[0], t3_1 = t[1], t3_2 = t[2], t3_3 = t[3]; t += size;
-        int t4_0 = t[0], t4_1 = t[1], t4_2 = t[2], t4_3 = t[3]; t += size;
-
         uint32_t p0 = meq_ulw(s); s += stride;
         uint32_t p1 = meq_ulw(s); s += stride;
         uint32_t p2 = meq_ulw(s); s += stride;
@@ -342,24 +363,12 @@ static inline void meq_mc_hv_and_v(uint8_t *dst, const uint8_t *src, ptrdiff_t s
         uint32_t r4l = p4 & mask, r4h = (p4 >> 8) & mask;
 
         for (int y = 0; y < size; ++y) {
-            int t5_0 = t[0], t5_1 = t[1], t5_2 = t[2], t5_3 = t[3]; t += size;
             uint32_t p5 = meq_ulw(s); s += stride;
             uint32_t r5l = p5 & mask, r5h = (p5 >> 8) & mask;
-
-            int q0 = meq_clip_u8(((t2_0 + t3_0) * 20 - (t1_0 + t4_0) * 5 + (t0_0 + t5_0) + 512) >> 10);
-            int q1 = meq_clip_u8(((t2_1 + t3_1) * 20 - (t1_1 + t4_1) * 5 + (t0_1 + t5_1) + 512) >> 10);
-            int q2 = meq_clip_u8(((t2_2 + t3_2) * 20 - (t1_2 + t4_2) * 5 + (t0_2 + t5_2) + 512) >> 10);
-            int q3 = meq_clip_u8(((t2_3 + t3_3) * 20 - (t1_3 + t4_3) * 5 + (t0_3 + t5_3) + 512) >> 10);
-            uint32_t hv = (uint32_t)q0 | ((uint32_t)q1 << 8) | ((uint32_t)q2 << 16) | ((uint32_t)q3 << 24);
-            uint32_t v  = meq_v6_4px(r0l, r0h, r1l, r1h, r2l, r2h, r3l, r3h, r4l, r4h, r5l, r5h);
-            meq_store4(d, meq_avg4(v, hv), is_avg);
+            uint32_t v = meq_v6_4px(r0l, r0h, r1l, r1h, r2l, r2h, r3l, r3h, r4l, r4h, r5l, r5h);
+            meq_store4(d, meq_avg4(v, hv_buf[y * words + w]), is_avg);
             d += stride;
 
-            t0_0 = t1_0; t0_1 = t1_1; t0_2 = t1_2; t0_3 = t1_3;
-            t1_0 = t2_0; t1_1 = t2_1; t1_2 = t2_2; t1_3 = t2_3;
-            t2_0 = t3_0; t2_1 = t3_1; t2_2 = t3_2; t2_3 = t3_3;
-            t3_0 = t4_0; t3_1 = t4_1; t3_2 = t4_2; t3_3 = t4_3;
-            t4_0 = t5_0; t4_1 = t5_1; t4_2 = t5_2; t4_3 = t5_3;
             r0l = r1l; r0h = r1h;
             r1l = r2l; r1h = r2h;
             r2l = r3l; r2h = r3h;
@@ -369,7 +378,7 @@ static inline void meq_mc_hv_and_v(uint8_t *dst, const uint8_t *src, ptrdiff_t s
     }
 }
 
-/* Instantiate all 15 non-zero phases for sizes 16, 8, 4 (put + avg) */
+/* Thin tail-call wrappers for FFmpeg H264QpelContext table */
 #define MEQ_DEFINE_SIZE(S) \
 static void meq_put_##S##_10(uint8_t *d, const uint8_t *s, ptrdiff_t st) { meq_mc_h(d, s, st, S, 1, 0); } \
 static void meq_put_##S##_20(uint8_t *d, const uint8_t *s, ptrdiff_t st) { meq_mc_h(d, s, st, S, 0, 0); } \

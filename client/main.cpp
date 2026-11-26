@@ -143,7 +143,8 @@ int main(int argc, char** argv) {
         sceKernelExitGame();
         return 1;
     }
-    client_storage_index = root == wili_storage_roots[0] ? 0 : root == wili_storage_roots[1] ? 1 : 2;
+    client_storage_index = std::strcmp(root, WILI_STORAGE_MS0) == 0 ? 0
+                         : std::strcmp(root, WILI_STORAGE_EF0) == 0 ? 1 : 2;
     client_storage_device = std::strncmp(root, "ms0:", 4) == 0 ? "ms0:"
                           : std::strncmp(root, "ef0:", 4) == 0 ? "ef0:" : "host0:";
     WLOG_I(WLC_CLIENT, "root=%s", root);
@@ -164,12 +165,14 @@ int main(int argc, char** argv) {
     const int playbackTest = controlledPlaybackTest();
     logMemory("playback_test_complete");
     ui_resume();
-    ui_startup_status("播放测试完成 · START 退出");
-    for (;;) {
-        SceCtrlData pad{};
-        sceCtrlReadBufferPositive(&pad, 1);
-        if (pad.Buttons & PSP_CTRL_START) break;
-        sceKernelDelayThreadCB(10000);
+    if (!playbackTestAutoExit) {
+        ui_startup_status("播放测试完成 · START 退出");
+        for (;;) {
+            SceCtrlData pad{};
+            sceCtrlReadBufferPositive(&pad, 1);
+            if (pad.Buttons & PSP_CTRL_START) break;
+            sceKernelDelayThreadCB(10000);
+        }
     }
     ui_shutdown();
     sceKernelExitGame();

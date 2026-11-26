@@ -27,17 +27,25 @@ struct PlaybackTestPresentation {
 };
 struct PlaybackTestSource {
     FILE* file = nullptr;
+    std::vector<uint8_t> ram;
     SceUID lock = -1;
     volatile bool cancelled = false, interrupted = false;
     PspVideoSource source{};
 
-    bool open(const std::string& path, bool live = false) {
+    bool open(const std::string& path, bool live = false, bool preload = false) {
         file = std::fopen(path.c_str(), "rb");
         if (!file) return false;
         std::fseek(file, 0, SEEK_END);
         const long bytes = std::ftell(file);
         lock = sceKernelCreateSema("test_source", 0, 1, 1, nullptr);
         if (lock < 0 || bytes <= 0) return false;
+        if (preload && bytes <= 4 * 1024 * 1024) {
+            ram.resize(static_cast<size_t>(bytes));
+            std::fseek(file, 0, SEEK_SET);
+            if (std::fread(ram.data(), 1, ram.size(), file) != ram.size()) return false;
+            std::fclose(file);
+            file = nullptr;
+        }
         source.opaque = this;
         source.interrupt_reads = [](void* opaque, int interrupted) {
             static_cast<PlaybackTestSource*>(opaque)->interrupted = interrupted != 0;
@@ -45,6 +53,14 @@ struct PlaybackTestSource {
         source.size = live ? -1 : bytes;
         source.read_at = [](void* opaque, int64_t offset, void* buffer, int length) {
             auto& input = *static_cast<PlaybackTestSource*>(opaque);
+            if (!input.ram.empty()) {
+                if (input.cancelled || input.interrupted || offset < 0) return -1;
+                if (static_cast<size_t>(offset) >= input.ram.size()) return 0;
+                const size_t avail = input.ram.size() - static_cast<size_t>(offset);
+                const size_t n = static_cast<size_t>(length) < avail ? static_cast<size_t>(length) : avail;
+                std::memcpy(buffer, input.ram.data() + offset, n);
+                return static_cast<int>(n);
+            }
             sceKernelWaitSema(input.lock, 1, nullptr);
             int result = -1;
             if (!input.cancelled && !input.interrupted && offset >= 0 && offset <= 0x7fffffff &&
@@ -68,7 +84,10 @@ struct PlaybackTestSource {
 
 #include "../benchmarks/bilibili/device_runner.hpp"
 
+static bool playbackTestAutoExit = false;
+
 int controlledPlaybackTest() {
+    playbackTestAutoExit = false;
     if (FILE* benchmark = std::fopen(CLIENT_PATH("/benchmark.json"), "rb"))
         return bilibiliBenchmark(benchmark);
     using nlohmann::json;
@@ -81,6 +100,7 @@ int controlledPlaybackTest() {
         const size_t size = std::fread(text, 1, sizeof(text) - 1, file);
         std::fclose(file);
         const auto config = json::parse(text, text + size);
+        playbackTestAutoExit = config.value("auto_exit", false);
         const std::string video = std::string(CLIENT_ROOT) + "/" + config.at("video").get<std::string>();
         const std::string mode = config.value("mode", "file");
         const int repeats = config.value("repeat", 1);
@@ -119,11 +139,11 @@ int controlledPlaybackTest() {
                 options.source = bili_playback_source(&networkPlayback);
                 options.audio_source = bili_playback_audio_source(&networkPlayback);
             } else if (mode != "file") {
-                if (!videoInput.open(video, mode == "live")) break;
+                if (!videoInput.open(video, mode == "live", config.value("preload", false))) break;
                 options.source = &videoInput.source;
             }
             if (mode == "split") {
-                if (!audioInput.open(std::string(CLIENT_ROOT) + "/" + config.at("audio").get<std::string>())) break;
+                if (!audioInput.open(std::string(CLIENT_ROOT) + "/" + config.at("audio").get<std::string>(), false, config.value("preload", false))) break;
                 options.audio_source = &audioInput.source;
             }
             PspVideoSettings settings{16, 3, {16, 32, 64}, 1, 1, 75, 0, 0};
