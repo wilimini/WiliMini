@@ -556,6 +556,27 @@ static __attribute__((noinline)) void mefp_biweight_w(
 {
     int off = ((offset + 1) | 1) << log2_denom;
     int sh = log2_denom + 1;
+    /* Bit-exact 2-lane 16-bit SWAR fast path for non-negative unit-sum weights
+     * with zero offset (covers all standard H.264 implicit weighted bipred:
+     * log2_denom=5, w0+w1=64, off=32 -> max lane 255*64+32=16352, zero clip). */
+    if (offset == 0 && weightd >= 0 && weights >= 0 && sh <= 7 &&
+        (weightd + weights) == (1 << sh)) {
+        const uint32_t mask = 0x00ff00ffu;
+        const uint32_t wd_u = (uint32_t)weightd;
+        const uint32_t ws_u = (uint32_t)weights;
+        const uint32_t bias = ((uint32_t)off << 16) | (uint32_t)off;
+        for (int y = 0; y < height; ++y, dst += stride, src += stride) {
+            for (int x = 0; x < width; x += 4) {
+                uint32_t wd, ws;
+                __asm__ volatile("lw %0, 0(%2)\n\tlw %1, 0(%3)" : "=&r"(wd), "=&r"(ws) : "r"(dst + x), "r"(src + x) : "memory");
+                uint32_t lo = ((wd & mask) * wd_u + (ws & mask) * ws_u + bias) >> sh;
+                uint32_t hi = (((wd >> 8) & mask) * wd_u + ((ws >> 8) & mask) * ws_u + bias) >> sh;
+                uint32_t out = (lo & mask) | ((hi & mask) << 8);
+                __asm__ volatile("sw %0, 0(%1)" :: "r"(out), "r"(dst + x) : "memory");
+            }
+        }
+        return;
+    }
     for (int y = 0; y < height; ++y, dst += stride, src += stride) {
         for (int x = 0; x < width; x += 4) {
             uint32_t wd, ws;
