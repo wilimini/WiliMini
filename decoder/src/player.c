@@ -498,6 +498,8 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
                 "  \"mefp_inter_mbs\": %u,\n"
                 "  \"mefp_wait_us\": %u,\n"
                 "  \"mefp_capture_us\": %llu,\n"
+                "  \"mefp_me_busy_ticks\": %llu,\n"
+                "  \"mefp_me_max_ticks\": %u,\n"
                 "  \"mefp_error\": %d,\n",
                 mefp_final_stats.recon_frames,
                 mefp_final_stats.fallback_frames,
@@ -505,6 +507,8 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
                 mefp_final_stats.inter_mbs,
                 mefp_final_stats.wait_us,
                 (unsigned long long)mefp_final_stats.capture_us,
+                (unsigned long long)mefp_final_stats.me_busy_ticks,
+                mefp_final_stats.me_max_ticks,
                 mefp_final_stats.error);
 #endif
         fprintf(out, "  \"profiling\": %s,\n  \"packet_records_truncated\": %s,\n",
@@ -599,7 +603,7 @@ static int receive_frames(AVCodecContext *codec, AVFrame *frame,
         if (*output_count == WARMUP_FRAMES) source_memory("decode");
         av_frame_unref(frame);
         if (*output_count == WARMUP_FRAMES) {
-            if (video_output_finish() < 0) return -1;
+            if (profile_requested && video_output_finish() < 0) return -1;
             memset(psp_profile_stages, 0, sizeof(psp_profile_stages));
             psp_profile_enabled = profile_requested;
             *measure_start = tick_us();
@@ -753,13 +757,19 @@ decode_again:
             ++audio.adaptive_packets;
         }
         /* A different stream can contain reference B pictures. Discarding all
-         * B pictures to catch up corrupts their descendants. For clients, skip
-         * compressed packets until a future keyframe, then reset references.
-         * Audio keeps its original clock; no corrupt references are submitted. */
+         * B pictures to catch up corrupts their descendants. First shed only
+         * non-reference frames (AVDISCARD_NONREF never breaks B-pyramid refs)
+         * when slightly behind; fall back to keyframe catch-up only if severely
+         * behind (>400 ms). */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
-            if (!catchup_to_key && clock_us - packet_us > 250000) {
+            int64_t behind_us = clock_us - packet_us;
+            if (!catchup_to_key && PSP_SKIP_FRAME == AVDISCARD_DEFAULT && behind_us > 50000) {
+                codec->skip_frame = AVDISCARD_NONREF;
+                ++audio.adaptive_packets;
+            }
+            if (!catchup_to_key && behind_us > 400000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }

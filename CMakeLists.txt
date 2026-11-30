@@ -136,6 +136,8 @@ add_library(pspvideo STATIC
     "${ME_CORE_ROOT}/me-core-mapping.c")
 if(NOT BILI_DEVICE_PLAYBACK_CPU_RENDER)
     target_sources(pspvideo PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c)
+    set_source_files_properties(decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c
+        PROPERTIES COMPILE_OPTIONS "-O3")
 endif()
 target_compile_definitions(pspvideo PRIVATE ${DECODER_DEFINITIONS})
 target_compile_definitions(pspvideo PRIVATE BILI_PPSSPP_SCE_MPEG=$<BOOL:${BILI_PPSSPP_SCE_MPEG}>)

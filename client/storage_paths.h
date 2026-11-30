@@ -9,7 +9,11 @@
 #define WILI_STORAGE_HOST0 "host0:/dist/PSP/GAME/WiliMini"
 
 static const char *const wili_storage_roots[] = {
+#ifdef BILI_STORAGE_HOST0_FIRST
+    WILI_STORAGE_HOST0, WILI_STORAGE_MS0, WILI_STORAGE_EF0
+#else
     WILI_STORAGE_MS0, WILI_STORAGE_EF0, WILI_STORAGE_HOST0
+#endif
 };
 
 /* Select a complete package before loading any module, so versions cannot mix. */

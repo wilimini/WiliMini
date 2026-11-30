@@ -14,6 +14,8 @@ typedef struct {
     unsigned inter_mbs;
     unsigned wait_us;         /* SC time spent waiting for ME */
     uint64_t capture_us;      /* SC time spent capturing macroblocks */
+    uint64_t me_busy_ticks;   /* ME CP0 $9 cycles spent reconstructing frames */
+    unsigned me_max_ticks;    /* worst single-frame ME CP0 $9 cycles */
     int error;
 } MefpStats;
 

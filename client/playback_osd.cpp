@@ -493,23 +493,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         }
     }
     lastDraw_ = now;
-    if (yuvFrame) {
-        // Convert into the clean video page; overlays are composed below.
-        sceGuStart(GU_DIRECT, commands_);
-        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(2 * frameBytes), 512);
-        sceGuOffset(2048 - 240, 2048 - 136);
-        sceGuViewport(2048, 2048, 480, 272);
-        sceGuScissor(0, 0, 480, 272);
-        sceGuEnable(GU_SCISSOR_TEST);
-        sceGuDisable(GU_DEPTH_TEST);
-        sceGuDisable(GU_CULL_FACE);
-        sceGuDisable(GU_ALPHA_TEST);
-        yuv_.draw(*yuvFrame);
-        sceGuFinish();
-        sceGuSync(0, 0);
-    }
     sceGuStart(GU_DIRECT, commands_);
-    sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(page_ * frameBytes), 512);
     sceGuOffset(2048 - 240, 2048 - 136);
     sceGuViewport(2048, 2048, 480, 272);
     sceGuScissor(0, 0, 480, 272);
@@ -517,9 +501,34 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
-    sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 512, vram(2 * frameBytes),
-                   0, 0, 512, vram(page_ * frameBytes));
-    sceGuTexSync();
+
+    const bool visible = status.controls_visible || status.seeking || status.buffering || !haveFrame_;
+    const bool hasOverlay = visible || status.menu_open || status.paused ||
+                            (shownMessage_ && now < messageUntil_) ||
+                            (status.settings.danmaku_enabled && !comments_.empty()) ||
+                            (status.settings.subtitle_track > 0 && !subtitles_.empty());
+    if (yuvFrame && !hasOverlay) {
+        // Fast path: render YUV directly into the target display page and skip
+        // the 480x272x4 VRAM page-2 copy when no overlays will touch it.
+        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(page_ * frameBytes), 512);
+        yuv_.draw(*yuvFrame);
+        cleanPage_ = page_;
+    } else {
+        if (yuvFrame) {
+            // Convert into the clean video page in the same GU list; copy to page_ below.
+            sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(2 * frameBytes), 512);
+            yuv_.draw(*yuvFrame);
+            sceGuTexSync();
+            cleanPage_ = 2;
+        }
+        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(page_ * frameBytes), 512);
+        if (cleanPage_ != page_) {
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 512, vram(cleanPage_ * frameBytes),
+                           0, 0, 512, vram(page_ * frameBytes));
+            sceGuTexSync();
+        }
+    }
+    if (hasOverlay) {
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     drawComments(status);
@@ -531,7 +540,6 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     constexpr unsigned white = 0xffffffff, muted = 0xffc8c3bf, pink = 0xff9972fb;
-    const bool visible = status.controls_visible || status.seeking || status.buffering || !haveFrame_;
     if (visible) {
         gradient(0, 62, 175, 0);
         gradient(166, 106, 0, 225);
@@ -619,11 +627,17 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             text(286, 132, message ? overlayMessages_[message] : noSubtitles_, muted, 448, 12);
         }
     }
+    } // hasOverlay
     sceGuFinish();
     sceGuSync(0, 0);
-    // Only flip after DMA + GE completion, and never draw into scanout.
-    sceDisplayWaitVblankStart();
-    sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_IMMEDIATE);
+    // Avoid blocking up to 16.7 ms on VBlank when the previous NEXTFRAME swap
+    // has already completed (>17 ms ago); wait only if flipping faster than 60 Hz.
+    static uint64_t lastFlipUs = 0;
+    const uint64_t flipNow = sceKernelGetSystemTimeWide();
+    if (lastFlipUs && flipNow - lastFlipUs < 17000)
+        sceDisplayWaitVblankStart();
+    sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    lastFlipUs = sceKernelGetSystemTimeWide();
     page_ ^= 1;
     return 0;
 }

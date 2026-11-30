@@ -87,8 +87,11 @@ static int pacer_worker(SceSize size, void *arg)
             int64_t delta = target - audio_clock_us();
             int paused = playback_is_paused();
             if ((!paused && delta <= 0) || (paused && (!pacer_presented || pacer_seek_preview))) break;
-            if (present_video(NULL, PSP_VIDEO_PIXEL_FORMAT_YUV420P) < 0) { pacer_error = -113; drop = 1; break; }
-            sceKernelDelayThread(delta > 2000 || paused ? 2000 : (unsigned)delta);
+            if (paused || delta > 33000) {
+                if (present_video(NULL, PSP_VIDEO_PIXEL_FORMAT_YUV420P) < 0) { pacer_error = -113; drop = 1; break; }
+            }
+            unsigned sleep_us = paused ? 10000u : (delta > 10000 ? 10000u : (unsigned)delta);
+            sceKernelDelayThread(sleep_us);
             if (audio_playback_failed()) drop = 1;
         }
         if (playback_seeking) drop = 1;
@@ -96,8 +99,12 @@ static int pacer_worker(SceSize size, void *arg)
         int64_t late = drop ? 0 : audio_clock_us() - target;
         /* Never spend GE time displaying obsolete queued pictures. */
         if (!drop && !playback_is_paused() && pacer_produced - pacer_consumed > 1) {
-            int64_t next_pts = pacer_pts[(pacer_consumed + 1) % pacer_slots];
-            if (audio_clock_us() >= (pacer_pts[slot] + next_pts) / 2) drop = 1;
+            unsigned next_slot = (pacer_consumed + 1) % pacer_slots;
+            int64_t next_pts = pacer_pts[next_slot];
+            int64_t now_audio = audio_clock_us();
+            if (now_audio >= next_pts &&
+                (pacer_frame_ready(pacer_seq[next_slot]) || now_audio >= next_pts + 33333))
+                drop = 1;
         }
         if (!drop && !quit_requested) {
             const uint64_t begin = sceKernelGetSystemTimeWide();
