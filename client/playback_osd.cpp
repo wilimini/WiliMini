@@ -474,7 +474,13 @@ void PlaybackOsd::gradient(int y, int height, unsigned topAlpha, unsigned bottom
 int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspVideoStatus& status) {
     const uint64_t now = sceKernelGetSystemTimeWide();
     receiveOverlays();
-    if (!pixels && now - lastDraw_ < 33333) return 0;
+    if (!pixels && now - lastDraw_ < 14000) return 0;
+    const bool visible = status.controls_visible || status.seeking || status.buffering || !haveFrame_;
+    const bool hasOverlay = visible || status.menu_open || status.paused ||
+                            (shownMessage_ && now < messageUntil_) ||
+                            (status.settings.danmaku_enabled && !comments_.empty()) ||
+                            (status.settings.subtitle_track > 0 && !subtitles_.empty());
+    if (!pixels && !hasOverlay && !lastHasOverlay_) return 0;
     const PspVideoYuvFrame* yuvFrame = nullptr;
     if (pixels) {
         // The previous GU list has completed before this clean page is reused.
@@ -492,7 +498,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             if (!overlayStarted_) { sceKernelDeleteThread(overlayThread_); overlayThread_ = -1; }
         }
     }
-    lastDraw_ = now;
+    lastHasOverlay_ = hasOverlay;
     sceGuStart(GU_DIRECT, commands_);
     sceGuOffset(2048 - 240, 2048 - 136);
     sceGuViewport(2048, 2048, 480, 272);
@@ -502,11 +508,6 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
 
-    const bool visible = status.controls_visible || status.seeking || status.buffering || !haveFrame_;
-    const bool hasOverlay = visible || status.menu_open || status.paused ||
-                            (shownMessage_ && now < messageUntil_) ||
-                            (status.settings.danmaku_enabled && !comments_.empty()) ||
-                            (status.settings.subtitle_track > 0 && !subtitles_.empty());
     if (yuvFrame && !hasOverlay) {
         // Fast path: render YUV directly into the target display page and skip
         // the 480x272x4 VRAM page-2 copy when no overlays will touch it.
@@ -638,6 +639,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         sceDisplayWaitVblankStart();
     sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
     lastFlipUs = sceKernelGetSystemTimeWide();
+    lastDraw_ = lastFlipUs;
     page_ ^= 1;
     return 0;
 }
