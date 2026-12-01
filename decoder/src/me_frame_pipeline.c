@@ -1102,23 +1102,21 @@ int mefp_stop(void)
 
     int ret = 0;
     if (mefp_running) {
-        ret = mefp_drain();
         mefp_sc_ctrl()->stop = 1;
         __asm__ volatile("sync" ::: "memory");
-        int wret = meLabWait();
-        if (ret >= 0 && wret < 0) ret = wret;
-        mefp_running = 0;
+        ret = meLabWait();
     }
-    int sret = meLabShutdown();
-    if (ret >= 0 && sret < 0) ret = sret;
-    /* Only a clean stop proves ME no longer writes into the scratch. */
-    if (ret >= 0) {
-        free(mefp_scratch);
-        mefp_scratch = NULL;
-    }
+    int shutdown = meLabShutdown();
+    if (ret >= 0) ret = shutdown;
+    /* A bridge failure means the worker may still own these allocations. */
+    if (ret < 0) return ret;
+
+    mefp_running = 0;
+    free(mefp_scratch);
+    mefp_scratch = NULL;
     mefp_free_slots();
     mefp_pool_reset();
-    return ret < 0 ? ret : mefp_stat_error;
+    return 0;
 }
 
 void mefp_get_stats(MefpStats *out)

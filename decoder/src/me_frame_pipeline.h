@@ -37,6 +37,7 @@ int mefp_seq_is_done(uint32_t seq);
 /* Waits for all queued ME work and releases held reference frames. */
 int mefp_drain(void);
 /* Stops the worker and removes the hooks. */
+/* Reports only worker shutdown errors. Drain reports playback errors. */
 int mefp_stop(void);
 /* Unlocks Partition 5 volatile memory after FFmpeg has released all AVFrames. */
 void mefp_release_vmem(void);

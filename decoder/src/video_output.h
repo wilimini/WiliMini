@@ -72,16 +72,13 @@ static int video_output_finish(void)
 }
 static int video_output_shutdown(void)
 {
-    int ret = video_output_finish();
     pacer_close();
 #if PSP_ME_PIPELINE
     int shutdown = mefp_stop();
     // A failed stop does not prove ME stopped writing. Keep its frames alive.
-    if (shutdown >= 0) pacer_release();
-    return ret < 0 ? ret : shutdown;
-#else
-    pacer_release();
-    return ret;
+    if (shutdown < 0) return shutdown;
 #endif
+    pacer_release();
+    return 0;
 }
 #endif
