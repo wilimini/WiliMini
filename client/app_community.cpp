@@ -129,13 +129,15 @@ void App::browseMove(int dx, int dy) {
   if (!movement)
     return;
   const size_t count = frame.page.items.size();
-  // The final row is an explicit pagination/retry target.
+  // Keep the final row selectable for an explicit retry.
   const size_t total = count + (frame.page.hasMore ? 1 : 0);
   if (total)
     frame.selection = static_cast<size_t>(
         std::max(0, std::min(static_cast<int>(total) - 1,
                              static_cast<int>(frame.selection) + movement)));
-  browseState().confirmingDelete = false;
+  frame.confirmingDelete = false;
+  if (dy > 0 && frame.selection >= count && frame.page.hasMore && !frame.error)
+    browseMore();
 }
 void App::browseBack() {
   back();

@@ -1231,7 +1231,7 @@ bool App::startPrefetchIfWanted() {
         if (job != Job::Search && pfPage_ < 2) return false;
     } else if (screen() == Screen::Browse && hasBrowse()) {
         const auto &frame = browseState();
-        if (frame.error || !frame.page.hasMore || !isVideoListPage(frame.page) ||
+        if (frame.error || !frame.page.hasMore || frame.page.items.empty() ||
             frame.selection + kLookahead < frame.page.items.size())
             return false;
         job = Job::Browse;
@@ -1292,7 +1292,11 @@ void App::commitPrefetch(bool promoted) {
     commitJob();  // appends exactly like an explicit load...
     if (!promoted) {  // ...but leaves the reader where they were
         root().selection = rootSelection;
-        if (hasBrowse()) browseState().selection = browseSelection;
+        if (hasBrowse()) {
+            auto &frame = browseState();
+            const size_t selectable = frame.page.items.size() + (frame.page.hasMore ? 1 : 0);
+            frame.selection = selectable ? std::min(browseSelection, selectable - 1) : 0;
+        }
         status_ = status;
     }
     coverDirty_ = true;
@@ -1633,6 +1637,8 @@ void App::commitJob() {
                 frame.page.hasMore = stagedBrowse_.hasMore;
                 frame.page.nextCursor = stagedBrowse_.nextCursor;
                 frame.page.nextAux = stagedBrowse_.nextAux;
+                if (!frame.page.hasMore && frame.selection >= frame.page.items.size())
+                    frame.selection = frame.page.items.empty() ? 0 : frame.page.items.size() - 1;
             } else {
                 const bool openingSeason = frame.page.items.empty() && stagedBrowse_.request.kind == BrowseKind::Season;
                 const int landing = seasonLanding_;

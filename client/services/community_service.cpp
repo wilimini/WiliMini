@@ -662,6 +662,7 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
             out.items.push_back(season(j));
       out.hasMore = flag(d, "has_next");
       out.nextCursor = str(d, "next_cursor");
+      out.hasMore = out.hasMore && !out.nextCursor.empty() && out.nextCursor != r.cursor;
       break;
     case BrowseKind::LiveAreas:
       for (const auto &group : d.at("list"))
