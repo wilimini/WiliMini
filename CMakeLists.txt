@@ -391,6 +391,7 @@ add_custom_command(TARGET bootstrap POST_BUILD
 set(LOADER_PARAM_SFO "${CMAKE_BINARY_DIR}/loader/PARAM.SFO")
 set(LOADER_EBOOT_PBP "${CMAKE_BINARY_DIR}/loader/EBOOT.PBP")
 set(ICON0_PNG "${ROOT}/assets/ICON0.png")
+set(PIC1_PNG "${ROOT}/assets/PIC1.png")
 add_custom_command(OUTPUT "${LOADER_EBOOT_PBP}"
     BYPRODUCTS "${LOADER_PARAM_SFO}"
     # APP_VER accepts a numeric PSP version, not git-describe suffixes.
@@ -400,10 +401,10 @@ add_custom_command(OUTPUT "${LOADER_EBOOT_PBP}"
         "${LOADER_EBOOT_PBP}"
         "${LOADER_PARAM_SFO}"
         "${ICON0_PNG}"
-        NULL NULL NULL NULL
+        NULL NULL "${PIC1_PNG}" NULL
         "${CMAKE_BINARY_DIR}/loader/bootstrap.prx"
         NULL
-    DEPENDS bootstrap "${ICON0_PNG}" "${CMAKE_CURRENT_LIST_FILE}"
+    DEPENDS bootstrap "${ICON0_PNG}" "${PIC1_PNG}" "${CMAKE_CURRENT_LIST_FILE}"
     COMMENT "Generating loader EBOOT.PBP")
 add_custom_target(eboot DEPENDS "${LOADER_EBOOT_PBP}")
 
