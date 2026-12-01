@@ -64,8 +64,8 @@ static int pacer_worker(SceSize size, void *arg)
     int64_t previous_pts = AV_NOPTS_VALUE;
     unsigned generation = pacer_generation;
     for (;;) {
-        /* Without a new frame, refresh the overlays at about 30 Hz. */
-        SceUInt refresh_timeout = 33000;
+        /* Without a new frame, refresh the overlays at 60 Hz. */
+        SceUInt refresh_timeout = 14000;
         int ready = sceKernelWaitSema(pacer_ready, 1, &refresh_timeout);
         if (ready < 0) {
             if (pacer_stop) return 0;
@@ -87,10 +87,10 @@ static int pacer_worker(SceSize size, void *arg)
             int64_t delta = target - audio_clock_us();
             int paused = playback_is_paused();
             if ((!paused && delta <= 0) || (paused && (!pacer_presented || pacer_seek_preview))) break;
-            if (paused || delta > 33000) {
+            if (paused || delta > 14000) {
                 if (present_video(NULL, PSP_VIDEO_PIXEL_FORMAT_YUV420P) < 0) { pacer_error = -113; drop = 1; break; }
             }
-            unsigned sleep_us = paused ? 10000u : (delta > 10000 ? 10000u : (unsigned)delta);
+            unsigned sleep_us = paused ? 8000u : (delta > 4000 ? 4000u : (unsigned)delta);
             sceKernelDelayThread(sleep_us);
             if (audio_playback_failed()) drop = 1;
         }

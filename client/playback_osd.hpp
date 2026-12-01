@@ -64,6 +64,7 @@ private:
     unsigned count_ = 0, page_ = 1, cleanPage_ = 2;
     uint64_t lastDraw_ = 0;
     bool haveFrame_ = false;
+    bool lastHasOverlay_ = false;
     GeYuvRenderer yuv_;
     std::string title_, seeking_, buffering_, qualityNames_[3];
     std::string menuLabels_[5], density_[3], on_, off_, noSubtitles_, display_;
