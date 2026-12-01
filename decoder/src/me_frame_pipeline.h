@@ -38,6 +38,8 @@ int mefp_seq_is_done(uint32_t seq);
 int mefp_drain(void);
 /* Stops the worker and removes the hooks. */
 int mefp_stop(void);
+/* Unlocks Partition 5 volatile memory after FFmpeg has released all AVFrames. */
+void mefp_release_vmem(void);
 void mefp_get_stats(MefpStats *out);
 
 #endif /* PSP_ME_FRAME_PIPELINE_H */

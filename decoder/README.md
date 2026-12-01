@@ -73,9 +73,11 @@ HOME 退出由宿主注册回调并调用 `psp_video_stop()`。返回前会等�
 宽高不超过 1680 个宏块、行距不超过 1024 的片；其余帧（隔行、MBAFF、开启去块等）
 先排空 ME，再由 FFmpeg 在 SC 上重建，同样经 GE 呈现。
 
-两种 ME 后端运行同一工作函数：Custom Core 直接调用，并把边缘模拟和双向预测
-暂存区放在 ME eDRAM；MIST 经 `me/me_entry.S` 的跳板进入，暂存区改在主内存
-分配，不改动固件的 eDRAM 布局。MIST 路径在整个播放期间占用固件的 ME 处理函数；
+两种 ME 后端运行同一工作函数：Custom Core 直接调用，把边缘模拟和双向预测
+暂存区放在 ME eDRAM，并在播放期间通过 `sceKernelVolatileMemTryLock` 申请 4 MiB Partition 5
+易失内存存放 4 个 ME 帧命令槽（含预分配 MC/系数池）以及优先分配的 YUV420P 帧平面（满后无缝回退主堆，
+播放结束且 FFmpeg 释放全部帧后解锁）；MIST 经 `me/me_entry.S` 的跳板进入，暂存区改在主内存
+分配，不改动固件的 eDRAM 布局，也不占用 Partition 5。MIST 路径在整个播放期间占用固件的 ME 处理函数；
 播放器音频为软件解码，不依赖固件 ME 服务。MIST 上的流水线尚未在真机验证。
 
 `BILI_DEVICE_PLAYBACK_CPU_RENDER=ON`（仅诊断构建）关闭 ME 流水线，所有帧由 SC 重建，

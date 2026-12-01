@@ -877,6 +877,9 @@ done:
     if (packet) av_packet_free(&packet);
     if (frame) av_frame_free(&frame);
     if (codec) avcodec_free_context(&codec);
+#if PSP_ME_PIPELINE
+    if (playback_cleanup_error >= 0) mefp_release_vmem();
+#endif
     source_memory("video_codec_closed");
     source_close(&format, &input_io);
     source_memory("video_source_closed");

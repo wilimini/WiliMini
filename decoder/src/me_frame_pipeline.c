@@ -15,7 +15,9 @@
  * gives it eDRAM scratch; MIST enters through the me_entry.S trampoline and
  * uses main-RAM scratch so the firmware's eDRAM is left alone. */
 #include <pspkernel.h>
+#include <pspsuspend.h>
 #include <me-core-mapper/me-core-mapper.h>
+#include <wili_log.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -56,6 +58,83 @@ static const AVFrame *mefp_open_cur_f;
 static int            mefp_frame_fallback;
 static int            mefp_any_sc_written;
 static unsigned       mefp_next_slot;
+
+/* Partition 5 (4 MiB volatile memory at 0x08400000) arena for Custom Core.
+ * Holds the 4 ME command slots + fixed mc_parts/coeff_pool (~1.62 MiB) and
+ * the remaining ~2.38 MiB serves 64-byte-aligned YUV420P frame planes before
+ * overflowing to the main heap. Unlocked only after ME stops and FFmpeg frees
+ * all AVFrames referencing it. */
+#define MEFP_VMEM_MC_PARTS  4096u
+#define MEFP_VMEM_COEFFS    131072u
+static uint8_t       *mefp_vmem_base;
+static size_t         mefp_vmem_size;
+static size_t         mefp_vmem_slots_end;
+static size_t         mefp_vmem_plane_off;
+static unsigned       mefp_vmem_plane_live;
+static size_t         mefp_vmem_plane_peak;
+static unsigned       mefp_vmem_plane_heap;
+static int            mefp_vmem_locked;
+
+static inline int mefp_in_vmem(const void *p)
+{
+    if (!mefp_vmem_base || !p) return 0;
+    uintptr_t a = (uintptr_t)p;
+    uintptr_t lo = (uintptr_t)mefp_vmem_base;
+    return a >= lo && a < lo + mefp_vmem_size;
+}
+
+static void *mefp_vmem_alloc_slot(size_t bytes)
+{
+    size_t aligned = (bytes + 63u) & ~(size_t)63u;
+    if (!mefp_vmem_base || mefp_vmem_slots_end + aligned > mefp_vmem_size)
+        return NULL;
+    void *p = mefp_vmem_base + mefp_vmem_slots_end;
+    mefp_vmem_slots_end += aligned;
+    mefp_vmem_plane_off = mefp_vmem_slots_end;
+    return p;
+}
+
+static void mefp_vmem_acquire(void)
+{
+    if (mefp_vmem_locked) return;
+    void *ptr = NULL;
+    int size = 0;
+    int ret = sceKernelVolatileMemTryLock(0, &ptr, &size);
+    if (ret == 0 && ptr && size >= 1024 * 1024) {
+        uintptr_t raw = (uintptr_t)ptr;
+        uintptr_t aligned = (raw + 63u) & ~(uintptr_t)63u;
+        size_t lost = (size_t)(aligned - raw);
+        mefp_vmem_base = (uint8_t *)aligned;
+        mefp_vmem_size = ((size_t)size - lost) & ~(size_t)63u;
+        mefp_vmem_slots_end = 0;
+        mefp_vmem_plane_off = 0;
+        mefp_vmem_plane_live = 0;
+        mefp_vmem_plane_peak = 0;
+        mefp_vmem_plane_heap = 0;
+        mefp_vmem_locked = 1;
+        WLOG_I(WLC_MEM, "vmem_lock ok addr=%p bytes=%u",
+               mefp_vmem_base, (unsigned)mefp_vmem_size);
+    } else {
+        WLOG_W(WLC_MEM, "vmem_lock failed ret=0x%08x size=%d; using heap", ret, size);
+    }
+}
+
+void mefp_release_vmem(void)
+{
+    if (!mefp_vmem_locked) return;
+    WLOG_I(WLC_MEM, "vmem_unlock slots=%u planes_peak=%u heap_planes=%u live=%u running=%d",
+           (unsigned)mefp_vmem_slots_end, (unsigned)mefp_vmem_plane_peak,
+           mefp_vmem_plane_heap, mefp_vmem_plane_live, mefp_running);
+    if (mefp_vmem_plane_live != 0 || mefp_running) return;
+    sceKernelVolatileMemUnlock(0);
+    mefp_vmem_base = NULL;
+    mefp_vmem_size = 0;
+    mefp_vmem_slots_end = 0;
+    mefp_vmem_plane_off = 0;
+    mefp_vmem_plane_peak = 0;
+    mefp_vmem_plane_heap = 0;
+    mefp_vmem_locked = 0;
+}
 
 /* Recently submitted target planes, so the presenter can find the sequence
  * number that finishes a decoded frame. */
@@ -461,7 +540,7 @@ static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_c
         if (!nbuf) return -1;
         if (s->mc_parts && s->mc_count)
             memcpy(nbuf, s->mc_parts, s->mc_count * sizeof(MefpMcPart));
-        free(s->mc_parts);
+        if (!mefp_in_vmem(s->mc_parts)) free(s->mc_parts);
         s->mc_parts = nbuf;
         s->mc_cap = ncap;
     }
@@ -474,7 +553,7 @@ static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_c
         if (!nbuf) return -1;
         if (s->coeff_pool && s->coeff_count)
             memcpy(nbuf, s->coeff_pool, s->coeff_count * sizeof(int16_t));
-        free(s->coeff_pool);
+        if (!mefp_in_vmem(s->coeff_pool)) free(s->coeff_pool);
         s->coeff_pool = nbuf;
         s->coeff_cap = ncap;
     }
@@ -754,18 +833,40 @@ static struct {
 static void mefp_plane_buf_free(void *opaque, uint8_t *data)
 {
     (void)opaque;
+    if (mefp_in_vmem(data)) {
+        if (mefp_vmem_plane_live > 0) --mefp_vmem_plane_live;
+        if (mefp_vmem_plane_live == 0) mefp_vmem_plane_off = mefp_vmem_slots_end;
+        return;
+    }
     free(data);
 }
 
 static AVBufferRef *mefp_plane_buf_alloc(size_t size)
 {
     size_t padded = (size + 63u) & ~(size_t)63u;
-    uint8_t *data = memalign(64, padded);
-    if (!data) return NULL;
+    uint8_t *data = NULL;
+    int from_vmem = 0;
+    if (mefp_vmem_base && mefp_vmem_plane_off + padded <= mefp_vmem_size) {
+        data = mefp_vmem_base + mefp_vmem_plane_off;
+        mefp_vmem_plane_off += padded;
+        ++mefp_vmem_plane_live;
+        size_t used = mefp_vmem_plane_off - mefp_vmem_slots_end;
+        if (used > mefp_vmem_plane_peak) mefp_vmem_plane_peak = used;
+        from_vmem = 1;
+    } else {
+        data = memalign(64, padded);
+        if (!data) return NULL;
+        ++mefp_vmem_plane_heap;
+    }
     memset(data, 0, padded);
     AVBufferRef *ref = av_buffer_create(data, (int)padded, mefp_plane_buf_free, NULL, 0);
     if (!ref) {
-        free(data);
+        if (from_vmem) {
+            if (mefp_vmem_plane_live > 0) --mefp_vmem_plane_live;
+            if (mefp_vmem_plane_live == 0) mefp_vmem_plane_off = mefp_vmem_slots_end;
+        } else {
+            free(data);
+        }
         return NULL;
     }
     return ref;
@@ -865,10 +966,11 @@ static void mefp_free_slots(void)
     for (int i = 0; i < MEFP_FRAME_SLOTS; ++i) {
         if (mefp_slot_cur[i]) mefp_release_slot_refs(i);
         if (mefp_slots[i]) {
-            free(mefp_slots[i]->mc_parts);
-            free(mefp_slots[i]->coeff_pool);
+            if (!mefp_in_vmem(mefp_slots[i]->mc_parts)) free(mefp_slots[i]->mc_parts);
+            if (!mefp_in_vmem(mefp_slots[i]->coeff_pool)) free(mefp_slots[i]->coeff_pool);
         }
-        free(mefp_slots[i]); mefp_slots[i] = NULL;
+        if (!mefp_in_vmem(mefp_slots[i])) free(mefp_slots[i]);
+        mefp_slots[i] = NULL;
         av_frame_free(&mefp_slot_cur[i]);
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r)
             av_frame_free(&mefp_slot_refs[i][r]);
@@ -879,8 +981,8 @@ int mefp_start(void)
 {
     const int backend = meLabBackend();
     if (backend != ME_BACKEND_CUSTOM_CORE && backend != ME_BACKEND_MIST) return AVERROR(ENODEV);
-    /* A failed stop may have left ME writing into the previous scratch. */
-    if (mefp_scratch) return AVERROR(EBUSY);
+    /* A failed stop may have left ME writing into the previous scratch or vmem. */
+    if (mefp_scratch || mefp_vmem_locked) return AVERROR(EBUSY);
 
     mefp_pool_reset();
     memset(&mefp_ring, 0, sizeof(mefp_ring));
@@ -898,24 +1000,36 @@ int mefp_start(void)
     mefp_stat_capture_us = 0;
     mefp_stat_error = 0;
 
+    /* Custom Core does not touch 0x88400000 (MIST writes boot params there). */
+    if (backend == ME_BACKEND_CUSTOM_CORE) mefp_vmem_acquire();
+
     int ret;
-    /* Two whole-frame command slots with compact pools that grow on demand. */
+    const unsigned init_mc = mefp_vmem_locked ? MEFP_VMEM_MC_PARTS : MEFP_INIT_MC_PARTS;
+    const unsigned init_coeff = mefp_vmem_locked ? MEFP_VMEM_COEFFS : MEFP_INIT_COEFFS;
     for (int i = 0; i < MEFP_FRAME_SLOTS; ++i) {
-        mefp_slots[i] = memalign(64, sizeof(MefpFrameSlot));
+        mefp_slots[i] = mefp_vmem_alloc_slot(sizeof(MefpFrameSlot));
+        if (!mefp_slots[i]) mefp_slots[i] = memalign(64, sizeof(MefpFrameSlot));
         mefp_slot_cur[i] = av_frame_alloc();
         mefp_slot_seq[i] = 0;
         mefp_slot_ref_count[i] = 0;
         if (!mefp_slots[i] || !mefp_slot_cur[i]) goto oom;
         memset(mefp_slots[i], 0, sizeof(MefpFrameSlot));
-        mefp_slots[i]->mc_parts = memalign(64, MEFP_INIT_MC_PARTS * sizeof(MefpMcPart));
-        mefp_slots[i]->coeff_pool = memalign(64, MEFP_INIT_COEFFS * sizeof(int16_t));
+        mefp_slots[i]->mc_parts = mefp_vmem_alloc_slot(init_mc * sizeof(MefpMcPart));
+        if (!mefp_slots[i]->mc_parts) mefp_slots[i]->mc_parts = memalign(64, init_mc * sizeof(MefpMcPart));
+        mefp_slots[i]->coeff_pool = mefp_vmem_alloc_slot(init_coeff * sizeof(int16_t));
+        if (!mefp_slots[i]->coeff_pool) mefp_slots[i]->coeff_pool = memalign(64, init_coeff * sizeof(int16_t));
         if (!mefp_slots[i]->mc_parts || !mefp_slots[i]->coeff_pool) goto oom;
-        mefp_slots[i]->mc_cap = MEFP_INIT_MC_PARTS;
-        mefp_slots[i]->coeff_cap = MEFP_INIT_COEFFS;
+        mefp_slots[i]->mc_cap = init_mc;
+        mefp_slots[i]->coeff_cap = init_coeff;
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r) {
             mefp_slot_refs[i][r] = av_frame_alloc();
             if (!mefp_slot_refs[i][r]) goto oom;
         }
+    }
+    if (mefp_vmem_locked) {
+        WLOG_I(WLC_MEM, "vmem_slots used=%u remain=%u",
+               (unsigned)mefp_vmem_slots_end,
+               (unsigned)(mefp_vmem_size - mefp_vmem_slots_end));
     }
 
     unsigned entry;
@@ -955,10 +1069,12 @@ int mefp_start(void)
             if (meLabShutdown() >= 0 && ret >= 0) {
                 free(mefp_scratch);
                 mefp_scratch = NULL;
+                mefp_free_slots();
+                mefp_release_vmem();
+            } else {
+                mefp_free_slots();
             }
-            ret = -212;
-            mefp_free_slots();
-            return ret;
+            return -212;
         }
     }
 
@@ -974,6 +1090,7 @@ fail:
     free(mefp_scratch);
     mefp_scratch = NULL;
     mefp_free_slots();
+    mefp_release_vmem();
     return ret;
 }
 
