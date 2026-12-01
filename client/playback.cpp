@@ -1,7 +1,9 @@
 #include "playback.hpp"
+#include "memory_budget.hpp"
 #include "services/bilibili_api.hpp"
 #include "api/wiliwili/bilibili/api.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -29,11 +31,16 @@ void liveLog(const char* format, ...) {
 void liveLog(const char*, ...) {}
 #endif
 
+bool playableVideo(const bilibili::DashMedia& item, int maxQuality) {
+    return item.id <= maxQuality && (item.id == 16 || item.id == 32 || item.id == 64) &&
+           item.codecid == 7 && item.width <= 1280 && item.height <= 720 && !item.base_url.empty();
+}
+
 const bilibili::DashMedia* selectVideo(const bilibili::VideoUrlResult& result, int quality) {
+    const int maxQuality = maxPlaybackQuality();
     const bilibili::DashMedia* selected = nullptr;
     for (const auto& item : result.dash.video) {
-        if (item.codecid != 7 || (item.id != 16 && item.id != 32 && item.id != 64) ||
-            item.width > 1280 || item.height > 720 || item.base_url.empty()) continue;
+        if (!playableVideo(item, maxQuality)) continue;
         if (!selected || (item.id <= quality && (selected->id > quality || item.id > selected->id)) ||
             (item.id > quality && selected->id > quality && item.id < selected->id) ||
             (item.id == selected->id && item.bandwidth < selected->bandwidth)) selected = &item;
@@ -44,9 +51,10 @@ const bilibili::DashMedia* selectVideo(const bilibili::VideoUrlResult& result, i
 void fillQuality(BiliPlayback& playback, const bilibili::VideoUrlResult& result, int selected) {
     playback.quality = selected;
     playback.quality_count = 0;
+    const int maxQuality = maxPlaybackQuality();
     for (int id : {16, 32, 64}) {
         for (const auto& item : result.dash.video) {
-            if (item.id == id && item.codecid == 7 && item.width <= 1280 && item.height <= 720 && !item.base_url.empty()) {
+            if (item.id == id && playableVideo(item, maxQuality)) {
                 playback.qualities[playback.quality_count++] = id;
                 break;
             }
@@ -81,6 +89,7 @@ int preparePlayback(const BiliVideo& video, BiliPlayback& playback, std::string&
         error = "Cancelled";
         return -1;
     }
+    quality = std::min(quality, maxPlaybackQuality());
     auto response = BilibiliApi{}.get(bilibili::Api::PlayUrl2,
         {{"bvid", video.bvid}, {"cid", std::to_string(video.cid)}, {"qn", std::to_string(quality)},
          {"fnval", bilibili::BilibiliClient::FNVAL}, {"fnver", "0"}, {"fourk", "1"},
@@ -180,6 +189,7 @@ int prepareAudioPlayback(const BiliVideo& video, BiliPlayback& playback, std::st
 
 int prepareEpisodePlayback(const BiliVideo& video, uint64_t episode, BiliPlayback& playback, std::string& error, int quality, AppError* typedError) {
     (void)episode;
+    quality = std::min(quality, maxPlaybackQuality());
     auto response = BilibiliApi{}.get(bilibili::Api::SeasonUrl2,
         {{"cid",std::to_string(video.cid)},{"qn",std::to_string(quality)},{"gaia_source",""},{"from_client","PC_APP"},
          {"is_main_page","false"},{"need_fragment","false"},{"isGaiaAvoided","false"},

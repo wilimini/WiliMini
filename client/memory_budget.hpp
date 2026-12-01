@@ -11,4 +11,5 @@
 
 namespace pspapp {
 int defaultPlaybackBufferFrames();
+int maxPlaybackQuality();
 }
