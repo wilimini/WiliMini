@@ -827,6 +827,11 @@ done:
         unsigned begin = tick_us();
         int finish = video_output_finish();
         stats->render_us += tick_us() - begin;
+#if PSP_ME_PIPELINE
+        /* FFmpeg can report invalid data after the ME capture hook runs out of memory. */
+        if (ret == AVERROR_INVALIDDATA && mefp_final_stats.error == AVERROR(ENOMEM))
+            ret = AVERROR(ENOMEM);
+#endif
         if (finish < 0) {
             if (ret >= 0) { ret = finish; video_stage = PSP_VIDEO_STAGE_CLEANUP; }
             ++stats->errors;
