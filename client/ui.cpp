@@ -2025,17 +2025,14 @@ void drawBrowseVideosClassic(const pspapp::App& app) {
     const auto& page = app.browsePage();
     drawText(12, 3, 0.9f, kText, page.title, 456);
     fillRect(12, 26, 456, 1, kLine);
-    const size_t total = page.items.size() + (page.hasMore ? 1 : 0);
+    const size_t total = page.items.size();
     const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
     for (size_t index = first; index < total; ++index) {
         const int y = 35 + static_cast<int>(index - first) * 65;
         if (y + 56 > 251) break;
         const bool selected = index == app.browseSelection();
         if (selected) fillRect(6, y + 2, 2, 52, kPink);
-        if (index == page.items.size()) {
-            drawText(12, y + 18, 0.7f, selected ? kPink : kText, "加载下一页", 456);
-            break;
-        }
+
         const auto& item = page.items[index];
         drawCover(item.bvid, 12, y, 100, 56);
         drawWrapped(120, y, 0.7f, selected ? kPink : kText, item.title, 348, 2, 18);
@@ -2043,11 +2040,10 @@ void drawBrowseVideosClassic(const pspapp::App& app) {
     }
 }
 
-std::vector<TileItem> browseTileItems(const pspapp::BrowsePage& page, const std::string& empty, const std::string& more) {
+std::vector<TileItem> browseTileItems(const pspapp::BrowsePage& page) {
     std::vector<TileItem> items;
-    items.reserve(page.items.size() + 1);
+    items.reserve(page.items.size());
     for (const auto& item : page.items) items.push_back({&item.bvid, &item.title, browseVideoMeta(item), item.duration});
-    if (page.hasMore) items.push_back({&empty, &more, "", 0});
     return items;
 }
 
@@ -2056,8 +2052,7 @@ void drawBrowseVideosTiles(const pspapp::App& app) {
     const auto& page = app.browsePage();
     drawText(12, 3, 0.9f, kText, page.title, 456);
     fillRect(12, 26, 456, 1, kLine);
-    static const std::string none, more = "加载下一页";
-    const auto items = browseTileItems(page, none, more);
+    const auto items = browseTileItems(page);
     const int selected = static_cast<int>(app.browseSelection());
     const int scroll = updateScroll(std::max(0.f, static_cast<float>(selected / 2 * kPitchY - 100)));
     drawTileGrid(items, selected, 0, scroll);
@@ -2069,8 +2064,7 @@ void drawBrowseVideosMetro(const pspapp::App& app) {
     listBounds = {46, 50};
     drawStatusBar();
     drawTitleText(10, 5, kText, page.title, 400);
-    static const std::string none, more = "加载下一页";
-    const auto items = browseTileItems(page, none, more);
+    const auto items = browseTileItems(page);
     const int selected = static_cast<int>(app.browseSelection());
     const int scroll = updateScroll(std::max(0.f, static_cast<float>((selected - 2) * kRowPitch)));
     drawRowList(items, 0, scroll);
@@ -2134,7 +2128,6 @@ CommentGeom commentGeom(const pspapp::App& app) {
 
 struct CommentLayoutInfo {
     pspapp::CommentLayout layout;
-    bool loadMoreRow = false;
     size_t rows = 0;
 };
 
@@ -2145,10 +2138,6 @@ CommentLayoutInfo commentLayoutFor(const pspapp::App& app, const std::vector<Com
     for (const auto& v : views)
         specs.push_back({std::max<int>(1, static_cast<int>(textLines(v.message, bodySize, geom.width).size())),
                          static_cast<int>(std::min<size_t>(v.preview.size(), 2)), v.replies});
-    if (app.screen() == pspapp::Screen::Browse && app.browsePage().hasMore) {
-        specs.push_back({1, 0, 0});
-        info.loadMoreRow = true;
-    }
     info.rows = specs.size();
     pspapp::CommentLayoutParams params;
     params.lineHeight = bodySize + 4;
@@ -2347,12 +2336,7 @@ void drawCommentList(const pspapp::App& app) {
         const int y = geom.top + info.layout.top[i] - scroll, height = info.layout.height[i];
         if (y >= geom.bottom || y + height <= geom.top) continue;
         const bool isSelected = focus && static_cast<int>(i) == selected;
-        if (i >= views.size()) {  // "load more" row of a reply thread
-            const uint32_t shade = style == CommentStyle::Tiles && isSelected ? color(255, 255, 255) : kPink;
-            if (style == CommentStyle::Tiles) fillClipped(12, y + 1, 456, height - 2, isSelected ? kTilePalette[0] : kPanelRaised);
-            drawText(geom.x, y + 12, 0.7f, shade, text(TextId::comment_load_more, locale), 400, false, geom.top, geom.bottom);
-            continue;
-        }
+
         const bool open = isSelected && app.commentExpanded();
         drawCommentRow(app, style, views[i], y, height, isSelected, open, info.layout.visibleBody, app.commentInner(),
                        info.layout.maxInner, geom);
@@ -3435,11 +3419,7 @@ void drawPgcPosters(const pspapp::App& app) {
     drawText(364, 38, 0.5f, kTextDim,
         std::to_string(std::min(first + 1, page.items.size())) + "–" +
         std::to_string(std::min(first + 4, page.items.size())) + " / " + std::to_string(page.items.size()), 104);
-    if (first >= page.items.size()) {
-        drawText(12, 105, 0.7f, kPink,
-                 std::string(app.preferences().confirmButton()) + " 加载下一页", 456);
-        return;
-    }
+
     for (size_t i = first; i < std::min(first + 4, page.items.size()); ++i) {
         const auto& item = page.items[i];
         const int x = 12 + static_cast<int>(i - first) * 118;
@@ -3568,7 +3548,7 @@ void drawBrowse(const pspapp::App& app) {
             app.browseError() ? std::string(app.preferences().confirmButton()) + " 登录 / " BTN_TRIANGLE " 重试" : "暂无内容", 456);
         return;
     }
-    const size_t total = page.items.size() + (page.hasMore ? 1 : 0);
+    const size_t total = page.items.size();
     const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
     for (size_t index = first; index < total; ++index) {
         const int y = top + static_cast<int>(index - first) * 68;
@@ -3584,10 +3564,7 @@ void drawBrowse(const pspapp::App& app) {
         if (tile && metro) { if (selected) drawSelection(12, y, 456, 62, 0, kHeight); }
         else if (tile) fillRect(12, y, 456, 62, selected ? kTilePalette[0] : kPanelRaised);
         else if (selected) fillRect(6, y + 2, 2, 50, kPink);
-        if (index == page.items.size()) {
-            drawText(12 + inset, y + (tile ? 20 : 0), 0.7f, titleShade, "加载下一页", width);
-            break;
-        }
+
         const auto& item = page.items[index];
         drawWrapped(12 + inset, y + (tile ? 5 : 0), 0.7f, titleShade, item.title, width, 1, 18);
         drawWrapped(12 + inset, y + (tile ? 25 : 20), 0.5f, noteShade,

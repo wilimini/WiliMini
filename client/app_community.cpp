@@ -122,21 +122,17 @@ void App::browseMove(int dx, int dy) {
       return;
     }
   }
-  const bool videoGrid =
-      preferences_.homeStyle == HomeStyle::Tiles && isVideoListPage(frame.page);
-  const int movement =
-      isPgcPosterPage(frame.page.request.kind) ? dx + dy * 4 : videoGrid ? dx + dy * 2 : dy;
+  const int columns = isPgcPosterPage(frame.page.request.kind) ? 4 :
+      preferences_.homeStyle == HomeStyle::Tiles && isVideoListPage(frame.page) ? 2 : 1;
+  const int movement = dy * columns + (columns > 1 ? dx : 0);
   if (!movement)
     return;
   const size_t count = frame.page.items.size();
-  // Keep the final row selectable for an explicit retry.
-  const size_t total = count + (frame.page.hasMore ? 1 : 0);
-  if (total)
+  if (count)
     frame.selection = static_cast<size_t>(
-        std::max(0, std::min(static_cast<int>(total) - 1,
-                             static_cast<int>(frame.selection) + movement)));
+        std::clamp(static_cast<int>(frame.selection) + movement, 0, static_cast<int>(count) - 1));
   frame.confirmingDelete = false;
-  if (dy > 0 && frame.selection >= count && frame.page.hasMore && !frame.error)
+  if (dy > 0 && frame.selection + columns >= count && frame.page.hasMore && !frame.error)
     browseMore();
 }
 void App::browseBack() {
@@ -152,10 +148,8 @@ void App::browseActivate() {
     openLogin();
     return;
   }
-  if (frame.selection >= frame.page.items.size()) {
-    browseMore();
+  if (frame.selection >= frame.page.items.size())
     return;
-  }
   const BrowseItem item = frame.page.items[frame.selection];
   if (frame.page.request.kind == BrowseKind::ChooseCollection) {
     CommunityWrite w;
@@ -567,11 +561,6 @@ int App::commentSelectedRow() const {
     return static_cast<int>(commentsState().selected);
   return static_cast<int>(browseState().selection);
 }
-size_t App::commentRowCount() const {
-  if (screen() == Screen::Comments)
-    return commentsState().items.size();
-  return browseState().page.items.size() + (browseState().page.hasMore ? 1 : 0);
-}
 bool App::commentExpanded() const {
   const auto *ui = commentUi();
   return ui && ui->expanded;
@@ -649,10 +638,6 @@ void App::commentToggle() {
   auto *ui = commentUi();
   if (!ui || busy())
     return;
-  if (screen() == Screen::Browse && browseState().selection >= browseState().page.items.size()) {
-    browseMore();
-    return;
-  }
   CommunityComment c;
   BrowseItem item;
   if (!selectedCommentData(c, item))

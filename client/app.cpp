@@ -526,12 +526,10 @@ void App::shoulder(int direction) {
         return;
     }
     if (atTabRoot()) switchTab(direction);
-    else if (screen() == Screen::Browse) {
-        if (direction > 0) browseMore();
-    } else if (screen() == Screen::Detail) {
+    else if (screen() == Screen::Detail) {
         if (direction > 0) requestComments();
         else if (!busy()) openVideoActions();
-    } else if (screen() == Screen::Comments && direction > 0) loadMoreComments();
+    }
 }
 
 void App::switchTab(int direction) {
@@ -1292,11 +1290,7 @@ void App::commitPrefetch(bool promoted) {
     commitJob();  // appends exactly like an explicit load...
     if (!promoted) {  // ...but leaves the reader where they were
         root().selection = rootSelection;
-        if (hasBrowse()) {
-            auto &frame = browseState();
-            const size_t selectable = frame.page.items.size() + (frame.page.hasMore ? 1 : 0);
-            frame.selection = selectable ? std::min(browseSelection, selectable - 1) : 0;
-        }
+        if (hasBrowse()) browseState().selection = browseSelection;
         status_ = status;
     }
     coverDirty_ = true;
@@ -1637,8 +1631,6 @@ void App::commitJob() {
                 frame.page.hasMore = stagedBrowse_.hasMore;
                 frame.page.nextCursor = stagedBrowse_.nextCursor;
                 frame.page.nextAux = stagedBrowse_.nextAux;
-                if (!frame.page.hasMore && frame.selection >= frame.page.items.size())
-                    frame.selection = frame.page.items.empty() ? 0 : frame.page.items.size() - 1;
             } else {
                 const bool openingSeason = frame.page.items.empty() && stagedBrowse_.request.kind == BrowseKind::Season;
                 const int landing = seasonLanding_;
@@ -1733,7 +1725,7 @@ void App::commitJob() {
         commentsState().end = stagedCommentsEnd_;
         status_ = commentsState().items.empty() ? "暂无评论" :
                   "评论 · " + std::to_string(commentsState().items.size()) + " 条" +
-                      (commentsState().end ? " · 已加载完" : " · " BTN_R " 加载更多");
+                      (commentsState().end ? " · 已加载完" : "");
     } else if (job_ == Job::Play || job_ == Job::CommunityPlay) {
         if (job_ == Job::Play) {
             playbackCard_ = jobCard_;

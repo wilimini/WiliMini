@@ -126,7 +126,6 @@ public:
     enum class CommentTile { Reply, Like, Replies, More };
     bool commentPage() const;
     int commentSelectedRow() const;
-    size_t commentRowCount() const;
     bool commentExpanded() const;
     int commentInner() const;
     void commentSetInner(int line);
