@@ -160,6 +160,19 @@ flowchart LR
   </tr>
 </table>
 
+Material Design 2 界面
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/home-material-light.png" alt="Material 首页（浅色）" width="480"><br>Material 首页（浅色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/home-material-dark.png" alt="Material 首页（深色）" width="480"><br>Material 首页（深色）</td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/settings-material-light.png" alt="Material 设置（浅色）" width="480"><br>Material 设置（浅色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/settings-material-dark.png" alt="Material 设置（深色）" width="480"><br>Material 设置（深色）</td>
+  </tr>
+</table>
+
 磁贴与 Metro 界面
 
 <table>
