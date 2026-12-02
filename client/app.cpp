@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "playback.hpp"
+#include "ui.hpp"
 #include "settings_pages.hpp"
 #include "button_icons.hpp"
 #include "services/playback_error.hpp"
@@ -1457,31 +1458,37 @@ void App::updateCoverQueue() {
         for (size_t i = first; i < items.size() && i < first + (posters ? 4 : kPageSize); ++i) {
             const auto &item = items[i];
             if (item.picture.empty()) continue;
-            if (item.next.kind == BrowseKind::Video && !item.bvid.empty()) {
-                // Video rows share the home feed's cover files.
+            if (!item.bvid.empty()) {
+                // Video cards and video dynamics share the home feed's cover files.
                 enqueue(item.bvid, normalizePicture(item.picture, true));
                 continue;
             }
+            const std::string key = pgcCoverKey(item);
+            if (key.empty()) continue;
             auto url = normalizePicture(item.picture, false);
             const auto suffix = url.find('@');
             if (suffix != std::string::npos) url.resize(suffix);
             url += item.next.kind == BrowseKind::Season ? "@204w_272h_1c.jpg" : "@196w_110h_1c.jpg";
-            enqueue(pgcCoverKey(item), std::move(url));
+            enqueue(key, std::move(url));
         }
     }
 }
 
 void App::startCover() {
     if (coverActive_ || workerStarted_ || !preferences_.showCovers || playbackReady_ ||
-        !network_ready() || queuedJob_ != Job::None) return;
+        !network_ready() || queuedJob_ != Job::None || ui_is_animating()) return;
     while (!coverQueue_.empty()) {
         jobCover_ = std::move(coverQueue_.front());
         coverQueue_.erase(coverQueue_.begin());
+        if (knownCachedCovers_.count(jobCover_.key)) continue;
         if (FILE *file = std::fopen(cachePath(jobCover_.key).c_str(), "rb")) {
             std::fseek(file, 0, SEEK_END);
             const long size = std::ftell(file);
             std::fclose(file);
-            if (size > 512) continue;
+            if (size > 512) {
+                knownCachedCovers_.insert(jobCover_.key);
+                continue;
+            }
         }
         coverSucceeded_ = false;
         jobFinished_ = false;
@@ -1574,6 +1581,7 @@ void App::poll() {
         // Invalidate only this cache key, even if navigation changed while the
         // completed file was being published. No card or page state is changed.
         if (coverSucceeded_) {
+            knownCachedCovers_.insert(jobCover_.key);
             completedCoverKey_ = jobCover_.key;
             ++coverGeneration_;
         }
@@ -1758,7 +1766,14 @@ void App::commitBrowseJob(PageDirection dir, bool isPrefetch, bool promoted) {
         const bool openingSeason = frame.page.items.empty() && stagedBrowse_.request.kind == BrowseKind::Season;
         const int landing = seasonLanding_;
         seasonLanding_ = 0;
+        std::vector<BrowseItem> preservedUpList;
+        if (frame.page.request.kind == BrowseKind::DynamicFeed &&
+            stagedBrowse_.request.kind == BrowseKind::DynamicFeed &&
+            stagedBrowse_.upList.empty()) {
+            preservedUpList = std::move(frame.page.upList);
+        }
         frame.page = std::move(stagedBrowse_);
+        if (!preservedUpList.empty()) frame.page.upList = std::move(preservedUpList);
 #if BILI_EXTENDED_FEATURES
         const bool hasPgcModules =
             (frame.page.request.kind == BrowseKind::Bangumi ||

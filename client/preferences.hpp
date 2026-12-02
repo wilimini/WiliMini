@@ -39,15 +39,14 @@ const char* logVerbosityCode(LogVerbosity level);
 
 // Home screen style. Tiles and Metro both use the tile home; Tiles shows cover grids on
 // the sub-pages, Metro follows the web design with large titles and list rows. Material,
-// AppleHig, Aero, and Carbon share the rail + app-bar shell with distinct design systems.
+// AppleHig, and Aero share the rail + app-bar shell with distinct design systems.
 enum class HomeStyle : int {
     Classic = 0,
     Tiles = 1,
     Metro = 2,
     Material = 3,
     AppleHig = 4,
-    Aero = 5,
-    Carbon = 6
+    Aero = 5
 };
 const char* homeStyleCode(HomeStyle style);
 
@@ -72,18 +71,17 @@ struct Preferences {
     LogVerbosity logLevel = LogVerbosity::Info;
     // Off by default: no log text is written to the Memory Stick unless this is on.
     bool saveLogFiles = false;
-    // Chosen in Settings; old files default to Classic.
-    HomeStyle homeStyle = HomeStyle::Classic;
+    // Chosen in Settings; defaults to Material.
+    HomeStyle homeStyle = HomeStyle::Material;
     InputMethod inputMethod = InputMethod::Pinyin;
     bool tileHome() const { return homeStyle == HomeStyle::Tiles || homeStyle == HomeStyle::Metro; }
     bool metro() const { return homeStyle == HomeStyle::Metro; }
     bool material() const { return homeStyle == HomeStyle::Material; }
     bool appleHig() const { return homeStyle == HomeStyle::AppleHig; }
     bool aero() const { return homeStyle == HomeStyle::Aero; }
-    bool carbon() const { return homeStyle == HomeStyle::Carbon; }
     bool shellLayout() const {
         return homeStyle == HomeStyle::Material || homeStyle == HomeStyle::AppleHig ||
-               homeStyle == HomeStyle::Aero || homeStyle == HomeStyle::Carbon;
+               homeStyle == HomeStyle::Aero;
     }
     // Optional per-channel overrides such as "net=debug,player=warn". Edited by hand in
     // settings.json and preserved on save; see wili_log_configure().

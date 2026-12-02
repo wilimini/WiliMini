@@ -137,14 +137,13 @@ ends the list again so the copy has completed, fills the background and draws th
 bottom halves back as two scaled sprites. It runs only during the 200 ms transition. The CPU
 never reads VRAM.
 
-The shell-layout styles (`Material`, `Apple HIG`, `Aero`, and `Carbon`) share the navigation
+The shell-layout styles (`Material`, `Apple HIG`, and `Aero`) share the navigation
 rail, top bar and card/list structure while applying their own design system tokens and motion:
 `Material` uses Material Components motion (210 ms fade-through, 250 ms standard curve, 280 ms
 elevation lift); `Apple HIG` uses `systemGroupedBackground` (`#F2F2F7`/`#000000`), `systemBlue`
 (`#007AFF`/`#0A84FF`), continuous 8px cards, hairline separators and segmented pill tabs; `Aero`
 uses Windows Vista/7 two-tone glossy DWM glass headers, `#003399` Main Instruction headings and
-luminous selection boxes; `Carbon` uses IBM Carbon v11 `white`/`g100` layering, sharp 0px corners,
-IBM Blue 60 (`#0F62FE`) accents and 2px focus outlines. The fade is one translucent sprite over the
+luminous selection boxes. The fade is one translucent sprite over the
 content; nothing is copied.
 
 ## Dialogs

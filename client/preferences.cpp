@@ -16,7 +16,6 @@ const char* homeStyleCode(HomeStyle style) {
         case HomeStyle::Material: return "material";
         case HomeStyle::AppleHig: return "apple_hig";
         case HomeStyle::Aero: return "aero";
-        case HomeStyle::Carbon: return "carbon";
         default: return "classic";
     }
 }
@@ -67,7 +66,7 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
         case SettingItem::HomeStyle: {
             static constexpr HomeStyle kStyles[] = {
                 HomeStyle::Classic, HomeStyle::Tiles, HomeStyle::Metro, HomeStyle::Material,
-                HomeStyle::AppleHig, HomeStyle::Aero, HomeStyle::Carbon};
+                HomeStyle::AppleHig, HomeStyle::Aero};
             preferences.homeStyle = cycleOption(kStyles, preferences.homeStyle, direction);
             return true;
         }
@@ -186,7 +185,7 @@ bool loadPreferences(const char* path, Preferences& preferences) {
             else if (value == "material") loaded.homeStyle = HomeStyle::Material;
             else if (value == "apple_hig") loaded.homeStyle = HomeStyle::AppleHig;
             else if (value == "aero") loaded.homeStyle = HomeStyle::Aero;
-            else if (value == "carbon") loaded.homeStyle = HomeStyle::Carbon;
+            else if (value == "carbon") loaded.homeStyle = HomeStyle::Material;
             else return false;
         }
         const auto input = root.find("input_method");

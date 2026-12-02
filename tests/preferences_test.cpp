@@ -88,13 +88,12 @@ int main(int argc, char** argv) {
     assert(pspapp::loadPreferences(path, channelRestored) && channelRestored.updateChannel == 1);
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"update_channel":"mirror"})";
     assert(pspapp::loadPreferences(path, channelRestored) && channelRestored.updateChannel == 1);
-    // The home style is Classic for files saved before it existed, round-trips, and is validated.
+    // The home style defaults to Material when unspecified, round-trips, and is validated.
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false})";
-    assert(pspapp::loadPreferences(path, value) && value.homeStyle == pspapp::HomeStyle::Classic && !value.tileHome());
+    assert(pspapp::loadPreferences(path, value) && value.homeStyle == pspapp::HomeStyle::Material && !value.tileHome());
     for (auto style : {pspapp::HomeStyle::Tiles, pspapp::HomeStyle::Metro,
                        pspapp::HomeStyle::Material, pspapp::HomeStyle::AppleHig,
-                       pspapp::HomeStyle::Aero, pspapp::HomeStyle::Carbon,
-                       pspapp::HomeStyle::Classic}) {
+                       pspapp::HomeStyle::Aero, pspapp::HomeStyle::Classic}) {
         value.homeStyle = style;
         assert(pspapp::savePreferences(path, value));
         pspapp::Preferences styleRestored;
@@ -105,11 +104,13 @@ int main(int argc, char** argv) {
         assert(styleRestored.material() == (style == pspapp::HomeStyle::Material));
         assert(styleRestored.appleHig() == (style == pspapp::HomeStyle::AppleHig));
         assert(styleRestored.aero() == (style == pspapp::HomeStyle::Aero));
-        assert(styleRestored.carbon() == (style == pspapp::HomeStyle::Carbon));
         assert(styleRestored.shellLayout() ==
                (style == pspapp::HomeStyle::Material || style == pspapp::HomeStyle::AppleHig ||
-                style == pspapp::HomeStyle::Aero || style == pspapp::HomeStyle::Carbon));
+                style == pspapp::HomeStyle::Aero));
     }
+    // Removed Carbon theme falls back cleanly to Material when loaded from older settings.json.
+    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"home_style":"carbon"})";
+    assert(pspapp::loadPreferences(path, value) && value.homeStyle == pspapp::HomeStyle::Material);
     // The input method defaults to Auto, round-trips and is validated.
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false})";
     assert(pspapp::loadPreferences(path, value) && value.inputMethod == pspapp::InputMethod::Pinyin);
@@ -159,16 +160,21 @@ int main(int argc, char** argv) {
     assert(pspapp::loadPreferences(path, value) && value.musicRepeat == 0);
     // Bidirectional stepping moves forward and backward across multi-value settings.
     value = pspapp::Preferences{};
+    assert(value.homeStyle == pspapp::HomeStyle::Material);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, 1) &&
-           value.homeStyle == pspapp::HomeStyle::Tiles);
+           value.homeStyle == pspapp::HomeStyle::AppleHig);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, 1) &&
-           value.homeStyle == pspapp::HomeStyle::Metro);
-    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
-           value.homeStyle == pspapp::HomeStyle::Tiles);
-    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Aero);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, 1) &&
            value.homeStyle == pspapp::HomeStyle::Classic);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
-           value.homeStyle == pspapp::HomeStyle::Carbon);
+           value.homeStyle == pspapp::HomeStyle::Aero);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::AppleHig);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Material);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Metro);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, -1) &&
            value.logLevel == pspapp::LogVerbosity::Warn);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, -1) &&
