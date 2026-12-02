@@ -36,6 +36,10 @@ void App::browseRefresh() {
   if (busy() || !hasBrowse())
     return;
   auto &frame = browseState();
+  if (frame.pgcFilter.open) {
+    pgcFilterReset();
+    return;
+  }
   if (frame.page.request.kind == BrowseKind::Text ||
       frame.page.request.kind == BrowseKind::Image ||
       frame.page.request.kind == BrowseKind::CommentActions)
@@ -44,6 +48,14 @@ void App::browseRefresh() {
   if (jobBrowse_.kind != BrowseKind::Season || frame.page.items.empty())
     jobBrowse_.page = 1;
   jobBrowse_.cursor.clear();
+  jobPgcConditionType_.clear();
+  stagedPgcConditionOk_ = false;
+  if (jobBrowse_.kind == BrowseKind::PgcIndex) {
+    const auto query = parsePgcIndexUrl(jobBrowse_.aux);
+    const std::string indexType = query.at("index_type");
+    if (pgcConditions_.find(indexType) == pgcConditions_.end())
+      jobPgcConditionType_ = indexType;
+  }
   // aux identifies the root/area/session type; pagination must not overwrite it
   // in the stored route.
   browseAppending_ = false;
@@ -52,7 +64,8 @@ void App::browseRefresh() {
   startJob(Job::Browse);
 }
 void App::browseMore() {
-  if (busy() || !hasBrowse() || !browseState().page.hasMore)
+  if (busy() || !hasBrowse() || browseState().pgcFilter.open ||
+      !browseState().page.hasMore)
     return;
   auto &frame = browseState();
   // The prefetch for this page is still in flight: show the normal loading state and wait.
@@ -67,6 +80,8 @@ void App::browseMore() {
   if (jobBrowse_.kind == BrowseKind::Notifications ||
       jobBrowse_.kind == BrowseKind::History)
     jobBrowse_.aux = frame.page.nextAux;
+  jobPgcConditionType_.clear();
+  stagedPgcConditionOk_ = false;
   browseAppending_ = true;
   seasonLanding_ = 0;
   frame.error = {};
@@ -76,6 +91,10 @@ void App::browseMove(int dx, int dy) {
   if (!hasBrowse())
     return;
   auto &frame = browseState();
+  if (frame.pgcFilter.open) {
+    pgcFilterMove(dx, dy);
+    return;
+  }
   if (frame.page.request.kind == BrowseKind::Text) {
     frame.scroll =
         std::max(0, std::min(browseState().scrollLimit,
@@ -142,6 +161,10 @@ void App::browseActivate() {
   if (busy() || !hasBrowse())
     return;
   auto &frame = browseState();
+  if (frame.pgcFilter.open) {
+    pgcFilterApply();
+    return;
+  }
   if (frame.error.kind == ErrorKind::LoginRequired ||
       frame.error.kind == ErrorKind::SessionExpired) {
     communityLoginPending_ = true;
@@ -427,6 +450,13 @@ void App::communityShortcut() {
       w.id = browseState().page.request.id;
       w.undo = browseState().page.followed;
       communityWrite(w);
+    } else if (kind == BrowseKind::Bangumi || kind == BrowseKind::Cinema) {
+      openPgcFilterShortcut();
+    } else if (kind == BrowseKind::PgcIndex) {
+      if (browseState().pgcFilter.open)
+        pgcFilterCloseOverlay();
+      else
+        pgcFilterOpenOverlay();
     } else if (kind == BrowseKind::WatchLater &&
                browseState().selection <
                    browseState().page.items.size()) {
@@ -537,6 +567,244 @@ void App::commitCommunityWrite() {
       browseRefresh();
   }
   status_ = "操作成功";
+}
+
+// ---- PGC modules & filter overlay (mirrors wiliwili HomeBangumi / PGCIndexActivity) ----------
+void App::syncPgcModuleView(BrowseRoute &frame) {
+  if (frame.page.pgcModules.empty())
+    return;
+  if (frame.pgcModule >= frame.page.pgcModules.size())
+    frame.pgcModule = 0;
+  const auto &mod = frame.page.pgcModules[frame.pgcModule];
+  frame.page.items = mod.items;
+  frame.page.hasMore = mod.style == "double_feed" && frame.page.pgcHasMore;
+  if (frame.pgcModule < frame.pgcModuleSelections.size())
+    frame.selection = frame.page.items.empty()
+                          ? 0
+                          : std::min(frame.pgcModuleSelections[frame.pgcModule],
+                                     frame.page.items.size() - 1);
+  else
+    frame.selection = 0;
+}
+
+void App::pgcSwitchModule(int direction) {
+  if (busy() || !hasBrowse() || !direction)
+    return;
+  auto &frame = browseState();
+  const size_t count = frame.page.pgcModules.size();
+  if (count <= 1)
+    return;
+  if (frame.pgcModuleSelections.size() < count)
+    frame.pgcModuleSelections.resize(count, 0);
+  frame.pgcModuleSelections[frame.pgcModule] = frame.selection;
+  frame.pgcModule =
+      (frame.pgcModule + count + (direction > 0 ? 1 : count - 1)) % count;
+  syncPgcModuleView(frame);
+  coverDirty_ = true;
+  status_ = frame.page.pgcModules[frame.pgcModule].title;
+}
+
+const PgcIndexCondition *
+App::pgcCondition(const std::string &indexType) const {
+  const auto it = pgcConditions_.find(indexType);
+  return it != pgcConditions_.end() ? &it->second : nullptr;
+}
+
+std::vector<std::string> App::pgcActiveLabels() const {
+  if (!hasBrowse() || browseState().page.request.kind != BrowseKind::PgcIndex)
+    return {};
+  const auto query = parsePgcIndexUrl(browseState().page.request.aux);
+  const auto it = query.find("index_type");
+  const std::string indexType = it != query.end() ? it->second : "1";
+  return pgcActiveFilterLabels(query, pgcCondition(indexType));
+}
+
+void App::initPgcFilterTabSelections(BrowseRoute &frame,
+                                     const std::string &indexType) {
+  const auto *cond = pgcCondition(indexType);
+  if (!cond)
+    return;
+  const auto currentQuery = parsePgcIndexUrl(frame.page.request.aux);
+  auto &sels = frame.pgcFilter.selections[indexType];
+  if (currentQuery.at("index_type") == indexType && sels.empty()) {
+    sels = pgcSelectionsFromQuery(currentQuery, *cond);
+  } else if (sels.size() != cond->filters.size()) {
+    sels.assign(cond->filters.size(), 0);
+  }
+  const int rows = static_cast<int>(cond->filters.size());
+  if (rows <= 0) {
+    frame.pgcFilter.rowIndex = 0;
+    frame.pgcFilter.rowScroll = 0;
+  } else {
+    frame.pgcFilter.rowIndex = std::max(0, std::min(frame.pgcFilter.rowIndex, rows - 1));
+    if (frame.pgcFilter.rowIndex < frame.pgcFilter.rowScroll)
+      frame.pgcFilter.rowScroll = frame.pgcFilter.rowIndex;
+  }
+}
+
+void App::requestPgcCondition(const std::string &indexType) {
+  if (busy())
+    return;
+  jobPgcConditionType_ = indexType;
+  stagedPgcConditionOk_ = false;
+  startJob(Job::PgcCondition);
+}
+
+void App::pgcFilterOpenOverlay() {
+  if (busy() || !hasBrowse() ||
+      browseState().page.request.kind != BrowseKind::PgcIndex)
+    return;
+  auto &frame = browseState();
+  const auto query = parsePgcIndexUrl(frame.page.request.aux);
+  const std::string indexType = query.at("index_type");
+  frame.pgcFilter.open = true;
+  frame.pgcFilter.tabIndex = pgcIndexTypePosition(indexType);
+  frame.pgcFilter.rowIndex = 0;
+  frame.pgcFilter.rowScroll = 0;
+  frame.pgcFilter.selections.clear();
+  if (const auto *cond = pgcCondition(indexType)) {
+    frame.pgcFilter.selections[indexType] = pgcSelectionsFromQuery(query, *cond);
+  } else {
+    requestPgcCondition(indexType);
+  }
+}
+
+void App::pgcFilterCloseOverlay() {
+  if (!hasBrowse())
+    return;
+  auto &frame = browseState();
+  frame.pgcFilter.open = false;
+  if (frame.page.request.kind == BrowseKind::PgcIndex && frame.pgcPopOnFilterCancel) {
+    navigation_.pop();
+    coverDirty_ = true;
+    status_ = "已返回";
+  }
+}
+
+void App::pgcFilterSwitchTab(int direction) {
+  if (busy() || !hasBrowse() || !direction)
+    return;
+  auto &frame = browseState();
+  if (!frame.pgcFilter.open)
+    return;
+  const auto &types = pgcIndexTypes();
+  const int count = static_cast<int>(types.size());
+  frame.pgcFilter.tabIndex =
+      (frame.pgcFilter.tabIndex + count + (direction > 0 ? 1 : count - 1)) %
+      count;
+  frame.pgcFilter.rowIndex = 0;
+  frame.pgcFilter.rowScroll = 0;
+  const std::string indexType = types[static_cast<size_t>(frame.pgcFilter.tabIndex)].id;
+  if (pgcCondition(indexType)) {
+    initPgcFilterTabSelections(frame, indexType);
+  } else {
+    requestPgcCondition(indexType);
+  }
+}
+
+void App::pgcFilterMove(int dx, int dy) {
+  if (!hasBrowse())
+    return;
+  auto &frame = browseState();
+  if (!frame.pgcFilter.open)
+    return;
+  const auto &types = pgcIndexTypes();
+  const std::string indexType = types[static_cast<size_t>(frame.pgcFilter.tabIndex)].id;
+  const auto *cond = pgcCondition(indexType);
+  if (!cond || cond->filters.empty())
+    return;
+  initPgcFilterTabSelections(frame, indexType);
+  const int rowCount = static_cast<int>(cond->filters.size());
+  constexpr int kVisibleRows = 8;
+  if (dy) {
+    frame.pgcFilter.rowIndex =
+        std::max(0, std::min(rowCount - 1, frame.pgcFilter.rowIndex + dy));
+    if (frame.pgcFilter.rowIndex < frame.pgcFilter.rowScroll)
+      frame.pgcFilter.rowScroll = frame.pgcFilter.rowIndex;
+    else if (frame.pgcFilter.rowIndex >= frame.pgcFilter.rowScroll + kVisibleRows)
+      frame.pgcFilter.rowScroll = frame.pgcFilter.rowIndex - kVisibleRows + 1;
+  }
+  if (dx) {
+    const size_t row = static_cast<size_t>(frame.pgcFilter.rowIndex);
+    const size_t valueCount = cond->filters[row].values.size();
+    if (valueCount > 0) {
+      auto &sel = frame.pgcFilter.selections[indexType][row];
+      const int next = std::max(0, std::min(static_cast<int>(valueCount) - 1,
+                                            static_cast<int>(sel) + dx));
+      sel = static_cast<size_t>(next);
+    }
+  }
+}
+
+void App::pgcFilterReset() {
+  if (busy() || !hasBrowse())
+    return;
+  auto &frame = browseState();
+  if (!frame.pgcFilter.open)
+    return;
+  const auto &types = pgcIndexTypes();
+  const std::string indexType = types[static_cast<size_t>(frame.pgcFilter.tabIndex)].id;
+  const auto *cond = pgcCondition(indexType);
+  if (!cond) {
+    requestPgcCondition(indexType);
+    return;
+  }
+  frame.pgcFilter.selections[indexType].assign(cond->filters.size(), 0);
+  frame.pgcFilter.rowIndex = 0;
+  frame.pgcFilter.rowScroll = 0;
+  status_ = "已重置筛选项";
+}
+
+void App::pgcFilterApply() {
+  if (busy() || !hasBrowse())
+    return;
+  auto &frame = browseState();
+  if (!frame.pgcFilter.open)
+    return;
+  const auto &types = pgcIndexTypes();
+  const std::string indexType = types[static_cast<size_t>(frame.pgcFilter.tabIndex)].id;
+  const auto *cond = pgcCondition(indexType);
+  if (!cond) {
+    requestPgcCondition(indexType);
+    return;
+  }
+  initPgcFilterTabSelections(frame, indexType);
+  const auto query =
+      pgcQueryFromSelections(*cond, frame.pgcFilter.selections[indexType]);
+  frame.page.request.aux = serializePgcIndexParams(query);
+  frame.page.request.title = cond->indexName;
+  frame.page.title = cond->indexName;
+  frame.page.request.page = 1;
+  frame.selection = 0;
+  frame.pgcPopOnFilterCancel = false;
+  frame.pgcFilter.open = false;
+  browseRefresh();
+}
+
+void App::openPgcFilterShortcut() {
+  if (busy() || !hasBrowse())
+    return;
+  const auto &src = browseState();
+  std::string initialUrl;
+  if (src.pgcModule < src.page.pgcModules.size()) {
+    const auto &mod = src.page.pgcModules[src.pgcModule];
+    if (!mod.url.empty() && mod.moduleId != 1741 && mod.moduleId != 1745)
+      initialUrl = mod.url;
+  }
+  if (initialUrl.empty()) {
+    initialUrl = src.page.request.kind == BrowseKind::Cinema
+                     ? "type=2&index_type=2&order=8"
+                     : "type=2&index_type=1&order=8";
+  }
+  const auto query = parsePgcIndexUrl(initialUrl);
+  const std::string indexType = query.at("index_type");
+  BrowseRoute route;
+  route.page.request = {BrowseKind::PgcIndex, {}, serializePgcIndexParams(query),
+                        {}, pgcIndexTypeName(indexType)};
+  route.page.title = route.page.request.title;
+  route.pgcPopOnFilterCancel = true;
+  pushBrowse(std::move(route));
+  pgcFilterOpenOverlay();
 }
 
 // ---- Comment lists ---------------------------------------------------------------------------

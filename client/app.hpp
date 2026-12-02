@@ -154,6 +154,18 @@ public:
     void setBrowseScrollLimit(int limit) { browseState().scrollLimit = limit; }
     void communityShortcut();
     void openVideoActions();
+    size_t pgcModule() const { return hasBrowse() ? browseState().pgcModule : 0; }
+    void pgcSwitchModule(int direction);
+    bool pgcFilterOpen() const { return hasBrowse() && browseState().pgcFilter.open; }
+    const PgcFilterUi &pgcFilterUi() const { return browseState().pgcFilter; }
+    const PgcIndexCondition *pgcCondition(const std::string &indexType) const;
+    std::vector<std::string> pgcActiveLabels() const;
+    void pgcFilterOpenOverlay();
+    void pgcFilterCloseOverlay();
+    void pgcFilterSwitchTab(int direction);
+    void pgcFilterMove(int dx, int dy);
+    void pgcFilterReset();
+    void pgcFilterApply();
 
     void refresh();
     void cancelRequest();
@@ -238,6 +250,7 @@ private:
         AuthCheck,
         AuthLogout,
         Browse,
+        PgcCondition,
         CommunityWrite,
         CommunityPlay,
         HistoryReport
@@ -304,6 +317,10 @@ private:
     size_t coverPage_ = 0, coverDepth_ = 0;
 
     BrowseRequest jobBrowse_;
+    std::map<std::string, PgcIndexCondition> pgcConditions_;
+    std::string jobPgcConditionType_;
+    bool stagedPgcConditionOk_ = false;
+    PgcIndexCondition stagedPgcCondition_;
     // Prefetch requests are private to the worker so foreground actions can keep editing job*_.
     bool prefetch_ = false, prefetchPromoted_ = false;
     int pfPage_ = 1;
@@ -346,6 +363,10 @@ private:
     void pushCommentActions(const BrowseItem &item);
     void clearAccountPages();
     void commitCommunityWrite();
+    void syncPgcModuleView(BrowseRoute &frame);
+    void initPgcFilterTabSelections(BrowseRoute &frame, const std::string &indexType);
+    void requestPgcCondition(const std::string &indexType);
+    void openPgcFilterShortcut();
 
     BilibiliApi api_;
     CommunityService communityService_{api_};

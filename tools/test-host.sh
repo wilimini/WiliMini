@@ -49,9 +49,15 @@ ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -Wno-null-pointer-subtraction -fsanitize=address,undefined \
     -Idecoder/include -Ithird_party/nlohmann -Ithird_party/pystring -Iclient -Iclient/api/wiliwili \
     tests/season_stream_test.cpp client/api_client.cpp client/services/network.cpp \
-    client/services/community_service.cpp client/services/stream_json.cpp \
+    client/services/pgc_index.cpp client/services/community_service.cpp client/services/stream_json.cpp \
     -o "$out/season-stream-test"
 "$out/season-stream-test"
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -Wno-null-pointer-subtraction -fsanitize=address,undefined \
+    -Idecoder/include -Ithird_party/nlohmann -Ithird_party/pystring -Iclient -Iclient/api/wiliwili \
+    tests/pgc_index_test.cpp client/api_client.cpp client/services/network.cpp \
+    client/services/pgc_index.cpp client/services/community_service.cpp client/services/stream_json.cpp \
+    -o "$out/pgc-index-test"
+"$out/pgc-index-test"
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/playback_controls_test.c -o "$out/playback-controls-test"
 "$out/playback-controls-test"
 sh tools/test-update-package.sh

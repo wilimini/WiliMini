@@ -1,5 +1,6 @@
 #pragma once
 #include "bilibili_api.hpp"
+#include "pgc_index.hpp"
 #include "session_store.hpp"
 
 namespace pspapp {
@@ -17,6 +18,7 @@ enum class BrowseKind {
   Conversation,
   Bangumi,
   Cinema,
+  PgcIndex,
   Season,
   LiveAreas,
   LiveRooms,
@@ -66,13 +68,21 @@ struct BrowseItem {
   BrowseRequest next;
   CommunityComment comment;
 };
+struct PgcModule {
+  int moduleId = 0;
+  std::string title, style, header, url;
+  std::vector<BrowseItem> items;
+};
 struct BrowsePage {
   BrowseRequest request;
   std::string title, description, nextCursor, nextAux, subtitle;
   std::vector<BrowseItem> items;
+  std::vector<PgcModule> pgcModules;
+  int totalCount = 0;
   size_t episodeOffset = 0; // Global 0-based index of the first episode in this Season window.
   size_t totalEpisodes = 0; // Total episodes in a windowed Season response (0 when unwindowed).
   bool hasMore = false;
+  bool pgcHasMore = false;
   bool followed = false;
 };
 enum class CommunityAction {
@@ -106,6 +116,7 @@ class CommunityService {
 public:
   explicit CommunityService(BilibiliApi &api) : api_(api) {}
   Result<BrowsePage> load(const BrowseRequest &request, const Session &session);
+  Result<PgcIndexCondition> loadPgcCondition(const std::string &indexType);
   Result<ApiResponse> write(const CommunityWrite &request,
                             const Session &session);
   Result<PlaybackProgress> videoProgress(const std::string &bvid, uint64_t cid);

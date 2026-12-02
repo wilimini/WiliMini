@@ -1166,6 +1166,16 @@ void drawFooter(const pspapp::App& app) {
             hint = uiText(app, pspapp::TextId::hint_browse_text, {{"back", back}});
         } else if (page.request.kind == pspapp::BrowseKind::Image) {
             hint = uiText(app, pspapp::TextId::hint_browse_image, {{"back", back}});
+        } else if (app.pgcFilterOpen()) {
+            hint = uiText(app, pspapp::TextId::hint_browse_pgc_filter,
+                          {{"confirm", confirm}, {"back", back}});
+        } else if (page.request.kind == pspapp::BrowseKind::PgcIndex) {
+            hint = uiText(app, pspapp::TextId::hint_browse_pgc_index,
+                          {{"confirm", confirm}, {"back", back}});
+        } else if (page.request.kind == pspapp::BrowseKind::Bangumi ||
+                   page.request.kind == pspapp::BrowseKind::Cinema) {
+            hint = uiText(app, pspapp::TextId::hint_browse_pgc_tabs,
+                          {{"confirm", confirm}, {"back", back}});
         } else if (pspapp::isPgcPosterPage(page.request.kind)) {
             hint = uiText(app, pspapp::TextId::hint_browse_pgc,
                           {{"confirm", confirm}, {"back", back}});
@@ -3407,33 +3417,258 @@ void drawLicenseText(const pspapp::App& app) {
     }
 }
 
+void drawPgcFilterOverlay(const pspapp::App& app) {
+    const auto& ui = app.pgcFilterUi();
+    const auto& types = pspapp::pgcIndexTypes();
+    const int tabIdx = std::max(0, std::min(static_cast<int>(types.size()) - 1, ui.tabIndex));
+    const std::string activeType = types[static_cast<size_t>(tabIdx)].id;
+    const std::string activeName = types[static_cast<size_t>(tabIdx)].name;
+    const uint32_t white = color(255, 255, 255);
+
+    blendRect(0, 0, kWidth, 254, kBlack, 155);
+    fillRect(8, 6, 464, 244, kPanel);
+    fillRect(8, 6, 464, 2, kPink);
+    fillRect(8, 8, 1, 242, kLine);
+    fillRect(471, 8, 1, 242, kLine);
+    fillRect(8, 249, 464, 1, kLine);
+
+    // Top category tabs (mirrors wiliwili IndexView AutoTabFrame).
+    drawText(13, 15, 0.5f, kTextDim, BTN_L, 26);
+    drawText(444, 15, 0.5f, kTextDim, BTN_R, 26);
+    int tx = 42;
+    for (size_t i = 0; i < types.size(); ++i) {
+        const bool active = static_cast<int>(i) == tabIdx;
+        const int tw = bitmapMeasure(types[i].name, 12) + 14;
+        if (tx + tw > 440) break;
+        if (active) {
+            fillRect(tx, 12, tw, 21, kPink);
+            drawText(tx, 16, 0.5f, white, types[i].name, tw, true);
+        } else {
+            fillRect(tx, 12, tw, 21, kPanelRaised);
+            drawText(tx, 16, 0.5f, kText, types[i].name, tw, true);
+        }
+        tx += tw + 6;
+    }
+    fillRect(14, 37, 452, 1, kLine);
+
+    const auto* cond = app.pgcCondition(activeType);
+    if (!cond || cond->filters.empty()) {
+        const std::string msg = app.busy()
+            ? ("正在载入 " + activeName + " 筛选项…")
+            : ("筛选项载入失败 · 按 " BTN_TRIANGLE " 重试");
+        drawText(20, 126, 0.7f, app.busy() ? kTextDim : kPink, msg, 440, true);
+        return;
+    }
+
+    const int rowCount = static_cast<int>(cond->filters.size());
+    constexpr int kVisibleRows = 8;
+    const int rowScroll = std::max(0, std::min(std::max(0, rowCount - kVisibleRows), ui.rowScroll));
+    const auto selIt = ui.selections.find(activeType);
+
+    for (int vis = 0; vis < std::min(kVisibleRows, rowCount - rowScroll); ++vis) {
+        const int r = rowScroll + vis;
+        const int ry = 42 + vis * 25;
+        const bool focusedRow = (r == ui.rowIndex);
+        const auto& group = cond->filters[static_cast<size_t>(r)];
+        const size_t valCount = group.values.size();
+        const size_t sel = (selIt != ui.selections.end() && static_cast<size_t>(r) < selIt->second.size() && valCount > 0)
+            ? std::min(selIt->second[static_cast<size_t>(r)], valCount - 1) : 0;
+
+        if (focusedRow) {
+            fillRect(12, ry, 452, 23, kPanelRaised);
+            fillRect(12, ry, 3, 23, kPink);
+        }
+        drawText(18, ry + 5, 0.5f, focusedRow ? kPink : kTextDim, group.name, 40);
+
+        if (valCount == 0) continue;
+
+        // Compute a whole-chip sliding window centered around `sel` so chips are never clipped mid-glyph.
+        constexpr int kStripLeft = 64;
+        constexpr int kStripWidth = 390;
+        auto chipWidth = [&](size_t idx) {
+            return bitmapMeasure(group.values[idx].name, 12) + 12;
+        };
+        auto chipGap = [](size_t idx) { return idx == 0 ? 10 : 5; };
+
+        size_t winStart = sel, winEnd = sel;
+        int used = chipWidth(sel);
+        for (;;) {
+            bool grew = false;
+            if (winStart > 0) {
+                const int need = chipWidth(winStart - 1) + chipGap(winStart - 1);
+                if (used + need <= kStripWidth) {
+                    --winStart;
+                    used += need;
+                    grew = true;
+                }
+            }
+            if (winEnd + 1 < valCount) {
+                const int need = chipGap(winEnd) + chipWidth(winEnd + 1);
+                if (used + need <= kStripWidth) {
+                    ++winEnd;
+                    used += need;
+                    grew = true;
+                }
+            }
+            if (!grew) break;
+        }
+
+        if (winStart > 0) drawText(56, ry + 5, 0.5f, focusedRow ? kPink : kTextDim, "‹", 8);
+        if (winEnd + 1 < valCount) drawText(456, ry + 5, 0.5f, focusedRow ? kPink : kTextDim, "›", 8);
+
+        int cx = kStripLeft;
+        for (size_t k = winStart; k <= winEnd; ++k) {
+            const int cw = chipWidth(k);
+            const bool activeChip = (k == sel);
+            if (activeChip && focusedRow) {
+                fillRect(cx, ry + 2, cw, 19, kPink);
+                drawText(cx + 6, ry + 5, 0.5f, white, group.values[k].name, cw - 6);
+            } else if (activeChip) {
+                blendRect(cx, ry + 2, cw, 19, kPink, 44);
+                drawText(cx + 6, ry + 5, 0.5f, kPink, group.values[k].name, cw - 6);
+            } else {
+                drawText(cx + 6, ry + 5, 0.5f, focusedRow ? kText : kTextDim, group.values[k].name, cw - 6);
+            }
+            cx += cw + chipGap(k);
+        }
+    }
+
+    if (rowCount > kVisibleRows) {
+        const int trackY = 42, trackH = kVisibleRows * 25 - 2;
+        fillRect(466, trackY, 2, trackH, kLine);
+        const int thumbH = std::max(20, trackH * kVisibleRows / rowCount);
+        const int maxScroll = rowCount - kVisibleRows;
+        const int thumbY = trackY + (trackH - thumbH) * rowScroll / std::max(1, maxScroll);
+        fillRect(466, thumbY, 2, thumbH, kPink);
+    }
+}
+
 void drawPgcPosters(const pspapp::App& app) {
     const auto& page = app.browsePage();
-    drawText(12, 7, 0.9f, kPink, page.title, 360);
-    fillRect(12, 31, 456, 1, kLine);
+    const bool isIndex = page.request.kind == pspapp::BrowseKind::PgcIndex;
+    const bool isTabFeed = page.request.kind == pspapp::BrowseKind::Bangumi ||
+                           page.request.kind == pspapp::BrowseKind::Cinema;
     const bool followed = page.request.kind == pspapp::BrowseKind::FollowBangumi ||
                           page.request.kind == pspapp::BrowseKind::FollowCinema;
-    drawText(12, 38, 0.5f, kPink, followed ? "已追作品" : "推荐", 140);
-    fillRect(12, 53, followed ? 48 : 24, 1, kPink);
-    const size_t first = app.browseSelection() / 4 * 4;
-    drawText(364, 38, 0.5f, kTextDim,
-        std::to_string(std::min(first + 1, page.items.size())) + "–" +
-        std::to_string(std::min(first + 4, page.items.size())) + " / " + std::to_string(page.items.size()), 104);
+    const uint32_t white = color(255, 255, 255);
 
-    for (size_t i = first; i < std::min(first + 4, page.items.size()); ++i) {
-        const auto& item = page.items[i];
-        const int x = 12 + static_cast<int>(i - first) * 118;
-        const bool selected = i == app.browseSelection();
-        drawCover(pspapp::pgcCoverKey(item), x, 62, 100, 134);
-        if (selected) {
-            fillRect(x - 2, 60, 104, 2, kBlue);
-            fillRect(x - 2, 196, 104, 2, kBlue);
-            fillRect(x - 2, 60, 2, 138, kBlue);
-            fillRect(x + 100, 60, 2, 138, kBlue);
+    // Header bar
+    if (isIndex) {
+        const auto labels = app.pgcActiveLabels();
+        int cx = 12;
+        for (size_t i = 0; i < labels.size(); ++i) {
+            const int cw = bitmapMeasure(labels[i], 12) + 12;
+            if (i > 0 && cx + cw > 396) {
+                const std::string more = "+" + std::to_string(labels.size() - i);
+                const int mw = bitmapMeasure(more, 12) + 10;
+                if (cx + mw <= 398) {
+                    blendRect(cx, 6, mw, 20, kPink, 32);
+                    drawText(cx, 10, 0.5f, kPink, more, mw, true);
+                }
+                break;
+            }
+            if (i == 0) {
+                fillRect(cx, 6, cw, 20, kPink);
+                drawText(cx, 10, 0.5f, white, labels[i], cw, true);
+            } else {
+                blendRect(cx, 6, cw, 20, kPink, 44);
+                drawText(cx, 10, 0.5f, kPink, labels[i], cw, true);
+            }
+            cx += cw + 6;
         }
-        drawWrapped(x, 203, 0.7f, selected ? kPink : kText, item.title, 102, 2, 16);
-        drawText(x, 237, 0.5f, kTextDim, item.subtitle, 102);
+        blendRect(404, 6, 64, 20, kPink, 36);
+        drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
+    } else {
+        drawText(12, 7, 0.9f, kPink, page.title, 360);
+        if (isTabFeed) {
+            blendRect(404, 6, 64, 20, kPink, 36);
+            drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
+        }
     }
+    fillRect(12, 31, 456, 1, kLine);
+
+    // Sub-header: module tabs for Bangumi/Cinema, result count for PgcIndex, label for Follow*
+    if (isTabFeed && !page.pgcModules.empty()) {
+        const size_t activeMod = std::min(app.pgcModule(), page.pgcModules.size() - 1);
+        constexpr int kTabLeft = 12;
+        constexpr int kTabMaxWidth = 342;
+        size_t firstTab = activeMod, lastTab = activeMod;
+        int used = bitmapMeasure(page.pgcModules[activeMod].title, 12);
+        for (;;) {
+            bool grew = false;
+            if (firstTab > 0) {
+                const int need = bitmapMeasure(page.pgcModules[firstTab - 1].title, 12) + 14;
+                if (used + need <= kTabMaxWidth) { --firstTab; used += need; grew = true; }
+            }
+            if (lastTab + 1 < page.pgcModules.size()) {
+                const int need = bitmapMeasure(page.pgcModules[lastTab + 1].title, 12) + 14;
+                if (used + need <= kTabMaxWidth) { ++lastTab; used += need; grew = true; }
+            }
+            if (!grew) break;
+        }
+        int tx = kTabLeft;
+        for (size_t m = firstTab; m <= lastTab; ++m) {
+            const std::string& label = page.pgcModules[m].title;
+            const int w = bitmapMeasure(label, 12);
+            const bool active = m == activeMod;
+            drawText(tx, 38, 0.5f, active ? kPink : kTextDim, label, w + 4);
+            if (active) fillRect(tx, 53, w, 2, kPink);
+            tx += w + 14;
+        }
+    } else if (isIndex) {
+        const std::string summary = page.totalCount > 0
+            ? ("共 " + std::to_string(page.totalCount) + " 部")
+            : (app.busy() ? "正在载入…" : "筛选结果");
+        drawText(12, 38, 0.5f, kTextDim, summary, 220);
+    } else {
+        drawText(12, 38, 0.5f, kPink, followed ? "已追作品" : "推荐", 140);
+        fillRect(12, 53, followed ? 48 : 24, 1, kPink);
+    }
+
+    const size_t first = app.browseSelection() / 4 * 4;
+    if (!page.items.empty()) {
+        drawText(364, 38, 0.5f, kTextDim,
+            std::to_string(std::min(first + 1, page.items.size())) + "–" +
+            std::to_string(std::min(first + 4, page.items.size())) + " / " + std::to_string(page.items.size()), 104);
+    }
+
+    if (app.browseError()) {
+        drawText(12, 105, 0.7f, kPink,
+                 pspapp::errorMessage(app.browseError()) + " · " BTN_TRIANGLE " 重试", 456);
+        if (app.browseError().kind == pspapp::ErrorKind::LoginRequired ||
+            app.browseError().kind == pspapp::ErrorKind::SessionExpired) {
+            drawText(12, 130, 0.7f, kTextDim,
+                     std::string(app.preferences().confirmButton()) + " 登录 / " BTN_TRIANGLE " 重试", 456);
+        }
+    } else if (page.items.empty()) {
+        const std::string emptyMsg = app.busy() ? "正在载入…"
+            : isIndex ? ("暂无符合条件的作品 · 按 " BTN_SQUARE " 调整筛选") : "暂无内容";
+        drawText(12, 105, 0.7f, kTextDim, emptyMsg, 456);
+    } else {
+        for (size_t i = first; i < std::min(first + 4, page.items.size()); ++i) {
+            const auto& item = page.items[i];
+            const int x = 12 + static_cast<int>(i - first) * 118;
+            const bool selected = i == app.browseSelection();
+            if (item.next.kind != pspapp::BrowseKind::Season) {
+                fillRect(x, 62, 100, 134, kPanelRaised);
+                blendRect(x, 62, 100, 134, kPink, selected ? 44 : 20);
+                drawText(x + 4, 112, 0.7f, kPink, item.title, 92, true);
+                drawText(x + 4, 136, 0.5f, kTextDim, "››", 92, true);
+            } else {
+                drawCover(pspapp::pgcCoverKey(item), x, 62, 100, 134);
+            }
+            if (selected) {
+                fillRect(x - 2, 60, 104, 2, kBlue);
+                fillRect(x - 2, 196, 104, 2, kBlue);
+                fillRect(x - 2, 60, 2, 138, kBlue);
+                fillRect(x + 100, 60, 2, 138, kBlue);
+            }
+            drawWrapped(x, 203, 0.7f, selected ? kPink : kText, item.title, 102, 2, 16);
+            drawText(x, 237, 0.5f, kTextDim, item.subtitle, 102);
+        }
+    }
+
+    if (app.pgcFilterOpen()) drawPgcFilterOverlay(app);
 }
 
 void drawPgcEpisodes(const pspapp::App& app) {
@@ -3490,8 +3725,8 @@ void drawPgcEpisodes(const pspapp::App& app) {
 void drawBrowse(const pspapp::App& app) {
     if (app.commentPage()) { drawCommentList(app); return; }
     const auto& page = app.browsePage();
+    if (pspapp::isPgcPosterPage(page.request.kind)) { drawPgcPosters(app); return; }
     if (!app.browseError() && !page.items.empty()) {
-        if (pspapp::isPgcPosterPage(page.request.kind)) { drawPgcPosters(app); return; }
         if (page.request.kind == pspapp::BrowseKind::Season) { drawPgcEpisodes(app); return; }
         if (pspapp::isVideoListPage(page)) {
             if (app.preferences().metro()) drawBrowseVideosMetro(app);

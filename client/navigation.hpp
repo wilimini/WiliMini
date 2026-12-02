@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstddef>
+#include <map>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -98,11 +99,24 @@ struct CommentsRoute {
     bool end = true;
     CommentUi ui;
 };
+// Per-page state of the PGC index filter sheet (mirrors wiliwili's IndexView).
+struct PgcFilterUi {
+    bool open = false;
+    int tabIndex = 0;   // active category tab (0..5 into pgcIndexTypes())
+    int rowIndex = 0;   // focused filter row in active category
+    int rowScroll = 0;  // first visible filter row
+    std::map<std::string, std::vector<size_t>> selections;
+};
+
 struct BrowseRoute {
     static constexpr Screen kind = Screen::Browse;
     BrowsePage page;
     BrowseItem context;
     size_t selection = 0;
+    size_t pgcModule = 0;
+    std::vector<size_t> pgcModuleSelections;
+    bool pgcPopOnFilterCancel = false;
+    PgcFilterUi pgcFilter;
     int scroll = 0, scrollLimit = 0;
     AppError error;
     bool confirmingDelete = false;
