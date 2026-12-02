@@ -1696,6 +1696,24 @@ void App::joinJob() {
     }
 }
 
+size_t App::homeColumns() const {
+    return root().tab == Tab::Search
+        ? (preferences_.homeStyle == HomeStyle::Tiles ? kGridColumns : 1)
+        : (preferences_.metro() ? 1 : kGridColumns);
+}
+
+const WindowSync& App::windowSync() const {
+    static const WindowSync kEmpty{};
+    if (screen() == Screen::Browse && hasBrowse()) return browseState().window.sync();
+    if (screen() == Screen::Comments) return commentsState().window.sync();
+    if (screen() == Screen::Home) {
+        if (root().tab == Tab::Recommend) return recommendWindow_.sync();
+        if (root().tab == Tab::Hots) return hotsWindow_.sync();
+        if (root().tab == Tab::Search && root().searchView == SearchView::Results) return searchWindow_.sync();
+    }
+    return kEmpty;
+}
+
 void App::commitHomeFeed(std::vector<VideoCard>& feed, SlidingWindow& window,
                          int& nextPage, bool& hasMore, bool isPrefetch, bool promoted) {
     const PageDirection dir = isPrefetch ? PageDirection::Forward : jobDirection_;
@@ -1709,10 +1727,8 @@ void App::commitHomeFeed(std::vector<VideoCard>& feed, SlidingWindow& window,
         hasMore = stagedHasMore_;
         return;
     }
+    const size_t columns = homeColumns();
     if (dir == PageDirection::Backward) {
-        const size_t columns = root().tab == Tab::Search
-            ? (preferences_.homeStyle == HomeStyle::Tiles ? kGridColumns : 1)
-            : (preferences_.metro() ? 1 : kGridColumns);
         std::vector<VideoCard> prepended;
         prepended.reserve(stagedCards_.size());
         for (auto& card : stagedCards_) {
@@ -1745,7 +1761,7 @@ void App::commitHomeFeed(std::vector<VideoCard>& feed, SlidingWindow& window,
     const WindowTrim trim = window.pushBack(
         {jobPage_, {}, {}, 0, true},
         {jobPage_ + 1, {}, {}, 0, stagedHasMore_},
-        appended, anchorSelection);
+        appended, anchorSelection, columns);
     if (trim.trimmed > 0 && trim.trimmed <= feed.size())
         feed.erase(feed.begin(), feed.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));
     root().selection = feed.empty() ? 0 : std::min(trim.selection, feed.size() - 1);
@@ -1919,7 +1935,7 @@ void App::commitBrowseJob(PageDirection dir, bool isPrefetch, bool promoted) {
         ? frame.selection
         : (frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1));
     const WindowTrim trim = frame.window.pushBack(
-        reqCursor, std::move(endCursor), appended, anchorSelection);
+        reqCursor, std::move(endCursor), appended, anchorSelection, browseColumns(frame));
     if (trim.trimmed > 0 && trim.trimmed <= frame.page.items.size()) {
         frame.page.items.erase(frame.page.items.begin(),
                                frame.page.items.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));

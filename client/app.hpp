@@ -155,6 +155,7 @@ public:
     size_t dynamicUpSelection() const { return hasBrowse() ? browseState().dynamicUpSelection : 0; }
     int browseScroll() const { return browseState().scroll; }
     size_t selectedComment() const { return commentsState().selected; }
+    const WindowSync &windowSync() const;
     void setBrowseScrollLimit(int limit) { browseState().scrollLimit = limit; }
     void communityShortcut();
     void openVideoActions();
@@ -301,6 +302,7 @@ private:
     void loadNextPage();
     bool loadPrevPage();
     void browsePrev();
+    size_t homeColumns() const;
     size_t browseColumns(const BrowseRoute &frame) const;
     enum class PageDirection { Replace = 0, Forward = 1, Backward = -1 };
     void commitHomeFeed(std::vector<VideoCard> &feed, SlidingWindow &window,

@@ -2191,6 +2191,9 @@ struct PageFx {
     uint64_t tweenStartUs = 0;
     int focusCur = -2, focusPrev = -1;
     uint64_t focusStartUs = 0;
+    uint64_t resetGen = 0;
+    uint64_t windowGen = 0;
+    std::vector<int> itemTops;
 };
 PageFx pageFx;
 
@@ -2253,6 +2256,74 @@ float materialLift(int index, int selected) {
     return 0.f;
 }
 
+bool consumeWindowReset(const pspapp::WindowSync& sync) {
+    if (sync.resetGen == pageFx.resetGen) return false;
+    const uint64_t key = pageFx.key;
+    const int64_t enterMs = pageFx.enterMs;
+    pageFx = PageFx{};
+    pageFx.key = key;
+    pageFx.enterMs = enterMs;
+    pageFx.resetGen = sync.resetGen;
+    pageFx.windowGen = sync.shiftGen;
+    return true;
+}
+
+void rebasePageFx(std::ptrdiff_t deltaItems, float deltaPx) {
+    if (deltaPx != 0.f && pageFx.positioned) {
+        pageFx.scroll = std::max(0.f, pageFx.scroll + deltaPx);
+        pageFx.tweenFrom = std::max(0.f, pageFx.tweenFrom + deltaPx);
+        pageFx.tweenTo = std::max(0.f, pageFx.tweenTo + deltaPx);
+    }
+    auto shiftFocus = [deltaItems](int& idx) {
+        if (idx < 0) return;
+        const std::ptrdiff_t shifted = static_cast<std::ptrdiff_t>(idx) + deltaItems;
+        idx = shifted >= 0 ? static_cast<int>(shifted) : -1;
+    };
+    shiftFocus(pageFx.focusCur);
+    shiftFocus(pageFx.focusPrev);
+}
+
+void syncFixedWindow(const pspapp::App& app, size_t columns, int rowPitch) {
+    const auto& sync = app.windowSync();
+    if (consumeWindowReset(sync)) return;
+    if (!pageFx.positioned) {
+        pageFx.windowGen = sync.shiftGen;
+        return;
+    }
+    if (sync.shiftGen != pageFx.windowGen) {
+        const std::ptrdiff_t cols = static_cast<std::ptrdiff_t>(std::max<size_t>(1, columns));
+        const std::ptrdiff_t rows = sync.delta / cols;
+        rebasePageFx(sync.delta, static_cast<float>(rows * rowPitch));
+        pageFx.windowGen = sync.shiftGen;
+    }
+}
+
+void syncVariableWindow(const pspapp::App& app, const std::vector<int>& curTops) {
+    const auto& sync = app.windowSync();
+    if (consumeWindowReset(sync)) {
+        pageFx.itemTops = curTops;
+        return;
+    }
+    if (!pageFx.positioned) {
+        pageFx.windowGen = sync.shiftGen;
+        pageFx.itemTops = curTops;
+        return;
+    }
+    if (sync.shiftGen != pageFx.windowGen) {
+        float deltaPx = 0.f;
+        if (sync.shiftGen == pageFx.windowGen + 1 &&
+            pspapp::windowVariableDeltaPx(sync.delta, pageFx.itemTops, curTops, deltaPx)) {
+            rebasePageFx(sync.delta, deltaPx);
+        } else {
+            pageFx.positioned = false;
+            pageFx.focusCur = -2;
+            pageFx.focusPrev = -1;
+        }
+        pageFx.windowGen = sync.shiftGen;
+    }
+    pageFx.itemTops = curTops;
+}
+
 // Selected-row highlight: accent tint with an underline, as on the web design.
 void drawSelection(int x, int y, int w, int h, int clipTop, int clipBottom) {
     const int top = std::max(y, clipTop), bottom = std::min(y + h, clipBottom);
@@ -2300,6 +2371,7 @@ void drawVideoGrid(const pspapp::App& app) {
         if (card.duration > 0) meta += "  ·  " + formatDuration(card.duration);
         items.push_back({&card.bvid, &card.title, std::move(meta), card.duration});
     }
+    syncFixedWindow(app, 1, kRowPitch);
     const int selected = static_cast<int>(app.selection());
     const int scroll = updateScroll(std::max(0.f, static_cast<float>((selected - 2) * kRowPitch)));
     drawRowList(items, 0, scroll);
@@ -2416,6 +2488,7 @@ void drawVideoGridTiles(const pspapp::App& app) {
         if (card.views > 0) meta += "  ·  " + formatCount(card.views);
         items.push_back({&card.bvid, &card.title, std::move(meta), card.duration});
     }
+    syncFixedWindow(app, 2, kPitchY);
     const bool focus = app.focusArea() == pspapp::FocusArea::Content;
     const int row = static_cast<int>(app.selection() / 2);
     const int scroll = updateScroll(std::max(0.f, static_cast<float>(row * kPitchY - 100)));
@@ -2552,6 +2625,7 @@ void drawBrowseVideosClassic(const pspapp::App& app) {
     const auto& page = app.browsePage();
     drawText(12, 3, 0.9f, kText, page.title, 456);
     fillRect(12, 26, 456, 1, kLine);
+    syncFixedWindow(app, 1, 0);
     const size_t total = page.items.size();
     const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
     for (size_t index = first; index < total; ++index) {
@@ -2572,6 +2646,7 @@ void drawBrowseVideosMaterial(const pspapp::App& app) {
     const auto& page = app.browsePage();
     drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
     drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 456);
+    syncFixedWindow(app, 1, 0);
     const size_t total = page.items.size();
     const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
     for (size_t index = first; index < total; ++index) {
@@ -2599,6 +2674,7 @@ void drawBrowseVideosTiles(const pspapp::App& app) {
     const auto& page = app.browsePage();
     drawText(12, 3, 0.9f, kText, page.title, 456);
     fillRect(12, 26, 456, 1, kLine);
+    syncFixedWindow(app, 2, kPitchY);
     const auto items = browseTileItems(page);
     const int selected = static_cast<int>(app.browseSelection());
     const int scroll = updateScroll(std::max(0.f, static_cast<float>(selected / 2 * kPitchY - 100)));
@@ -2611,6 +2687,7 @@ void drawBrowseVideosMetro(const pspapp::App& app) {
     listBounds = {46, 50};
     drawStatusBar();
     drawTitleText(10, 5, kText, page.title, 400);
+    syncFixedWindow(app, 1, kRowPitch);
     const auto items = browseTileItems(page);
     const int selected = static_cast<int>(app.browseSelection());
     const int scroll = updateScroll(std::max(0.f, static_cast<float>((selected - 2) * kRowPitch)));
@@ -2963,6 +3040,7 @@ void drawCommentList(const pspapp::App& app) {
                  : failed ? errorMessage(app.browseError()) : text(TextId::comment_empty, locale), 440);
         return;
     }
+    syncVariableWindow(app, info.layout.top);
     const int scroll = updateScroll(static_cast<float>(info.layout.scrollTarget));
     const int selected = info.rows ? std::min<int>(app.commentSelectedRow(), static_cast<int>(info.rows) - 1) : 0;
     const bool focus = app.focusArea() == FocusArea::Content;
@@ -3139,6 +3217,7 @@ void drawCardGrid(const pspapp::App& app) {
         return;
     }
 
+    syncFixedWindow(app, 2, mat ? 160 : 162);
     const size_t row = app.selection() / 2;
     if (mat) {
         const int scroll = updateScroll(row ? static_cast<float>(row * 160 - 40) : 0.0f);
@@ -4798,7 +4877,9 @@ void drawDynamicFeed(const pspapp::App& app) {
     };
     const int bodyH = fontSize(0.7f) + 3;
     std::vector<DynCardLayout> boxes;
+    std::vector<int> itemTops;
     boxes.reserve(page.items.size());
+    itemTops.reserve(page.items.size());
     int totalH = 4;
     for (const auto& item : page.items) {
         const std::string coverKey = item.bvid.empty() ? item.coverKey : item.bvid;
@@ -4815,10 +4896,12 @@ void drawDynamicFeed(const pspapp::App& app) {
         else if (hasQuote) h += 18 + quoteLines * 14 + 4;
         h += 18;
         h = std::max(64, h);
+        itemTops.push_back(totalH);
         boxes.push_back({totalH, h, capLines, quoteLines, hasMedia, hasQuote});
         totalH += h + 6;
     }
 
+    syncVariableWindow(app, itemTops);
     const size_t sel = std::min(app.browseSelection(), boxes.size() - 1);
     const int viewH = clipBottom - clipTop;
     const int maxScroll = std::max(0, totalH - viewH);
@@ -5078,6 +5161,7 @@ void drawBrowse(const pspapp::App& app) {
             app.browseError() ? std::string(app.preferences().confirmButton()) + " 登录 / " BTN_TRIANGLE " 重试" : "暂无内容", 456);
         return;
     }
+    syncFixedWindow(app, 1, 0);
     const size_t total = page.items.size();
     const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
     for (size_t index = first; index < total; ++index) {
