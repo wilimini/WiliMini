@@ -39,6 +39,20 @@ static int quality_requested;
 static void begin_playback_seek(void);
 static int64_t seek_target_ms;
 static int seek_paused;
+#ifndef BILI_EXTENDED_FEATURES
+#define BILI_EXTENDED_FEATURES 1
+#endif
+#if BILI_EXTENDED_FEATURES
+static volatile int playback_speed_pct = 100;
+static inline int playback_current_speed_pct(void) {
+    int pct = __atomic_load_n(&playback_speed_pct, __ATOMIC_ACQUIRE);
+    return pct >= 50 && pct <= 200 ? pct : 100;
+}
+#define PACER_SPEED_PCT() playback_current_speed_pct()
+#else
+static inline int playback_current_speed_pct(void) { return 100; }
+#define PACER_SPEED_PCT() 100
+#endif
 static int64_t playback_now_us(void) {
     int64_t now = sceKernelGetSystemTimeWide();
     if (controls_lock < 0) return now;
@@ -60,6 +74,19 @@ static void playback_metadata(int64_t duration_ms, int seekable) {
     sceKernelWaitSema(controls_lock, 1, NULL);
     controls.duration_ms = duration_ms > 0 ? duration_ms : 0;
     controls.seekable = seekable && duration_ms > 0;
+#if BILI_EXTENDED_FEATURES
+    controls.speed_enabled = controls.seekable;
+    if (!controls.speed_enabled) {
+        controls.settings.speed_pct = 100;
+        __atomic_store_n(&playback_speed_pct, 100, __ATOMIC_RELEASE);
+    } else {
+        controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
+        __atomic_store_n(&playback_speed_pct, controls.settings.speed_pct, __ATOMIC_RELEASE);
+    }
+#else
+    controls.speed_enabled = 0;
+    controls.settings.speed_pct = 100;
+#endif
     sceKernelSignalSema(controls_lock, 1);
 }
 #include "video_output.h"
@@ -131,6 +158,11 @@ static int video_cancel_thread(SceSize size, void *arg) {
             sceKernelWaitSema(controls_lock, 1, NULL);
             if (presenter && presenter->update_settings) presenter->update_settings(presenter->opaque, &controls.settings);
             int action = pc_input(&controls, keys, sceKernelGetSystemTimeWide());
+#if BILI_EXTENDED_FEATURES
+            __atomic_store_n(&playback_speed_pct,
+                             controls.speed_enabled ? pc_speed_normalize(controls.settings.speed_pct) : 100,
+                             __ATOMIC_RELEASE);
+#endif
             if (action == PC_QUALITY) quality_requested = controls.settings.qualities[controls.quality_index];
             if (action == PC_SEEK) {
                 seek_target_ms = controls.preview_ms;
@@ -749,7 +781,14 @@ decode_again:
         begin = tick_us();
         /* Keep I/P reconstruction, but shed B reconstruction when the packet
          * no longer has enough time before its audio-clock presentation. */
+        const int speed = playback_current_speed_pct();
+#if BILI_EXTENDED_FEATURES
+        /* Slow playback has extra decode headroom: decode all frames unless
+         * falling behind, while >=1.0x keeps the production skip_frame default. */
+        codec->skip_frame = speed < 100 ? AVDISCARD_DEFAULT : (enum AVDiscard)PSP_SKIP_FRAME;
+#else
         codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+#endif
         if (!client_playback && packet->pts != AV_NOPTS_VALUE &&
             (uint64_t)sceKernelGetSystemTimeWide() + PSP_AUDIO_VIDEO_LEAD_US >
                 audio_video_deadline(packet->pts, codec->pkt_timebase)) {
@@ -760,21 +799,23 @@ decode_again:
          * B pictures to catch up corrupts their descendants. First shed only
          * non-reference frames (AVDISCARD_NONREF never breaks B-pyramid refs)
          * when slightly behind; fall back to keyframe catch-up only if severely
-         * behind (>400 ms). */
+         * behind (>400 ms wall time). */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
-            if (!catchup_to_key && PSP_SKIP_FRAME == AVDISCARD_DEFAULT && behind_us > 50000) {
+            int64_t behind_wall_us = (behind_us * 100) / speed;
+            if (!catchup_to_key && codec->skip_frame == AVDISCARD_DEFAULT && behind_wall_us > 50000) {
                 codec->skip_frame = AVDISCARD_NONREF;
                 ++audio.adaptive_packets;
             }
-            if (!catchup_to_key && behind_us > 400000) {
+            if (!catchup_to_key && behind_wall_us > 400000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }
             if (catchup_to_key) {
-                if ((packet->flags & AV_PKT_FLAG_KEY) && packet_us >= clock_us + 250000) {
+                if ((packet->flags & AV_PKT_FLAG_KEY) &&
+                    packet_us >= clock_us + (int64_t)250000 * speed / 100) {
                     /* As for a seek: retire queued ME work and any partly
                      * captured frame before FFmpeg drops its references. */
                     ret = video_output_finish();
@@ -942,9 +983,19 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         pc_init(&controls, sceKernelGetSystemTimeWide(), options->start_paused);
         controls.position_ms = options->start_ms > 0 ? options->start_ms : 0;
         if (options->settings) controls.settings = *options->settings;
+#if BILI_EXTENDED_FEATURES
+        controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
+        __atomic_store_n(&playback_speed_pct, controls.settings.speed_pct, __ATOMIC_RELEASE);
+#else
+        controls.settings.speed_pct = 100;
+#endif
         if (controls.settings.quality_count < 0 || controls.settings.quality_count > 3) controls.settings.quality_count = 0;
         for (int i = 0; i < controls.settings.quality_count; ++i)
             if (controls.settings.qualities[i] == controls.settings.quality) controls.quality_index = i;
+    } else {
+#if BILI_EXTENDED_FEATURES
+        __atomic_store_n(&playback_speed_pct, 100, __ATOMIC_RELEASE);
+#endif
     }
     video_io_source=options->source;
     audio_io_source=options->audio_source;

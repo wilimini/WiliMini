@@ -33,6 +33,7 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     menuLabels_[2] = en ? "Density" : "密度";
     menuLabels_[3] = en ? "Opacity" : "不透明度";
     menuLabels_[4] = en ? "Subtitles" : "字幕";
+    menuLabels_[5] = en ? "Speed" : "倍速";
     display_ = en ? "Show" : "显示";
     noSubtitles_ = en ? "Unavailable" : "暂无可用字幕";
     density_[0] = en ? "Low" : "稀疏";
@@ -54,7 +55,7 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     for (const auto& label : menuLabels_) cache(label);
     for (const auto& label : density_) cache(label);
     cache(seeking_);
-    cache("0123456789:/- ?p%..."); cache(title_);
+    cache("0123456789:/- ?p%.x"); cache(title_);
     overlayMessages_[1] = en ? "Danmaku unavailable" : "弹幕加载失败";
     overlayMessages_[2] = en ? "Subtitles unavailable" : "字幕加载失败";
     overlayMessages_[3] = en ? "Loading subtitles..." : "正在加载字幕…";
@@ -558,15 +559,47 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             rectangle(14 + progress, 217, 5, 8, pink);
         }
         icon(16, 236, status.paused ? 0 : 1);
-        text(46, 239, times, white, 235, 12);
-        const int categories[] = {1, 4, 0};
-        for (int i = 0; i < 3; ++i) {
-            const int x = 276 + i * 64;
-            const int category = categories[i];
-            const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
-            const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
-            text(x, 239, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
-            if (focus) rectangle(x, 260, 28, 2, pink);
+        text(46, 239, times, white, 224, 12);
+        auto speedText = [](int pct) -> const char* {
+            switch (pct) {
+                case 50: return "0.5x";
+                case 75: return "0.75x";
+                case 125: return "1.25x";
+                case 150: return "1.5x";
+                case 200: return "2.0x";
+                default: return "1.0x";
+            }
+        };
+#if BILI_EXTENDED_FEATURES
+        const bool showSpeed = status.seekable != 0;
+#else
+        const bool showSpeed = false;
+#endif
+        if (showSpeed) {
+            static constexpr int categories[4] = {1, 5, 4, 0};
+            static constexpr int xs[4] = {228, 288, 344, 412};
+            for (int i = 0; i < 4; ++i) {
+                const int x = xs[i];
+                const int category = categories[i];
+                const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
+                const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
+                std::string_view label = category == 0 ? std::string_view(quality)
+                    : category == 5 ? std::string_view(speedText(status.settings.speed_pct))
+                                    : std::string_view(menuLabels_[category]);
+                const bool activeSpeed = category == 5 && status.settings.speed_pct != 0 && status.settings.speed_pct != 100;
+                text(x, 239, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
+                if (focus) rectangle(x, 260, 28, 2, pink);
+            }
+        } else {
+            const int categories[] = {1, 4, 0};
+            for (int i = 0; i < 3; ++i) {
+                const int x = 276 + i * 64;
+                const int category = categories[i];
+                const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
+                const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
+                text(x, 239, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
+                if (focus) rectangle(x, 260, 28, 2, pink);
+            }
         }
         if (status.seeking || status.buffering) {
             rectangle(158, 113, 164, 46, 0x99000000);
@@ -585,7 +618,10 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         text(286, 66, menuLabels_[danmakuMenu ? 1 : status.menu_row], white, 448, 14);
         rectangle(286, 91, 166, 1, 0x55ffffff);
         const int row = status.menu_row;
-        const int count = danmakuMenu ? 3 : row == 0 ? status.settings.quality_count : row == 1 ? 2 : row == 4 ? static_cast<int>(subtitles_.size()) + 1 : 3;
+        const int count = danmakuMenu ? 3 : row == 0 ? status.settings.quality_count : row == 1 ? 2 : row == 4 ? static_cast<int>(subtitles_.size()) + 1 : row == 5 ? 6 : 3;
+        const int itemY0 = count > 4 ? 97 : 100;
+        const int itemPitch = count > 4 ? 19 : 25;
+        static constexpr const char* kSpeedLabels[6] = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
         for (int i = 0; i < count; ++i) {
             bool selected;
             std::string_view label;
@@ -595,10 +631,10 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 label = i == 0 ? std::string_view(display_) : std::string_view(menuLabels_[i + 1]);
                 const auto value = i == 0 ? std::string_view(status.settings.danmaku_enabled ? on_ : off_) :
                     i == 1 ? std::string_view(density_[status.settings.danmaku_density]) : std::string_view();
-                if (i < 2) text(388, 100 + i * 25, value, muted, 439, 12);
+                if (i < 2) text(388, itemY0 + i * itemPitch, value, muted, 439, 12);
                 else {
                     std::snprintf(opacity, sizeof(opacity), "%d%%", status.settings.danmaku_opacity);
-                    text(388, 100 + i * 25, opacity, muted, 439, 12);
+                    text(388, itemY0 + i * itemPitch, opacity, muted, 439, 12);
                 }
             } else if (row == 0) {
                 // Display highest quality first; input still cycles through available streams.
@@ -614,14 +650,18 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             } else if (row == 4) {
                 selected = status.menu_value == i;
                 label = i == 0 ? std::string_view(off_) : std::string_view(subtitles_[i - 1].label);
+            } else if (row == 5) {
+                selected = status.menu_value == i;
+                label = kSpeedLabels[i];
             } else {
                 const int value = 50 + 25 * i;
                 selected = status.menu_value == i;
                 std::snprintf(opacity, sizeof(opacity), "%d%%", value);
                 label = opacity;
             }
-            text(286, 100 + i * 25, label, selected ? pink : muted, danmakuMenu ? 382 : 436, 13);
-            if (selected) rectangle(446, 107 + i * 25, 4, 4, pink);
+            const int y = itemY0 + i * itemPitch;
+            text(286, y, label, selected ? pink : muted, danmakuMenu ? 382 : 436, 13);
+            if (selected) rectangle(446, y + 7, 4, 4, pink);
         }
         if (row == 4 && subtitles_.empty()) {
             const int message = overlayThread_ >= 0 && metadataCount_ < 0 ? 3 : subtitleMetadataMessage_;

@@ -530,6 +530,7 @@ void App::shoulder(int direction) {
     if (atTabRoot()) switchTab(direction);
     else if (screen() == Screen::Browse) {
         if (busy()) return;
+#if BILI_EXTENDED_FEATURES
         auto &frame = browseState();
         if (frame.pgcFilter.open) {
             pgcFilterSwitchTab(direction);
@@ -541,6 +542,7 @@ void App::shoulder(int direction) {
             pgcSwitchModule(direction);
             return;
         }
+#endif
     } else if (screen() == Screen::Detail) {
         if (direction > 0) requestComments();
         else if (!busy()) openVideoActions();
@@ -840,10 +842,12 @@ void App::back() {
         status_ = "已取消删除";
         return;
     }
+#if BILI_EXTENDED_FEATURES
     if (screen() == Screen::Browse && browseState().pgcFilter.open) {
         pgcFilterCloseOverlay();
         return;
     }
+#endif
     if (screen() == Screen::Storage && navigation_.get<StorageRoute>().clearing) {
         navigation_.get<StorageRoute>().clearing = false;
         return;
@@ -1248,7 +1252,7 @@ bool App::startPrefetchIfWanted() {
         if (job != Job::Search && pfPage_ < 2) return false;
     } else if (screen() == Screen::Browse && hasBrowse()) {
         const auto &frame = browseState();
-        if (frame.pgcFilter.open || frame.error || !frame.page.hasMore || frame.page.items.empty() ||
+        if (pgcFilterOpen() || frame.error || !frame.page.hasMore || frame.page.items.empty() ||
             frame.selection + kLookahead < frame.page.items.size())
             return false;
         job = Job::Browse;
@@ -1638,6 +1642,7 @@ void App::joinJob() {
 }
 
 void App::commitJob() {
+#if BILI_EXTENDED_FEATURES
     if (job_ == Job::PgcCondition) {
         if (stagedPgcConditionOk_) {
             const std::string type = stagedPgcCondition_.indexType;
@@ -1652,29 +1657,38 @@ void App::commitJob() {
         job_ = Job::None;
         return;
     }
+#endif
     if (job_ == Job::Browse) {
+#if BILI_EXTENDED_FEATURES
         if (stagedPgcConditionOk_) {
             const std::string type = stagedPgcCondition_.indexType;
             pgcConditions_[type] = std::move(stagedPgcCondition_);
             stagedPgcConditionOk_ = false;
         }
+#endif
         if (hasBrowse()) {
             auto &frame = browseState();
             if (browseAppending_) {
+#if BILI_EXTENDED_FEATURES
                 const bool pgcModules =
                     (frame.page.request.kind == BrowseKind::Bangumi ||
                      frame.page.request.kind == BrowseKind::Cinema) &&
                     frame.pgcModule < frame.page.pgcModules.size();
+#endif
                 for (auto &item : stagedBrowse_.items) {
                     if (item.key.empty() || std::none_of(frame.page.items.begin(), frame.page.items.end(),
                         [&](const BrowseItem &old) { return old.key == item.key; })) {
+#if BILI_EXTENDED_FEATURES
                         if (pgcModules) frame.page.pgcModules[frame.pgcModule].items.push_back(item);
+#endif
                         frame.page.items.push_back(std::move(item));
                     }
                 }
                 frame.page.request = stagedBrowse_.request;
                 frame.page.hasMore = stagedBrowse_.hasMore;
+#if BILI_EXTENDED_FEATURES
                 if (pgcModules) frame.page.pgcHasMore = stagedBrowse_.pgcHasMore;
+#endif
                 frame.page.nextCursor = stagedBrowse_.nextCursor;
                 frame.page.nextAux = stagedBrowse_.nextAux;
             } else {
@@ -1682,6 +1696,7 @@ void App::commitJob() {
                 const int landing = seasonLanding_;
                 seasonLanding_ = 0;
                 frame.page = std::move(stagedBrowse_);
+#if BILI_EXTENDED_FEATURES
                 if ((frame.page.request.kind == BrowseKind::Bangumi ||
                      frame.page.request.kind == BrowseKind::Cinema) &&
                     !frame.page.pgcModules.empty()) {
@@ -1692,6 +1707,7 @@ void App::commitJob() {
                 if (frame.page.request.kind == BrowseKind::PgcIndex) {
                     frame.pgcPopOnFilterCancel = false;
                 }
+#endif
                 frame.selection = frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1);
                 if (openingSeason || landing > 0) {
                     for (size_t i = 0; i < frame.page.items.size(); ++i)
@@ -1797,7 +1813,10 @@ void App::commitJob() {
             playbackEpisode_ = jobMedia_.epId;
             playbackSeason_ = jobMedia_.seasonId;
         }
-        if (playbackOverlayCid_ != playbackCard_.cid) playerSettings_.subtitle_track = 0;
+        if (playbackOverlayCid_ != playbackCard_.cid) {
+            playerSettings_.subtitle_track = 0;
+            playerSettings_.speed_pct = 100;
+        }
         playbackOverlayCid_ = playbackCard_.cid;
         playback_ = stagedPlayback_;
         stagedPlayback_ = BiliPlayback{};
@@ -1818,6 +1837,7 @@ void App::runJob() {
             video.cid = static_cast<long long>(jobMedia_.cid); video.duration = jobMedia_.duration;
             jobResult_ = prepareEpisodePlayback(video,jobMedia_.epId,stagedPlayback_,jobError_,playbackQuality_, &jobTypedError_);
         }
+#if BILI_EXTENDED_FEATURES
     } else if (job_ == Job::PgcCondition) {
         stagedPgcConditionOk_ = false;
         auto result = communityService_.loadPgcCondition(jobPgcConditionType_);
@@ -1829,8 +1849,10 @@ void App::runJob() {
             stagedPgcConditionOk_ = true;
             jobResult_ = transfer_cancel ? -1 : 0;
         }
+#endif
     } else if (job_ == Job::Browse) {
         const BrowseRequest &request = prefetch_ ? pfBrowse_ : jobBrowse_;
+#if BILI_EXTENDED_FEATURES
         stagedPgcConditionOk_ = false;
         if (!prefetch_ && request.kind == BrowseKind::PgcIndex && !jobPgcConditionType_.empty()) {
             auto cond = communityService_.loadPgcCondition(jobPgcConditionType_);
@@ -1839,6 +1861,7 @@ void App::runJob() {
                 stagedPgcConditionOk_ = true;
             }
         }
+#endif
         if (transfer_cancel) {
             jobResult_ = -1;
             return;

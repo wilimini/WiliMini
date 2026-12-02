@@ -127,21 +127,18 @@ else()
     list(APPEND DECODER_DEFINITIONS PSP_ME_PIPELINE=1)
 endif()
 
-add_library(pspvideo STATIC
-    decoder/src/player.c
+add_library(pspvideo_common OBJECT
     decoder/src/vfpu_dsp.c
     decoder/src/audio_vfpu.c
     decoder/me/me_lab.S
     decoder/me/me_entry.S
     "${ME_CORE_ROOT}/me-core-mapping.c")
 if(NOT BILI_DEVICE_PLAYBACK_CPU_RENDER)
-    target_sources(pspvideo PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c)
+    target_sources(pspvideo_common PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c)
     set_source_files_properties(decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c
         PROPERTIES COMPILE_OPTIONS "-O3")
 endif()
-target_compile_definitions(pspvideo PRIVATE ${DECODER_DEFINITIONS})
-target_compile_definitions(pspvideo PRIVATE BILI_PPSSPP_SCE_MPEG=$<BOOL:${BILI_PPSSPP_SCE_MPEG}>)
-target_include_directories(pspvideo PRIVATE
+set(PSPVIDEO_INCLUDE_DIRS
     "${CMAKE_BINARY_DIR}/generated"
     "${ROOT}/platform/include"
     "${ROOT}/decoder/include"
@@ -153,6 +150,23 @@ target_include_directories(pspvideo PRIVATE
     "${PSP_FFMPEG_PREFIX}/include"
     "${ME_INCLUDE_ROOT}"
     "${ME_CORE_ROOT}")
+target_compile_definitions(pspvideo_common PRIVATE ${DECODER_DEFINITIONS} BILI_PPSSPP_SCE_MPEG=$<BOOL:${BILI_PPSSPP_SCE_MPEG}>)
+target_include_directories(pspvideo_common PRIVATE ${PSPVIDEO_INCLUDE_DIRS})
+
+foreach(video_lib pspvideo pspvideo_1000)
+    add_library(${video_lib} STATIC
+        decoder/src/player.c
+        $<TARGET_OBJECTS:pspvideo_common>)
+    target_compile_definitions(${video_lib} PRIVATE
+        ${DECODER_DEFINITIONS}
+        BILI_PPSSPP_SCE_MPEG=$<BOOL:${BILI_PPSSPP_SCE_MPEG}>)
+    if(video_lib STREQUAL "pspvideo_1000")
+        target_compile_definitions(${video_lib} PRIVATE BILI_EXTENDED_FEATURES=0)
+    else()
+        target_compile_definitions(${video_lib} PRIVATE BILI_EXTENDED_FEATURES=1)
+    endif()
+    target_include_directories(${video_lib} PRIVATE ${PSPVIDEO_INCLUDE_DIRS})
+endforeach()
 
 set(ME_EXPORTS_C "${CMAKE_BINARY_DIR}/me/exports.c")
 add_custom_command(
@@ -199,6 +213,7 @@ add_me_bridge(me_bridge_custom_core me_bridge_custom_core
 target_link_options(me_bridge_custom_core PRIVATE -Wl,--gc-sections -Wl,-u,__library_exports)
 target_link_libraries(me_bridge_custom_core PRIVATE psppower)
 
+# Shared client objects that are identical across PSP-1000 and extended profiles.
 add_library(wili_client_objects OBJECT
     platform/src/psp_device.c
     platform/src/wili_log.c
@@ -209,11 +224,9 @@ add_library(wili_client_objects OBJECT
     client/services/update_install.cpp
     client/services/update_curl.cpp
     client/services/update_controller.cpp
-    client/app.cpp
     client/preferences.cpp
     client/app_settings.cpp
     client/playback.cpp
-    client/playback_osd.cpp
     client/ge_yuv_renderer.cpp
     client/music_session.cpp
     client/api_client.cpp
@@ -229,14 +242,10 @@ add_library(wili_client_objects OBJECT
     client/services/session_store.cpp
     client/services/auth_service.cpp
     client/services/search_service.cpp
-    client/services/pgc_index.cpp
-    client/services/community_service.cpp
     client/services/stream_json.cpp
-    client/app_community.cpp
     client/localization.cpp
     "${CMAKE_BINARY_DIR}/generated/localization.generated.cpp"
     client/third_party/qrcodegen/qrcodegen.c
-    client/ui.cpp
     client/bitmap_font.cpp
     client/button_icons.cpp
     client/pinyin_ime.cpp
@@ -296,18 +305,48 @@ if(BILI_MEMORY_PROFILE)
     target_sources(wili_client_objects PRIVATE client/memory_profile.c)
 endif()
 
-# Compile the application once; only startup heap/defaults differ between PRXs.
+# Profile-specific client sources: PSP-1000 builds a slim edition (BILI_EXTENDED_FEATURES=0)
+# keeping UI themes (including Material Design 2) while excluding heavy runtime features
+# (PGC multi-criteria filter/modules, playback speed); extended models (PSP-2000/3000/Go)
+# enable all extended features.
+set(CLIENT_PROFILE_SOURCES
+    client/main.cpp
+    client/memory_budget.cpp
+    client/app.cpp
+    client/app_community.cpp
+    client/services/community_service.cpp
+    client/playback_osd.cpp
+    client/ui.cpp)
+
 foreach(client_target wili_mini wili_mini_1000)
+    set(_target_sources ${CLIENT_PROFILE_SOURCES})
+    if(NOT client_target STREQUAL "wili_mini_1000")
+        list(APPEND _target_sources client/services/pgc_index.cpp)
+    endif()
     add_executable(${client_target}
-        client/main.cpp client/memory_budget.cpp
+        ${_target_sources}
         $<TARGET_OBJECTS:wili_client_objects>)
+    add_dependencies(${client_target} generate_localization)
     if(client_target STREQUAL "wili_mini_1000")
-        target_compile_definitions(${client_target} PRIVATE BILI_CLIENT_HEAP_KB=12288 BILI_DEFAULT_BUFFER_FRAMES=2)
+        target_compile_definitions(${client_target} PRIVATE
+            BILI_CLIENT_HEAP_KB=12288
+            BILI_DEFAULT_BUFFER_FRAMES=2
+            BILI_EXTENDED_FEATURES=0)
     else()
-        target_compile_definitions(${client_target} PRIVATE BILI_CLIENT_HEAP_KB=24576 BILI_DEFAULT_BUFFER_FRAMES=8 BILI_MAX_PLAYBACK_QUALITY=64)
+        target_compile_definitions(${client_target} PRIVATE
+            BILI_CLIENT_HEAP_KB=24576
+            BILI_DEFAULT_BUFFER_FRAMES=8
+            BILI_MAX_PLAYBACK_QUALITY=64
+            BILI_EXTENDED_FEATURES=1)
     endif()
     target_compile_definitions(${client_target} PRIVATE _POSIX_C_SOURCE=200809L)
     target_compile_definitions(${client_target} PRIVATE BILI_PPSSPP_SCE_MPEG=$<BOOL:${BILI_PPSSPP_SCE_MPEG}>)
+    if(BILI_UI_FIXTURE)
+        target_compile_definitions(${client_target} PRIVATE BILI_UI_FIXTURE)
+    endif()
+    if(BILI_UI_FRAME_STATS)
+        target_compile_definitions(${client_target} PRIVATE BILI_UI_FRAME_STATS)
+    endif()
     if(BILI_MEMORY_PROFILE)
         target_link_options(${client_target} PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=memalign)
     endif()
@@ -332,8 +371,13 @@ foreach(client_target wili_mini wili_mini_1000)
         "-specs=${PSPSDK}/lib/prxspecs"
         "-Wl,-q,-T${PSPSDK}/lib/linkfile.prx"
         -Wl,-zmax-page-size=128)
+    if(client_target STREQUAL "wili_mini_1000")
+        set(_video_lib pspvideo_1000)
+    else()
+        set(_video_lib pspvideo)
+    endif()
     target_link_libraries(${client_target} PRIVATE
-        pspvideo
+        ${_video_lib}
         "${PSP_FFMPEG_PREFIX}/lib/libavformat.a"
         "${PSP_FFMPEG_PREFIX}/lib/libavcodec.a"
         "${PSP_FFMPEG_PREFIX}/lib/libavutil.a"

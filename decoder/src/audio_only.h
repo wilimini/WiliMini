@@ -133,6 +133,14 @@ int psp_audio_seek(int64_t position_ms) {
         audio.epoch_us = 0;
         audio.min_buffer_blocks = AUDIO_BLOCKS;
         audio.source_samples = audio.submitted_samples = 0;
+#if BILI_EXTENDED_FEATURES
+        audio.pcm_offset = 0;
+        audio.submitted_media_milli = 0;
+        memset(audio.block_media_milli, 0, sizeof(audio.block_media_milli));
+        audio.clock_played_media_samples = 0;
+        audio.clock_speed_pct = 100;
+        audio_speed_reset(&audio.speed);
+#endif
         audio.first_output_us = audio.first_return_us = audio.last_output_us = 0;
         audio.clock_sequence = 0;
         audio.clock_played_samples = 0;

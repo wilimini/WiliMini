@@ -1418,6 +1418,7 @@ void drawFooter(const pspapp::App& app) {
             hint = uiText(app, pspapp::TextId::hint_browse_text, {{"back", back}});
         } else if (page.request.kind == pspapp::BrowseKind::Image) {
             hint = uiText(app, pspapp::TextId::hint_browse_image, {{"back", back}});
+#if BILI_EXTENDED_FEATURES
         } else if (app.pgcFilterOpen()) {
             hint = uiText(app, pspapp::TextId::hint_browse_pgc_filter,
                           {{"confirm", confirm}, {"back", back}});
@@ -1428,6 +1429,7 @@ void drawFooter(const pspapp::App& app) {
                    page.request.kind == pspapp::BrowseKind::Cinema) {
             hint = uiText(app, pspapp::TextId::hint_browse_pgc_tabs,
                           {{"confirm", confirm}, {"back", back}});
+#endif
         } else if (pspapp::isPgcPosterPage(page.request.kind)) {
             hint = uiText(app, pspapp::TextId::hint_browse_pgc,
                           {{"confirm", confirm}, {"back", back}});
@@ -3943,6 +3945,7 @@ void drawLicenseText(const pspapp::App& app) {
     }
 }
 
+#if BILI_EXTENDED_FEATURES
 void drawPgcFilterOverlay(const pspapp::App& app) {
     const auto& ui = app.pgcFilterUi();
     const auto& types = pspapp::pgcIndexTypes();
@@ -4095,19 +4098,23 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
         fillRect(466, thumbY, 2, thumbH, kPink);
     }
 }
+#endif
 
 void drawPgcPosters(const pspapp::App& app) {
     const auto& page = app.browsePage();
+#if BILI_EXTENDED_FEATURES
     const bool isIndex = page.request.kind == pspapp::BrowseKind::PgcIndex;
     const bool isTabFeed = page.request.kind == pspapp::BrowseKind::Bangumi ||
                            page.request.kind == pspapp::BrowseKind::Cinema;
+    const uint32_t white = color(255, 255, 255);
+#endif
     const bool followed = page.request.kind == pspapp::BrowseKind::FollowBangumi ||
                           page.request.kind == pspapp::BrowseKind::FollowCinema;
-    const uint32_t white = color(255, 255, 255);
     const bool mat = app.preferences().material();
 
     // Header bar
     if (mat) drawMaterialAppBar(0, kWidth, 31, kMatAppBar);
+#if BILI_EXTENDED_FEATURES
     if (isIndex) {
         const auto labels = app.pgcActiveLabels();
         int cx = 12;
@@ -4167,9 +4174,13 @@ void drawPgcPosters(const pspapp::App& app) {
             }
         }
     }
+#else
+    drawText(12, mat ? 6 : 7, 0.9f, mat ? kMatOnAppBar : kPink, page.title, 360);
+#endif
     if (!mat) fillRect(12, 31, 456, 1, kLine);
 
     // Sub-header: module tabs for Bangumi/Cinema, result count for PgcIndex, label for Follow*
+#if BILI_EXTENDED_FEATURES
     if (isTabFeed && !page.pgcModules.empty()) {
         const size_t activeMod = std::min(app.pgcModule(), page.pgcModules.size() - 1);
         constexpr int kTabLeft = 12;
@@ -4203,9 +4214,12 @@ void drawPgcPosters(const pspapp::App& app) {
             : (app.busy() ? "正在载入…" : "筛选结果");
         drawText(12, 38, 0.5f, kTextDim, summary, 220);
     } else {
+#endif
         drawText(12, 38, 0.5f, kPink, followed ? "已追作品" : "推荐", 140);
         fillRect(12, 53, followed ? 48 : 24, mat ? 2 : 1, kPink);
+#if BILI_EXTENDED_FEATURES
     }
+#endif
 
     const size_t first = app.browseSelection() / 4 * 4;
     if (!page.items.empty()) {
@@ -4223,8 +4237,12 @@ void drawPgcPosters(const pspapp::App& app) {
                      std::string(app.preferences().confirmButton()) + " 登录 / " BTN_TRIANGLE " 重试", 456);
         }
     } else if (page.items.empty()) {
+#if BILI_EXTENDED_FEATURES
         const std::string emptyMsg = app.busy() ? "正在载入…"
             : isIndex ? ("暂无符合条件的作品 · 按 " BTN_SQUARE " 调整筛选") : "暂无内容";
+#else
+        const std::string emptyMsg = app.busy() ? "正在载入…" : "暂无内容";
+#endif
         drawText(12, 105, 0.7f, kTextDim, emptyMsg, 456);
     } else {
         for (size_t i = first; i < std::min(first + 4, page.items.size()); ++i) {
@@ -4251,7 +4269,9 @@ void drawPgcPosters(const pspapp::App& app) {
         }
     }
 
+#if BILI_EXTENDED_FEATURES
     if (app.pgcFilterOpen()) drawPgcFilterOverlay(app);
+#endif
 }
 
 void drawPgcEpisodes(const pspapp::App& app) {

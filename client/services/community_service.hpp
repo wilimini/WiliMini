@@ -1,6 +1,9 @@
 #pragma once
+#include "../memory_budget.hpp"
 #include "bilibili_api.hpp"
+#if BILI_EXTENDED_FEATURES
 #include "pgc_index.hpp"
+#endif
 #include "session_store.hpp"
 
 namespace pspapp {
@@ -68,21 +71,27 @@ struct BrowseItem {
   BrowseRequest next;
   CommunityComment comment;
 };
+#if BILI_EXTENDED_FEATURES
 struct PgcModule {
   int moduleId = 0;
   std::string title, style, header, url;
   std::vector<BrowseItem> items;
 };
+#endif
 struct BrowsePage {
   BrowseRequest request;
   std::string title, description, nextCursor, nextAux, subtitle;
   std::vector<BrowseItem> items;
+#if BILI_EXTENDED_FEATURES
   std::vector<PgcModule> pgcModules;
   int totalCount = 0;
+#endif
   size_t episodeOffset = 0; // Global 0-based index of the first episode in this Season window.
   size_t totalEpisodes = 0; // Total episodes in a windowed Season response (0 when unwindowed).
   bool hasMore = false;
+#if BILI_EXTENDED_FEATURES
   bool pgcHasMore = false;
+#endif
   bool followed = false;
 };
 enum class CommunityAction {
@@ -116,7 +125,9 @@ class CommunityService {
 public:
   explicit CommunityService(BilibiliApi &api) : api_(api) {}
   Result<BrowsePage> load(const BrowseRequest &request, const Session &session);
+#if BILI_EXTENDED_FEATURES
   Result<PgcIndexCondition> loadPgcCondition(const std::string &indexType);
+#endif
   Result<ApiResponse> write(const CommunityWrite &request,
                             const Session &session);
   Result<PlaybackProgress> videoProgress(const std::string &bvid, uint64_t cid);

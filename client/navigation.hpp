@@ -99,6 +99,7 @@ struct CommentsRoute {
     bool end = true;
     CommentUi ui;
 };
+#if BILI_EXTENDED_FEATURES
 // Per-page state of the PGC index filter sheet (mirrors wiliwili's IndexView).
 struct PgcFilterUi {
     bool open = false;
@@ -107,16 +108,19 @@ struct PgcFilterUi {
     int rowScroll = 0;  // first visible filter row
     std::map<std::string, std::vector<size_t>> selections;
 };
+#endif
 
 struct BrowseRoute {
     static constexpr Screen kind = Screen::Browse;
     BrowsePage page;
     BrowseItem context;
     size_t selection = 0;
+#if BILI_EXTENDED_FEATURES
     size_t pgcModule = 0;
     std::vector<size_t> pgcModuleSelections;
     bool pgcPopOnFilterCancel = false;
     PgcFilterUi pgcFilter;
+#endif
     int scroll = 0, scrollLimit = 0;
     AppError error;
     bool confirmingDelete = false;
