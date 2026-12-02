@@ -59,6 +59,17 @@ uint32_t kLine = color(221, 224, 229);
 uint32_t kText = color(43, 46, 53);
 uint32_t kTextDim = color(117, 123, 134);
 uint32_t kPink = color(204, 65, 113);
+// Material Design 2 semantic tokens (active when HomeStyle::Material is selected).
+uint32_t kMatAppBar = color(216, 27, 96);
+uint32_t kMatOnAppBar = color(255, 255, 255);
+uint32_t kMatAppBarDim = color(255, 205, 222);
+uint32_t kMatSurfaceHigh = color(255, 255, 255);
+uint32_t kMatPrimaryContainer = color(252, 228, 236);
+uint32_t kMatOnPrimaryContainer = color(194, 24, 91);
+uint32_t kMatOnPrimary = color(255, 255, 255);
+uint32_t kMatOutline = color(189, 189, 189);
+uint32_t kMatShadow = color(0, 0, 0, 38);
+uint32_t kMatShadowStrong = color(0, 0, 0, 64);
 constexpr uint32_t kBlue = color(0, 174, 236);
 constexpr uint32_t kBlack = color(0, 0, 0);
 // Music mode uses its own dark palette, whatever the theme.
@@ -88,7 +99,27 @@ void applyPreferences(const pspapp::Preferences& settings) {
     kText = settings.darkTheme ? color(235, 237, 242) : color(43, 46, 53);
     kTextDim = settings.darkTheme ? color(163, 170, 184) : color(117, 123, 134);
     kPink = settings.darkTheme ? color(255, 128, 170) : color(204, 65, 113);
-    if (settings.tileHome()) {
+    if (settings.material()) {
+        // Material Design 2 palette: crisp paper #FAFAFA + Pink 600 colored App Bar in light;
+        // #121212 baseline + elevated #1E1E1E/#2E2E2E surfaces + Pink 200 accent in dark.
+        kBackground = settings.darkTheme ? color(18, 18, 18) : color(250, 250, 250);
+        kPanel = settings.darkTheme ? color(30, 30, 30) : color(255, 255, 255);
+        kPanelRaised = settings.darkTheme ? color(39, 39, 39) : color(245, 245, 245);
+        kLine = settings.darkTheme ? color(54, 54, 54) : color(224, 224, 224);
+        kText = settings.darkTheme ? color(238, 238, 238) : color(33, 33, 33);
+        kTextDim = settings.darkTheme ? color(166, 166, 166) : color(117, 117, 117);
+        kPink = settings.darkTheme ? color(244, 143, 177) : color(216, 27, 96);
+        kMatAppBar = settings.darkTheme ? color(31, 31, 31) : color(216, 27, 96);
+        kMatOnAppBar = settings.darkTheme ? color(245, 245, 245) : color(255, 255, 255);
+        kMatAppBarDim = settings.darkTheme ? color(158, 158, 158) : color(255, 204, 221);
+        kMatSurfaceHigh = settings.darkTheme ? color(46, 46, 46) : color(255, 255, 255);
+        kMatPrimaryContainer = settings.darkTheme ? color(58, 34, 43) : color(252, 228, 236);
+        kMatOnPrimaryContainer = settings.darkTheme ? color(248, 187, 208) : color(194, 24, 91);
+        kMatOnPrimary = settings.darkTheme ? color(28, 18, 22) : color(255, 255, 255);
+        kMatOutline = settings.darkTheme ? color(82, 82, 82) : color(189, 189, 189);
+        kMatShadow = settings.darkTheme ? color(0, 0, 0, 76) : color(0, 0, 0, 32);
+        kMatShadowStrong = settings.darkTheme ? color(0, 0, 0, 118) : color(0, 0, 0, 56);
+    } else if (settings.tileHome()) {
         // Metro palette: flat black or white, high-contrast text, one accent blue.
         kBackground = settings.darkTheme ? color(0, 0, 0) : color(255, 255, 255);
         kPanel = settings.darkTheme ? color(16, 16, 16) : color(255, 255, 255);
@@ -591,6 +622,103 @@ void drawMask(const SpriteRef& ref, int x, int y, uint32_t shade) {
     geSprite(maskAtlas.tex(TexKind::Mask8), x, y, ref.w, ref.h, ref.u, ref.v, shade | 0xff000000u);
 }
 
+void drawMaskClipped(const SpriteRef& ref, int x, int y, uint32_t shade, int clipTop, int clipBottom) {
+    if (y >= clipBottom || y + ref.h <= clipTop) return;
+    geSprite(maskAtlas.tex(TexKind::Mask8), x, y, ref.w, ref.h, ref.u, ref.v, shade,
+             0, std::max(0, clipTop), kWidth, std::min(kHeight, clipBottom));
+}
+
+// Quarter-circle mask for one corner (0 TL, 1 TR, 2 BL, 3 BR).
+const SpriteRef* cornerMask(int corner, int radius) {
+    const uint32_t key = (3u << 28) | (static_cast<uint32_t>(corner) << 16) |
+                         static_cast<uint32_t>(radius);
+    if (const SpriteRef* ref = maskSprite(key)) return ref;
+    std::vector<uint8_t> alpha(static_cast<size_t>(radius) * radius);
+    const float cx = (corner & 1) ? 0.f : static_cast<float>(radius);
+    const float cy = (corner & 2) ? 0.f : static_cast<float>(radius);
+    for (int py = 0; py < radius; ++py) for (int px = 0; px < radius; ++px) {
+        const float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
+        float inside = static_cast<float>(radius) - std::sqrt(dx * dx + dy * dy) + 0.5f;
+        inside = inside < 0.f ? 0.f : inside > 1.f ? 1.f : inside;
+        alpha[static_cast<size_t>(py) * radius + px] = static_cast<uint8_t>(255.f * inside);
+    }
+    return addMaskSprite(key, radius, radius, alpha.data());
+}
+
+void fillRoundedClipped(int x, int y, int w, int h, int r, uint32_t shade, int clipTop, int clipBottom) {
+    if (w <= 0 || h <= 0 || y >= clipBottom || y + h <= clipTop) return;
+    r = std::min(r, std::min(w, h) / 2);
+    auto bar = [&](int bx, int by, int bw, int bh) {
+        const int top = std::max(by, clipTop), bottom = std::min(by + bh, clipBottom);
+        if (bw > 0 && bottom > top)
+            geSprite(TexState{}, bx, top, bw, bottom - top, 0, 0, shade);
+    };
+    if (r < 2) { bar(x, y, w, h); return; }
+    bar(x + r, y, w - 2 * r, h);
+    bar(x, y + r, r, h - 2 * r);
+    bar(x + w - r, y + r, r, h - 2 * r);
+    const int xs[4] = {x, x + w - r, x, x + w - r}, ys[4] = {y, y, y + h - r, y + h - r};
+    for (int corner = 0; corner < 4; ++corner)
+        if (const SpriteRef* ref = cornerMask(corner, r))
+            drawMaskClipped(*ref, xs[corner], ys[corner], shade, clipTop, clipBottom);
+}
+
+void fillRounded(int x, int y, int w, int h, int r, uint32_t shade) {
+    fillRoundedClipped(x, y, w, h, r, shade, 0, kHeight);
+}
+
+void drawDisc(int cx, int cy, int r, uint32_t shade) {
+    const uint32_t key = (4u << 28) | static_cast<uint32_t>(r);
+    const SpriteRef* ref = maskSprite(key);
+    if (!ref) {
+        const int d = 2 * r;
+        std::vector<uint8_t> alpha(static_cast<size_t>(d) * d);
+        for (int py = 0; py < d; ++py) for (int px = 0; px < d; ++px) {
+            const float dx = px + 0.5f - r, dy = py + 0.5f - r;
+            float inside = static_cast<float>(r) - std::sqrt(dx * dx + dy * dy) + 0.5f;
+            inside = inside < 0.f ? 0.f : inside > 1.f ? 1.f : inside;
+            alpha[static_cast<size_t>(py) * d + px] = static_cast<uint8_t>(255.f * inside);
+        }
+        ref = addMaskSprite(key, d, d, alpha.data());
+    }
+    if (ref) drawMask(*ref, cx - r, cy - r, shade);
+}
+
+// Material Design 2 soft downward elevation shadow (3px gradient under App Bars & cards).
+void drawMaterialShadowDown(int x, int y, int w) {
+    geSprite(TexState{}, x, y, w, 1, 0, 0, kMatShadowStrong);
+    geSprite(TexState{}, x, y + 1, w, 1, 0, 0, kMatShadow);
+    geSprite(TexState{}, x, y + 2, w, 1, 0, 0, (kMatShadow & 0x00ffffffu) | (((kMatShadow >> 24) / 3) << 24));
+}
+
+// Material Design 2 elevated paper card: crisp 4dp corners, layered drop shadow, primary focus outline.
+void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clipTop = 0, int clipBottom = kHeight) {
+    if (y >= clipBottom || y + h <= clipTop) return;
+    const int rad = std::min(r, 4);
+    if (selected) {
+        fillRoundedClipped(x + 1, y + 3, w, h, rad, kMatShadow, clipTop, clipBottom);
+        fillRoundedClipped(x, y + 2, w, h, rad, kMatShadowStrong, clipTop, clipBottom);
+        fillRoundedClipped(x - 1, y - 1, w + 2, h + 2, rad + 1, kPink, clipTop, clipBottom);
+        fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), kMatSurfaceHigh, clipTop, clipBottom);
+    } else {
+        fillRoundedClipped(x, y + 2, w, h, rad, kMatShadow, clipTop, clipBottom);
+        fillRoundedClipped(x, y, w, h, rad, kLine, clipTop, clipBottom);
+        fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), kPanel, clipTop, clipBottom);
+    }
+}
+
+void drawMaterialOutlinedRect(int x, int y, int w, int h, int r, uint32_t border, uint32_t fill,
+                              int clipTop = 0, int clipBottom = kHeight) {
+    const int rad = std::min(r, 4);
+    fillRoundedClipped(x, y, w, h, rad, border, clipTop, clipBottom);
+    fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), fill, clipTop, clipBottom);
+}
+
+void drawMaterialAppBar(int x, int w, int h, uint32_t shade) {
+    geSprite(TexState{}, x, 0, w, h, 0, 0, shade | 0xff000000u);
+    drawMaterialShadowDown(x, h, w);
+}
+
 // Draws a controller button icon (private-use codepoint) at the text position (x, y) for a text
 // `size`. The mask is rendered once per icon and size, then tinted with the text colour.
 void drawButtonIcon(uint32_t cp, int size, int x, int y, uint32_t shade, int clipLeft, int clipTop,
@@ -1036,15 +1164,41 @@ void drawTilesHeader(const pspapp::App& app);
 void drawHeader(const pspapp::App& app) {
     static const int iconY[] = {38, 71, 104, 191, 221};
     const bool tile = app.preferences().tileHome();
+    const bool mat = app.preferences().material();
     const bool navFocus = !tile && app.focusArea() == pspapp::FocusArea::Navigation;
     const int activeNav = app.utilityPage() ? 4 : navFocus ? app.navigationSelection() : app.tab() == pspapp::Tab::Mine ? 2 : 0;
-    for (int icon = 0; !tile && icon < 5; ++icon)
-        drawSidebarIcon(icon, 6, iconY[icon], 19, app.preferences().darkTheme, kTextDim);
-    if (!tile) fillRect(0, iconY[activeNav] - 1, navFocus ? 3 : 2, 22, kPink);
+    if (mat) {
+        const bool hasTabs = !app.utilityPage() && app.tab() != pspapp::Tab::Mine && app.tab() != pspapp::Tab::Search;
+        // Material Design 2 left navigation drawer/rail on paper surface with right elevation shadow.
+        fillRect(0, 28, 42, 230, kPanel);
+        fillRect(42, 28, 1, 230, kLine);
+        geSprite(TexState{}, 43, 28, 1, 230, 0, 0, kMatShadow);
+        fillRounded(4, iconY[activeNav] - 4, 34, 27, 4, navFocus ? kPink : kMatPrimaryContainer);
+        fillRect(0, iconY[activeNav] - 4, 3, 27, kPink);
+        for (int icon = 0; icon < 5; ++icon) {
+            const uint32_t tint = icon == activeNav
+                ? (navFocus ? kMatOnPrimary : kMatOnPrimaryContainer)
+                : kTextDim;
+            drawSidebarIcon(icon, 11, iconY[icon], 19, true, tint);
+        }
+        // Full-width colored Material Design 2 Top App Bar + integrated Tab Bar when on Home tabs.
+        drawMaterialAppBar(0, hasTabs ? 43 : kWidth, 28, kMatAppBar);
+        if (hasTabs) drawMaterialAppBar(43, kWidth - 43, 50, kMatAppBar);
+        // Classic Material 2 hamburger menu mark inside top-left App Bar corner.
+        fillRect(14, 9, 14, 2, kMatOnAppBar);
+        fillRect(14, 13, 14, 2, kMatOnAppBar);
+        fillRect(14, 17, 14, 2, kMatOnAppBar);
+    } else if (!tile) {
+        for (int icon = 0; icon < 5; ++icon)
+            drawSidebarIcon(icon, 6, iconY[icon], 19, app.preferences().darkTheme, kTextDim);
+        fillRect(0, iconY[activeNav] - 1, navFocus ? 3 : 2, 22, kPink);
+    }
     if (tile && !app.utilityPage()) {
         if (app.preferences().metro()) drawMetroHeader(app); else drawTilesHeader(app);
         return;
     }
+    const int left = mat ? 54 : 38;
+    const int span = mat ? 414 : 430;
     if (app.utilityPage()) {
         const char* title = pspapp::text(pspapp::TextId::page_settings_title, app.preferences().locale);
         switch (app.screen()) {
@@ -1063,25 +1217,47 @@ void drawHeader(const pspapp::App& app) {
             default: break;
         }
         if (tile) { drawText(12, 4, 0.9f, kText, title, 440); return; }
-        drawText(38, 3, 0.9f, kText, title, 390);
-        fillRect(38, 26, 430, 1, kLine);
+        drawText(left, mat ? 5 : 3, 0.9f, mat ? kMatOnAppBar : kText, title, span - 40);
+        if (!mat) fillRect(38, 26, 430, 1, kLine);
         return;
     }
-    drawText(38, 3, 0.9f, kText, app.tab() == pspapp::Tab::Mine ? "我的" : app.tab() == pspapp::Tab::Search ? "搜索" : "首页", 290);
-    fillRect(38, 26, 430, 1, kLine);
+    drawText(left, mat ? 5 : 3, 0.9f, mat ? kMatOnAppBar : kText,
+             app.tab() == pspapp::Tab::Mine ? "我的" : app.tab() == pspapp::Tab::Search ? "搜索" : "首页", 290);
+    if (!mat) fillRect(38, 26, 430, 1, kLine);
     if (app.tab() == pspapp::Tab::Search) {
         const char* meta = app.searchView() == pspapp::SearchView::History ? "历史" :
                            app.searchView() == pspapp::SearchView::Results ? "视频" : "热搜";
-        drawText(430, 6, 0.5f, kTextDim, meta, 40);
+        if (mat) {
+            drawText(426, 8, 0.5f, kMatAppBarDim, meta, 42);
+        } else {
+            drawText(430, 6, 0.5f, kTextDim, meta, 40);
+        }
         return;
     }
     if (app.tab() != pspapp::Tab::Mine) {
         const char* labels[] = {"推荐", "热门", "搜索", "发现"};
-        for (int i = 0; i < 4; ++i) {
-            drawText(39 + i * 56, 30, 0.5f, static_cast<int>(app.tab()) == i ? kPink : kTextDim,
-                     labels[i], 48);
-            if (app.focusArea() == pspapp::FocusArea::Categories && static_cast<int>(app.tab()) == i)
-                fillRect(39 + i * 56, 46, 24, 2, kPink);
+        if (mat) {
+            const bool catFocus = app.focusArea() == pspapp::FocusArea::Categories;
+            const bool dark = app.preferences().darkTheme;
+            int tx = left;
+            for (int i = 0; i < 4; ++i) {
+                const bool active = static_cast<int>(app.tab()) == i;
+                const int tw = std::max(44, bitmapMeasure(labels[i], 12) + 18);
+                const uint32_t tabInk = active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim;
+                drawText(tx, 32, 0.5f, tabInk, labels[i], tw, true);
+                if (active) {
+                    const uint32_t barColor = dark ? kPink : kMatOnAppBar;
+                    fillRect(tx, catFocus ? 47 : 48, tw, catFocus ? 3 : 2, barColor);
+                }
+                tx += tw + 8;
+            }
+        } else {
+            for (int i = 0; i < 4; ++i) {
+                drawText(39 + i * 56, 30, 0.5f, static_cast<int>(app.tab()) == i ? kPink : kTextDim,
+                         labels[i], 48);
+                if (app.focusArea() == pspapp::FocusArea::Categories && static_cast<int>(app.tab()) == i)
+                    fillRect(39 + i * 56, 46, 24, 2, kPink);
+            }
         }
     }
     char meta[32]{};
@@ -1089,7 +1265,12 @@ void drawHeader(const pspapp::App& app) {
         std::snprintf(meta, sizeof(meta), "LOCAL");
     else
         std::snprintf(meta, sizeof(meta), "P%d", app.page());
-    drawText(430, 6, 0.5f, kTextDim, meta, 40);
+    if (mat) {
+        const int pw = bitmapMeasure(meta, 12) + 12;
+        drawText(468 - pw, 8, 0.5f, kMatAppBarDim, meta, pw, true);
+    } else {
+        drawText(430, 6, 0.5f, kTextDim, meta, 40);
+    }
 }
 
 void drawFooter(const pspapp::App& app) {
@@ -1235,7 +1416,8 @@ void drawFooter(const pspapp::App& app) {
         int width = total ? static_cast<int>(static_cast<uint64_t>(now) * 460 / total) : 100;
         if (width > 460) width = 460;
         if (!total) width = static_cast<int>((sceKernelGetSystemTimeLow() / 12000) % 460);
-        fillRect(10, 256, width, 2, kPink);
+        if (app.preferences().material()) fillRounded(10, 255, std::max(width, 4), 3, 2, kPink);
+        else fillRect(10, 256, width, 2, kPink);
     }
 }
 
@@ -2050,6 +2232,25 @@ void drawBrowseVideosClassic(const pspapp::App& app) {
     }
 }
 
+// Material Design 2: colored App Bar + elevated 4dp video list cards.
+void drawBrowseVideosMaterial(const pspapp::App& app) {
+    const auto& page = app.browsePage();
+    drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+    drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 456);
+    const size_t total = page.items.size();
+    const size_t first = app.browseSelection() > 1 ? app.browseSelection() - 1 : 0;
+    for (size_t index = first; index < total; ++index) {
+        const int y = 35 + static_cast<int>(index - first) * 70;
+        if (y + 64 > 252) break;
+        const bool selected = index == app.browseSelection();
+        drawMaterialCard(12, y, 456, 64, 4, selected);
+        const auto& item = page.items[index];
+        drawCover(item.bvid, 18, y + 4, 100, 56);
+        drawWrapped(126, y + 5, 0.7f, selected ? kPink : kText, item.title, 334, 2, 18);
+        drawText(126, y + 44, 0.5f, kTextDim, browseVideoMeta(item), 334);
+    }
+}
+
 std::vector<TileItem> browseTileItems(const pspapp::BrowsePage& page) {
     std::vector<TileItem> items;
     items.reserve(page.items.size());
@@ -2084,13 +2285,14 @@ void drawBrowseVideosMetro(const pspapp::App& app) {
 }
 
 // ---- Comment lists --------------------------------------------------------------------------
-// Video comments and reply threads in all three home styles. Rows are collapsed to two lines;
+// Video comments and reply threads in all home styles. Rows are collapsed to two lines;
 // the selected one expands in place (see comment_layout.hpp) and shows reply previews. The action
 // menu is a card over the list. Navigation and data stay in App; this is drawing and layout only.
-enum class CommentStyle { Classic, Tiles, Metro };
+enum class CommentStyle { Classic, Tiles, Metro, Material };
 
 CommentStyle commentStyle(const pspapp::App& app) {
-    return app.preferences().metro() ? CommentStyle::Metro
+    return app.preferences().material() ? CommentStyle::Material
+         : app.preferences().metro() ? CommentStyle::Metro
          : app.preferences().tileHome() ? CommentStyle::Tiles : CommentStyle::Classic;
 }
 
@@ -2132,6 +2334,7 @@ CommentGeom commentGeom(const pspapp::App& app) {
     switch (commentStyle(app)) {
         case CommentStyle::Metro: return {thread ? 50 : 70, 252, 50, 412};
         case CommentStyle::Tiles: return {32, 252, 20, 440};
+        case CommentStyle::Material: return {thread ? 36 : 52, 252, 54, 404};
         default: return {thread ? 34 : 48, 252, 12, 450};
     }
 }
@@ -2191,6 +2394,14 @@ void drawCommentHeader(const pspapp::App& app, CommentStyle style) {
         drawText(12, 4, 0.9f, kText, title, 200);
         fillRect(12, 24, bitmapMeasure(title, 16), 1, kPink);
         if (!thread) drawText(24 + bitmapMeasure(title, 16), 8, 0.5f, kTextDim, app.detail().card.title, 380);
+    } else if (style == CommentStyle::Material) {
+        drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+        drawText(12, 5, 0.9f, kMatOnAppBar, thread ? app.browsePage().title : "视频 / 评论", 350);
+        if (!thread) {
+            fillRounded(12, 32, 42, 17, 4, kMatPrimaryContainer);
+            drawText(12, 35, 0.5f, kMatOnPrimaryContainer, "热门", 42, true);
+            drawText(62, 34, 0.5f, kTextDim, app.detail().card.title, 404);
+        }
     } else {
         drawText(12, 3, 0.9f, kText, thread ? app.browsePage().title : "视频 / 评论", 350);
         fillRect(12, 26, 456, 1, kLine);
@@ -2210,6 +2421,16 @@ void drawCommentRow(const pspapp::App& app, CommentStyle style, const CommentVie
     const bool filled = style == CommentStyle::Tiles && selected;
     const int bodySize = app.preferences().bodySize, lineHeight = bodySize + 4;
     if (style == CommentStyle::Tiles) fillClipped(12, y + 1, 456, height - 2, filled ? kTilePalette[0] : kPanelRaised);
+    if (style == CommentStyle::Material) {
+        drawMaterialCard(12, y + 1, 456, height - 4, 4, selected, g.top, g.bottom);
+        if (y + 5 >= g.top && y + 33 <= g.bottom) {
+            drawDisc(32, y + 19, 13, avatarShade(view.author));
+            size_t pos = 0;
+            const uint32_t cp = bitmapNext(view.author, pos);
+            std::string initial = cp < 0x80 ? std::string(1, static_cast<char>(cp)) : view.author.substr(0, pos);
+            drawText(19, y + 11, 0.9f, white, initial, 26, true);
+        }
+    }
     if (style == CommentStyle::Classic) {
         if (selected) fillClipped(6, y + 2, 2, height - 6, kPink);
         if (y + height - 3 >= g.top && y + height - 3 < g.bottom) fillRect(12, y + height - 3, 456, 1, kLine);
@@ -2224,7 +2445,8 @@ void drawCommentRow(const pspapp::App& app, CommentStyle style, const CommentVie
         drawText(12, y + 8, 0.9f, white, initial, 30, true);
     }
     const uint32_t dim = filled ? soft : kTextDim;
-    const uint32_t author = view.uploader ? (filled ? white : kPink) : (filled || style == CommentStyle::Metro ? (filled ? white : kText) : kTextDim);
+    const uint32_t author = view.uploader ? (filled ? white : kPink)
+        : (filled || style == CommentStyle::Metro || style == CommentStyle::Material ? (filled ? white : kText) : kTextDim);
     const std::string name = (view.top ? std::string(text(TextId::comment_pinned, app.preferences().locale)) + " · " : std::string()) + view.author;
     const int nameWidth = bitmapMeasure(name, 12);
     drawText(g.x, y + kCommentPadTop - 2, 0.42f, author, name, 200, false, top, bottom);
@@ -2278,13 +2500,20 @@ void drawCommentMenu(const pspapp::App& app, CommentStyle style, const CommentVi
     const uint32_t white = color(255, 255, 255);
     blendRect(0, 0, kWidth, 258, color(0, 0, 0), 170);
     const int cardX = 40, cardY = 60, cardW = 400, cardH = 132;
-    fillRect(cardX, cardY, cardW, cardH, style == CommentStyle::Classic ? kPanel : kPanelRaised);
-    if (style == CommentStyle::Classic) {
-        fillRect(cardX, cardY, cardW, 1, kLine); fillRect(cardX, cardY + cardH - 1, cardW, 1, kLine);
-        fillRect(cardX, cardY, 1, cardH, kLine); fillRect(cardX + cardW - 1, cardY, 1, cardH, kLine);
+    const bool mat = style == CommentStyle::Material;
+    if (mat) {
+        fillRounded(cardX + 2, cardY + 4, cardW, cardH, 4, kMatShadowStrong);
+        drawMaterialOutlinedRect(cardX, cardY, cardW, cardH, 4, kLine, kPanel);
+        drawDisc(cardX + 27, cardY + 27, 15, avatarShade(view.author));
+    } else {
+        fillRect(cardX, cardY, cardW, cardH, style == CommentStyle::Classic ? kPanel : kPanelRaised);
+        if (style == CommentStyle::Classic) {
+            fillRect(cardX, cardY, cardW, 1, kLine); fillRect(cardX, cardY + cardH - 1, cardW, 1, kLine);
+            fillRect(cardX, cardY, 1, cardH, kLine); fillRect(cardX + cardW - 1, cardY, 1, cardH, kLine);
+        }
+        fillRect(cardX, cardY, cardW, 2, kPink);
+        fillRect(cardX + 12, cardY + 12, 30, 30, avatarShade(view.author));
     }
-    fillRect(cardX, cardY, cardW, 2, kPink);
-    fillRect(cardX + 12, cardY + 12, 30, 30, avatarShade(view.author));
     size_t pos = 0;
     const uint32_t cp = bitmapNext(view.author, pos);
     drawText(cardX + 12, cardY + 18, 0.9f, white, cp < 0x80 ? std::string(1, static_cast<char>(cp)) : view.author.substr(0, pos), 30, true);
@@ -2292,7 +2521,7 @@ void drawCommentMenu(const pspapp::App& app, CommentStyle style, const CommentVi
     drawText(cardX + 50, cardY + 27, 0.42f, kTextDim, view.message, 330);
 
     const auto tiles = app.commentMenuTiles();
-    const int gap = 4, count = static_cast<int>(tiles.size());
+    const int gap = mat ? 8 : 4, count = static_cast<int>(tiles.size());
     const int tileW = (cardW - 24 - gap * (count - 1)) / count, tileY = cardY + 58, tileH = 62;
     for (int i = 0; i < count; ++i) {
         const int x = cardX + 12 + i * (tileW + gap);
@@ -2308,12 +2537,21 @@ void drawCommentMenu(const pspapp::App& app, CommentStyle style, const CommentVi
             case App::CommentTile::Replies: icon = IconList; shade = kTilePalette[4]; label = text(TextId::comment_tile_replies, locale); break;
             case App::CommentTile::More: icon = IconMore; shade = kTilePalette[7]; label = text(TextId::comment_tile_more, locale); break;
         }
-        fillRect(x, tileY, tileW, tileH, shade);
-        drawLineIcon(icon, x + (tileW - 26) / 2, tileY + 8, 26, white);
-        drawText(x + 2, tileY + 40, 0.5f, white, label, tileW - 4, true);
-        if (i == app.commentMenuIndex()) {
-            fillRect(x - 3, tileY - 3, tileW + 6, 2, white); fillRect(x - 3, tileY + tileH + 1, tileW + 6, 2, white);
-            fillRect(x - 3, tileY - 3, 2, tileH + 6, white); fillRect(x + tileW + 1, tileY - 3, 2, tileH + 6, white);
+        const bool selected = i == app.commentMenuIndex();
+        if (mat) {
+            if (selected) fillRounded(x, tileY + 2, tileW, tileH, 4, kMatShadowStrong);
+            fillRounded(x, tileY, tileW, tileH, 4, selected ? kPink : kPanelRaised);
+            const uint32_t ink = selected ? kMatOnPrimary : kText;
+            drawLineIcon(icon, x + (tileW - 26) / 2, tileY + 8, 26, ink);
+            drawText(x + 2, tileY + 40, 0.5f, ink, label, tileW - 4, true);
+        } else {
+            fillRect(x, tileY, tileW, tileH, shade);
+            drawLineIcon(icon, x + (tileW - 26) / 2, tileY + 8, 26, white);
+            drawText(x + 2, tileY + 40, 0.5f, white, label, tileW - 4, true);
+            if (selected) {
+                fillRect(x - 3, tileY - 3, tileW + 6, 2, white); fillRect(x - 3, tileY + tileH + 1, tileW + 6, 2, white);
+                fillRect(x - 3, tileY - 3, 2, tileH + 6, white); fillRect(x + tileW + 1, tileY - 3, 2, tileH + 6, white);
+            }
         }
     }
 }
@@ -2488,19 +2726,21 @@ void drawEmpty(const std::string& title, const std::string& subtitle) {
 
 void drawCardGrid(const pspapp::App& app) {
     const auto& cards = app.cards();
+    const bool mat = app.preferences().material();
     if (cards.empty()) {
+        if (mat) drawMaterialCard(64, 96, 394, 88, 10, false);
         if (app.tab() == pspapp::Tab::Search) {
-        drawEmpty(app.query().empty() ? "搜索 Bilibili" : "没有找到相关视频",
+            drawEmpty(app.query().empty() ? "搜索 Bilibili" : "没有找到相关视频",
                       app.query().empty() ? "按 " + std::string(app.preferences().confirmButton()) + " 打开系统键盘，支持中文输入"
                                           : "按 " + std::string(app.preferences().confirmButton()) + " 修改关键词");
             if (!app.searchHistory().empty()) {
-                drawText(62, 183, 0.45f, kTextDim, "最近搜索", 250);
+                drawText(mat ? 76 : 62, 188, 0.45f, kTextDim, "最近搜索", 250);
                 std::string history;
                 for (size_t i = 0; i < app.searchHistory().size() && i < 4; ++i) {
                     if (!history.empty()) history += "  ·  ";
                     history += app.searchHistory()[i];
                 }
-                drawText(62, 198, 0.45f, kTextDim, history, 356);
+                drawText(mat ? 76 : 62, 203, 0.45f, kTextDim, history, 356);
             }
         } else {
             drawEmpty("正在准备首页", BTN_TRIANGLE " 刷新 · " BTN_SELECT " 打开 PSP 网络设置");
@@ -2509,6 +2749,32 @@ void drawCardGrid(const pspapp::App& app) {
     }
 
     const size_t row = app.selection() / 2;
+    if (mat) {
+        const int scroll = updateScroll(row ? static_cast<float>(row * 160 - 40) : 0.0f);
+        constexpr int clipTop = 53;
+        constexpr int clipBottom = 252;
+        for (size_t index = 0; index < cards.size(); ++index) {
+            const int x = 54 + static_cast<int>(index % 2) * 212;
+            const int y = 57 + static_cast<int>(index / 2) * 160 - scroll;
+            if (y >= clipBottom || y + 150 <= clipTop) continue;
+            const bool selected = index == app.selection() && app.focusArea() == pspapp::FocusArea::Content;
+            drawMaterialCard(x, y, 202, 150, 4, selected, clipTop, clipBottom);
+            drawCover(cards[index].bvid, x + 4, y + 4, 194, 104, false, clipTop, clipBottom);
+            if (cards[index].duration > 0 && y + 90 >= clipTop && y + 104 <= clipBottom) {
+                const std::string duration = formatDuration(cards[index].duration);
+                const int badgeWidth = static_cast<int>(duration.size()) * 6 + 8;
+                fillRoundedClipped(x + 195 - badgeWidth, y + 91, badgeWidth, 14, 3, color(0, 0, 0, 195), clipTop, clipBottom);
+                drawText(x + 195 - badgeWidth + 4, y + 91, 0.42f, color(255, 255, 255), duration, badgeWidth - 5,
+                         false, clipTop, clipBottom);
+            }
+            drawText(x + 8, y + 111, 0.7f, selected ? kPink : kText, cards[index].title, 186, false, clipTop, clipBottom);
+            std::string meta = cards[index].author;
+            if (cards[index].views > 0) meta += "  ·  " + formatCount(cards[index].views);
+            drawText(x + 8, y + 131, 0.51f, kTextDim, meta, 186, false, clipTop, clipBottom);
+        }
+        return;
+    }
+
     const int scroll = updateScroll(row ? static_cast<float>(row * 162 - 42) : 0.0f);
 
     constexpr int clipTop = 49;
@@ -2644,55 +2910,6 @@ void drawMusicBackground(uint64_t page, const CoverSlot* cover, bool coversEnabl
 #ifdef BILI_UI_FRAME_STATS
     ++statBatches;
 #endif
-}
-
-// Quarter-circle mask for one corner (0 TL, 1 TR, 2 BL, 3 BR).
-const SpriteRef* cornerMask(int corner, int radius) {
-    const uint32_t key = (3u << 28) | (static_cast<uint32_t>(corner) << 16) |
-                         static_cast<uint32_t>(radius);
-    if (const SpriteRef* ref = maskSprite(key)) return ref;
-    std::vector<uint8_t> alpha(static_cast<size_t>(radius) * radius);
-    const float cx = (corner & 1) ? 0.f : static_cast<float>(radius);
-    const float cy = (corner & 2) ? 0.f : static_cast<float>(radius);
-    for (int py = 0; py < radius; ++py) for (int px = 0; px < radius; ++px) {
-        const float dx = px + 0.5f - cx, dy = py + 0.5f - cy;
-        float inside = static_cast<float>(radius) - std::sqrt(dx * dx + dy * dy) + 0.5f;
-        inside = inside < 0.f ? 0.f : inside > 1.f ? 1.f : inside;
-        alpha[static_cast<size_t>(py) * radius + px] = static_cast<uint8_t>(255.f * inside);
-    }
-    return addMaskSprite(key, radius, radius, alpha.data());
-}
-
-void drawCorners(int x, int y, int w, int h, int r, uint32_t shade) {
-    const int xs[4] = {x, x + w - r, x, x + w - r}, ys[4] = {y, y, y + h - r, y + h - r};
-    for (int corner = 0; corner < 4; ++corner)
-        if (const SpriteRef* ref = cornerMask(corner, r)) drawMask(*ref, xs[corner], ys[corner], shade);
-}
-
-void fillRounded(int x, int y, int w, int h, int r, uint32_t shade) {
-    r = std::min(r, std::min(w, h) / 2);
-    if (r < 2) { fillRect(x, y, w, h, shade); return; }
-    fillRect(x + r, y, w - 2 * r, h, shade);
-    fillRect(x, y + r, r, h - 2 * r, shade);
-    fillRect(x + w - r, y + r, r, h - 2 * r, shade);
-    drawCorners(x, y, w, h, r, shade);
-}
-
-void drawDisc(int cx, int cy, int r, uint32_t shade) {
-    const uint32_t key = (4u << 28) | static_cast<uint32_t>(r);
-    const SpriteRef* ref = maskSprite(key);
-    if (!ref) {
-        const int d = 2 * r;
-        std::vector<uint8_t> alpha(static_cast<size_t>(d) * d);
-        for (int py = 0; py < d; ++py) for (int px = 0; px < d; ++px) {
-            const float dx = px + 0.5f - r, dy = py + 0.5f - r;
-            float inside = static_cast<float>(r) - std::sqrt(dx * dx + dy * dy) + 0.5f;
-            inside = inside < 0.f ? 0.f : inside > 1.f ? 1.f : inside;
-            alpha[static_cast<size_t>(py) * d + px] = static_cast<uint8_t>(255.f * inside);
-        }
-        ref = addMaskSprite(key, d, d, alpha.data());
-    }
-    if (ref) drawMask(*ref, cx - r, cy - r, shade);
 }
 
 // Filled triangle pointing right inside the box, one column at a time.
@@ -3051,23 +3268,110 @@ void drawDetail(const pspapp::App& app) {
     }
 }
 
+void drawDetailMaterial(const pspapp::App& app) {
+    const auto& detail = app.detail();
+    drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+    drawText(12, 5, 0.9f, kMatOnAppBar, "视频 / 详情", 350);
+
+    drawMaterialCard(12, 34, 456, 82, 4, false);
+    drawCover(detail.card.bvid, 18, 39, 128, 72, true);
+    drawWrapped(156, 37, 0.9f, kText, detail.card.title, 304, 2, 19);
+    const std::string upLabel = "UP " + detail.card.author;
+    const int upW = std::min(220, bitmapMeasure(upLabel, 12) + 12);
+    fillRounded(156, 77, upW, 17, 4, kMatPrimaryContainer);
+    drawText(162, 80, 0.5f, kMatOnPrimaryContainer, upLabel, upW - 12);
+    const std::string stats = formatCount(detail.card.views) + " 播放  ·  " + formatCount(detail.danmaku) + " 弹幕";
+    drawText(156, 97, 0.5f, kTextDim, stats, 304);
+
+    // Material Design 2 action row: Contained Raised primary button (4dp + shadow) + Outlined buttons.
+    const std::string playText = std::string(app.preferences().confirmButton()) + (app.detailStartMs() > 0 ? " 继续" : " 播放");
+    const int playW = std::max(72, bitmapMeasure(playText, 12) + 20);
+    fillRounded(12, 124, playW, 21, 4, kMatShadowStrong);
+    fillRounded(12, 122, playW, 21, 4, kPink);
+    drawText(12, 126, 0.5f, kMatOnPrimary, playText, playW, true);
+
+    const int commentX = 12 + playW + 8;
+    const std::string commentText = BTN_R " 评论";
+    const int commentW = std::max(64, bitmapMeasure(commentText, 12) + 18);
+    drawMaterialOutlinedRect(commentX, 122, commentW, 21, 4, kMatOutline, kPanel);
+    drawText(commentX, 126, 0.5f, kText, commentText, commentW, true);
+
+    const int laterX = commentX + commentW + 8;
+    const bool later = app.currentIsLater();
+    const std::string laterText = later ? BTN_SQUARE " 已稍后" : BTN_SQUARE " 稍后";
+    const int laterW = std::max(72, bitmapMeasure(laterText, 12) + 18);
+    drawMaterialOutlinedRect(laterX, 122, laterW, 21, 4, later ? kPink : kMatOutline,
+                             later ? kMatPrimaryContainer : kPanel);
+    drawText(laterX, 126, 0.5f, later ? kMatOnPrimaryContainer : kText, laterText, laterW, true);
+
+    const int statX = laterX + laterW + 10;
+    if (statX < 458)
+        drawText(statX, 126, 0.5f, kTextDim, formatCount(detail.like) + " 赞 · " + formatCount(detail.favorite) + " 收藏",
+                 468 - statX);
+
+    drawText(14, 148, 0.5f, kTextDim, detail.description.empty() ? "暂无简介" : detail.description, 452);
+
+    drawMaterialCard(12, 166, 456, 85, 4, false);
+    drawText(22, 172, 0.5f, kPink, "分 P  " + std::to_string(detail.pages.size()), 120);
+    drawText(128, 172, 0.5f, kTextDim, BTN_UP_DOWN " 选择分集", 250);
+    fillRect(20, 188, 440, 1, kLine);
+    if (!detail.pages.empty()) {
+        size_t first = app.detailPart() > 1 ? app.detailPart() - 1 : 0;
+        if (detail.pages.size() > 1 && first + 2 > detail.pages.size()) first = detail.pages.size() - 2;
+        for (size_t row = 0; row < 2 && first + row < detail.pages.size(); ++row) {
+            const size_t index = first + row;
+            const int y = 194 + static_cast<int>(row) * 26;
+            const bool selected = index == app.detailPart();
+            if (selected) {
+                fillRounded(18, y - 2, 444, 22, 4, kMatPrimaryContainer);
+                fillRect(18, y - 2, 3, 22, kPink);
+            }
+            drawText(28, y, 0.7f, selected ? kMatOnPrimaryContainer : kText,
+                     "P" + std::to_string(index + 1) + "  " + detail.pages[index].title, 370);
+            drawText(406, y + 2, 0.5f, selected ? kMatOnPrimaryContainer : kTextDim,
+                     formatDuration(detail.pages[index].duration), 52);
+        }
+    } else {
+        drawText(22, 198, 0.7f, kText, detail.card.title, 436);
+    }
+}
+
 void drawMine(const pspapp::App& app) {
     const auto &auth = app.auth();
+    const bool mat = app.preferences().material();
+    const int left = mat ? 54 : 39;
+    const int span = mat ? 414 : 428;
     const bool selected = app.selection() == 0 && app.focusArea() == pspapp::FocusArea::Content;
-    if (selected)
-        fillRect(33, 32, 2, 34, kPink);
     const bool signedIn = auth.state == pspapp::AuthState::SignedIn;
-    drawText(39, 31, 0.7f, selected ? kPink : kText,
-             signedIn ? "账号 · " + (auth.name.empty() ? auth.mid : auth.name) : "账号 · 扫码登录",
-             428);
-    drawText(39, 52, 0.5f, kTextDim,
-             pspapp::authStateMessage(auth.state, app.preferences().confirmWithCircle), 428);
-    fillRect(39, 77, 428, 1, kLine);
-    drawText(39, 83, 0.5f, kTextDim, "观看历史 / 稍后观看 · 本地记录", 428);
+    if (mat) {
+        drawMaterialCard(left, 34, span, 48, 4, selected);
+        drawDisc(left + 22, 58, 14, selected ? kPink : kMatPrimaryContainer);
+        const std::string badge = signedIn && !auth.name.empty() ? auth.name : "B";
+        size_t pos = 0;
+        const uint32_t cp = bitmapNext(badge, pos);
+        const std::string initial = cp < 0x80 ? std::string(1, static_cast<char>(cp)) : badge.substr(0, pos);
+        drawText(left + 8, 50, 0.9f, selected ? kMatOnPrimary : kMatOnPrimaryContainer, initial, 28, true);
+        drawText(left + 44, 40, 0.7f, selected ? kPink : kText,
+                 signedIn ? "账号 · " + (auth.name.empty() ? auth.mid : auth.name) : "账号 · 扫码登录",
+                 span - 52);
+        drawText(left + 44, 60, 0.5f, kTextDim,
+                 pspapp::authStateMessage(auth.state, app.preferences().confirmWithCircle), span - 52);
+    } else {
+        if (selected)
+            fillRect(33, 32, 2, 34, kPink);
+        drawText(39, 31, 0.7f, selected ? kPink : kText,
+                 signedIn ? "账号 · " + (auth.name.empty() ? auth.mid : auth.name) : "账号 · 扫码登录",
+                 428);
+        drawText(39, 52, 0.5f, kTextDim,
+                 pspapp::authStateMessage(auth.state, app.preferences().confirmWithCircle), 428);
+        fillRect(39, 77, 428, 1, kLine);
+    }
+    drawText(left, mat ? 88 : 83, 0.5f, kTextDim, "观看历史 / 稍后观看 · 本地记录", span);
     const size_t total = app.history().size() + app.later().size();
     if (!total) {
-        drawText(39, 124, 0.7f, kText, "还没有本地记录", 428);
-        drawText(39, 150, 0.5f, kTextDim, "播放后保存历史；详情页按 " BTN_SQUARE " 加入稍后观看。", 428);
+        if (mat) drawMaterialCard(left, 108, span, 76, 4, false);
+        drawText(mat ? left + 14 : left, 124, 0.7f, kText, "还没有本地记录", span - 28);
+        drawText(mat ? left + 14 : left, 150, 0.5f, kTextDim, "播放后保存历史；详情页按 " BTN_SQUARE " 加入稍后观看。", span - 28);
         return;
     }
     const size_t selection = app.selection() ? app.selection() - 1 : 0;
@@ -3077,25 +3381,42 @@ void drawMine(const pspapp::App& app) {
         const bool history = index < app.history().size();
         const auto &entry =
             history ? app.history()[index] : app.later()[index - app.history().size()];
-        const int y = 104 + int(row) * 72;
+        const int y = (mat ? 106 : 104) + int(row) * 72;
         const bool active =
             index + 1 == app.selection() && app.focusArea() == pspapp::FocusArea::Content;
-        if (active)
-            fillRect(33, y, 2, 56, kPink);
-        drawCover(entry.bvid, 39, y, 100, 56);
-        drawWrapped(147, y, 0.7f, active ? kPink : kText, entry.title, 320, 2, 18);
-        drawText(147, y + 40, 0.5f, kTextDim,
-                 std::string(history ? "历史 · " : "稍后 · ") + entry.author + " · " +
-                     formatDuration(entry.duration),
-                 320);
+        if (mat) {
+            drawMaterialCard(left, y, span, 64, 4, active);
+            drawCover(entry.bvid, left + 6, y + 4, 100, 56);
+            drawWrapped(left + 114, y + 5, 0.7f, active ? kPink : kText, entry.title, span - 122, 2, 18);
+            drawText(left + 114, y + 44, 0.5f, kTextDim,
+                     std::string(history ? "历史 · " : "稍后 · ") + entry.author + " · " +
+                         formatDuration(entry.duration),
+                     span - 122);
+        } else {
+            if (active)
+                fillRect(33, y, 2, 56, kPink);
+            drawCover(entry.bvid, 39, y, 100, 56);
+            drawWrapped(147, y, 0.7f, active ? kPink : kText, entry.title, 320, 2, 18);
+            drawText(147, y + 40, 0.5f, kTextDim,
+                     std::string(history ? "历史 · " : "稍后 · ") + entry.author + " · " +
+                         formatDuration(entry.duration),
+                     320);
+        }
     }
 }
 
 void drawLogin(const pspapp::App &app) {
     using pspapp::AuthState;
     const auto &auth = app.auth();
-    drawText(20, 12, 0.83f, kText, "账号登录", 440);
-    fillRect(20, 39, 440, 1, kLine);
+    const bool mat = app.preferences().material();
+    if (mat) {
+        drawMaterialAppBar(0, kWidth, 32, kMatAppBar);
+        drawText(20, 7, 0.83f, kMatOnAppBar, "账号登录", 440);
+        drawMaterialCard(16, 46, 448, 200, 4, false);
+    } else {
+        drawText(20, 12, 0.83f, kText, "账号登录", 440);
+        fillRect(20, 39, 440, 1, kLine);
+    }
     const bool signedIn = auth.state == AuthState::SignedIn || auth.state == AuthState::Restored;
     if (signedIn) {
         drawText(28, 68, 0.83f, kText, auth.name.empty() ? "Bilibili 账号" : auth.name, 424);
@@ -3135,35 +3456,83 @@ void drawLogin(const pspapp::App &app) {
 void drawSearch(const pspapp::App& app) {
     using pspapp::SearchView;
     const bool contentFocus = app.focusArea() == pspapp::FocusArea::Content;
+    const bool mat = app.preferences().material();
+    const int left = mat ? 54 : 39;
+    const int span = mat ? 414 : 428;
     auto mark = [&](size_t index, int y, int height) {
         const bool selected = contentFocus && app.selection() == index;
-        if (selected) fillRect(33, y + 2, 2, height, kPink);
+        if (selected && !mat) fillRect(33, y + 2, 2, height, kPink);
         return selected ? kPink : kText;
     };
     if (app.searchView() == SearchView::History) {
-        drawText(39, 31, 0.5f, kTextDim, "最近搜索 · 仅保存在本机", 428);
+        drawText(left, 31, 0.5f, kTextDim, "最近搜索 · 仅保存在本机", span);
         const auto& history = app.searchHistory();
         if (history.empty()) {
-            drawText(39, 80, 0.7f, kText, "还没有搜索历史", 428);
-            drawText(39, 105, 0.5f, kTextDim,
-                     BTN_SQUARE " 输入关键词，或 " + std::string(app.preferences().backButton()) + " 返回查看热搜", 428);
+            if (mat) drawMaterialCard(left, 68, span, 72, 4, false);
+            drawText(mat ? left + 14 : left, 80, 0.7f, kText, "还没有搜索历史", span - 28);
+            drawText(mat ? left + 14 : left, 105, 0.5f, kTextDim,
+                     BTN_SQUARE " 输入关键词，或 " + std::string(app.preferences().backButton()) + " 返回查看热搜", span - 28);
         }
         for (size_t i = 0; i < history.size() && i < 8; ++i) {
             const int y = 54 + static_cast<int>(i) * 24;
-            drawText(39, y, 0.7f, mark(i, y, 14), history[i], 428);
+            const bool selected = contentFocus && app.selection() == i;
+            if (mat) {
+                fillRounded(left, y - 2, span, 21, 4, selected ? kMatPrimaryContainer : kPanel);
+                if (selected) fillRect(left, y - 2, 3, 21, kPink);
+                drawText(left + 12, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, history[i], span - 24);
+            } else {
+                drawText(39, y, 0.7f, mark(i, y, 14), history[i], 428);
+            }
         }
         return;
     }
     if (app.searchView() == SearchView::Landing) {
-        drawText(39, 34, 0.7f, mark(0, 34, 15),
-                 "搜索视频 · 按 " + std::string(app.preferences().confirmButton()) + " 输入关键词", 428);
-        fillRect(39, 56, 428, 1, kLine);
-        drawText(39, 64, 0.5f, kTextDim, "历史", 48);
         std::string preview;
         for (size_t i = 0; i < app.searchHistory().size() && i < 2; ++i) {
             if (!preview.empty()) preview += "  ·  ";
             preview += app.searchHistory()[i];
         }
+        if (mat) {
+            const bool selSearch = contentFocus && app.selection() == 0;
+            drawMaterialCard(left, 34, span, 26, 4, selSearch);
+            drawLineIcon(IconSearch, left + 8, 36, 22, selSearch ? kPink : kTextDim);
+            drawText(left + 34, 39, 0.7f, selSearch ? kPink : kText,
+                     "搜索视频 · 按 " + std::string(app.preferences().confirmButton()) + " 输入关键词", span - 44);
+
+            const bool selHist = contentFocus && app.selection() == 1;
+            fillRounded(left, 66, span, 23, 4, selHist ? kMatPrimaryContainer : kPanelRaised);
+            if (selHist) fillRect(left, 66, 3, 23, kPink);
+            drawText(left + 10, 71, 0.5f, selHist ? kMatOnPrimaryContainer : kTextDim, "历史", 44);
+            drawText(left + 58, 70, 0.7f, selHist ? kMatOnPrimaryContainer : kText,
+                     preview.empty() ? "暂无记录 · " + std::string(app.preferences().confirmButton()) + " 查看" : preview,
+                     span - 68);
+
+            drawText(left, 95, 0.5f, kPink, "热搜", 80);
+            const auto& topics = app.searchTopics();
+            if (topics.empty()) {
+                drawMaterialCard(left, 114, span, 68, 4, false);
+                drawText(left + 14, 126, 0.7f, kTextDim, app.busy() ? "正在载入热搜…" : "热搜暂不可用", span - 28);
+                drawText(left + 14, 150, 0.5f, kTextDim, BTN_SQUARE " 仍可输入关键词搜索", span - 28);
+            }
+            const size_t selected = app.selection() >= 2 ? app.selection() - 2 : 0;
+            const size_t first = selected > 2 ? selected - 2 : 0;
+            for (size_t row = 0; row < 3 && first + row < topics.size(); ++row) {
+                const size_t i = first + row;
+                const int y = 113 + static_cast<int>(row) * 46;
+                const bool active = contentFocus && app.selection() == i + 2;
+                drawMaterialCard(left, y, span, 41, 4, active);
+                drawDisc(left + 18, y + 20, 10, i < 3 ? kPink : kMatPrimaryContainer);
+                char rank[12];
+                std::snprintf(rank, sizeof(rank), "%u", static_cast<unsigned>(i + 1));
+                drawText(left + 8, y + 14, 0.5f, i < 3 ? kMatOnPrimary : kMatOnPrimaryContainer, rank, 20, true);
+                drawWrapped(left + 36, y + 4, 0.7f, active ? kPink : kText, topics[i].title, span - 46, 2, 17);
+            }
+            return;
+        }
+        drawText(39, 34, 0.7f, mark(0, 34, 15),
+                 "搜索视频 · 按 " + std::string(app.preferences().confirmButton()) + " 输入关键词", 428);
+        fillRect(39, 56, 428, 1, kLine);
+        drawText(39, 64, 0.5f, kTextDim, "历史", 48);
         drawText(95, 63, 0.7f, mark(1, 63, 15),
                  preview.empty() ? "暂无记录 · " + std::string(app.preferences().confirmButton()) + " 查看" : preview, 372);
         drawText(39, 95, 0.5f, kPink, "热搜", 80);
@@ -3185,37 +3554,49 @@ void drawSearch(const pspapp::App& app) {
         }
         return;
     }
-    drawText(39, 31, 0.5f, app.searchError().empty() ? kTextDim : kPink,
+    drawText(left, 31, 0.5f, app.searchError().empty() ? kTextDim : kPink,
              app.searchError().empty() ? "关键词：" + app.query() : app.searchError() + " · " BTN_TRIANGLE " 重试",
-             345);
-    drawText(390, 31, 0.5f, kTextDim, std::to_string(app.cards().size()) + " 条", 77);
+             span - 80);
+    drawText(left + span - 77, 31, 0.5f, kTextDim, std::to_string(app.cards().size()) + " 条", 77);
     const auto& cards = app.cards();
     if (cards.empty()) {
-        drawText(39, 91, 0.7f, kText, app.busy() ? "正在搜索…" :
-                 app.searchError().empty() ? "没有找到相关视频" : "搜索未完成", 428);
-        drawWrapped(39, 117, 0.5f, kTextDim,
+        if (mat) drawMaterialCard(left, 76, span, 76, 4, false);
+        drawText(mat ? left + 14 : left, 91, 0.7f, kText, app.busy() ? "正在搜索…" :
+                 app.searchError().empty() ? "没有找到相关视频" : "搜索未完成", span - 28);
+        drawWrapped(mat ? left + 14 : left, 117, 0.5f, kTextDim,
                     app.searchError().empty() ? BTN_SQUARE " 修改关键词，" + std::string(app.preferences().backButton()) + " 返回搜索" : app.searchError(),
-                    428, 3, 16);
+                    span - 28, 3, 16);
         return;
     }
     const size_t first = app.selection() > 2 ? app.selection() - 2 : 0;
     for (size_t row = 0; row < 3 && first + row < cards.size(); ++row) {
         const size_t i = first + row;
         const auto& card = cards[i];
-        const int y = 56 + static_cast<int>(row) * 65;
-        const uint32_t shade = mark(i, y, 54);
-        drawCover(card.bvid, 39, y, 100, 56);
-        drawWrapped(147, y, 0.7f, shade, card.title, 320, 2, 18);
-        drawText(147, y + 40, 0.5f, kTextDim, card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration), 320);
+        const int y = (mat ? 52 : 56) + static_cast<int>(row) * (mat ? 67 : 65);
+        const bool active = contentFocus && app.selection() == i;
+        if (mat) {
+            drawMaterialCard(left, y, span, 62, 4, active);
+            drawCover(card.bvid, left + 6, y + 3, 100, 56);
+            drawWrapped(left + 114, y + 4, 0.7f, active ? kPink : kText, card.title, span - 122, 2, 18);
+            drawText(left + 114, y + 43, 0.5f, kTextDim, card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration), span - 122);
+        } else {
+            const uint32_t shade = mark(i, y, 54);
+            drawCover(card.bvid, 39, y, 100, 56);
+            drawWrapped(147, y, 0.7f, shade, card.title, 320, 2, 18);
+            drawText(147, y + 40, 0.5f, kTextDim, card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration), 320);
+        }
     }
 }
 
 void drawUtility(const pspapp::App& app) {
     using pspapp::Screen;
     const auto locale = app.preferences().locale;
+    const bool mat = app.preferences().material();
+    const int left = mat ? 54 : 39;
+    const int span = mat ? 414 : 428;
     if (app.screen() == Screen::Settings) {
-        drawText(39, 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::settings_header, locale), 340);
-        drawText(382, 31, 0.5f, kTextDim,
+        drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
+        drawText(left + span - 85, mat ? 33 : 31, 0.5f, kTextDim,
                  std::to_string(app.settingSelection() + 1) + " / " +
                      std::to_string(static_cast<size_t>(pspapp::SettingItem::Count)), 85);
         const pspapp::TextId labels[] = {
@@ -3238,7 +3619,8 @@ void drawUtility(const pspapp::App& app) {
             app.activeMeBackend() != static_cast<int>(preferences.meBackend);
         const std::string values[] = {pspapp::text(preferences.darkTheme ? pspapp::TextId::value_dark
                                                                          : pspapp::TextId::value_light, locale),
-            pspapp::text(preferences.metro() ? pspapp::TextId::value_home_metro
+            pspapp::text(preferences.material() ? pspapp::TextId::value_home_material
+                         : preferences.metro() ? pspapp::TextId::value_home_metro
                          : preferences.tileHome() ? pspapp::TextId::value_home_tiles
                                                   : pspapp::TextId::value_home_classic, locale),
             std::to_string(preferences.bodySize) + " px",
@@ -3265,11 +3647,21 @@ void drawUtility(const pspapp::App& app) {
             pspapp::text(pspapp::TextId::value_view, locale),
             pspapp::text(pspapp::TextId::value_check, locale),
             pspapp::text(pspapp::TextId::value_view, locale)};
+        if (mat) drawMaterialCard(52, 47, 416, 203, 4, false);
         const size_t end = std::min(static_cast<size_t>(pspapp::SettingItem::Count),
                                     app.settingsScroll() + pspapp::settingsVisibleRows);
         for (size_t i = app.settingsScroll(); i < end; ++i) {
             const int y = 49 + static_cast<int>(i - app.settingsScroll()) * 18;
             const bool selected = app.settingSelection() == i;
+            if (mat) {
+                if (selected) {
+                    fillRounded(55, y - 1, 410, 18, 4, kMatPrimaryContainer);
+                    fillRect(55, y - 1, 3, 18, kPink);
+                }
+                drawText(64, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, pspapp::text(labels[i], locale), 232);
+                drawText(304, y, 0.7f, selected ? kPink : kTextDim, values[i], 158);
+                continue;
+            }
             if (preferences.tileHome()) {
                 // Tile theme: the selected row becomes an accent tile.
                 if (preferences.metro()) {
@@ -3292,64 +3684,71 @@ void drawUtility(const pspapp::App& app) {
         const auto snap = app.updateSnapshot();
         const std::string confirm = app.preferences().confirmButton();
         const std::string back = app.preferences().backButton();
-        drawText(39, 36, 0.5f, kTextDim, uiText(app, pspapp::TextId::update_current, {{"version", app.updateVersion()}}), 428);
-        drawText(39, 50, 0.5f, kPink, uiText(app, pspapp::TextId::update_channel, {{"name", app.updateChannelName()}}), 428);
+        drawText(left, 36, 0.5f, kTextDim, uiText(app, pspapp::TextId::update_current, {{"version", app.updateVersion()}}), span);
+        drawText(left, 50, 0.5f, kPink, uiText(app, pspapp::TextId::update_channel, {{"name", app.updateChannelName()}}), span);
         using pspapp::UpdateState;
         switch (snap.state) {
             case UpdateState::Idle:
-                drawText(39, 70, 0.7f, kText, uiText(app, pspapp::TextId::update_idle, {{"confirm", confirm}}), 428);
+                drawText(left, 70, 0.7f, kText, uiText(app, pspapp::TextId::update_idle, {{"confirm", confirm}}), span);
                 break;
             case UpdateState::Checking:
-                drawText(39, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_checking, locale), 428);
+                drawText(left, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_checking, locale), span);
                 break;
             case UpdateState::UpToDate:
-                drawText(39, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_uptodate, locale), 428);
+                drawText(left, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_uptodate, locale), span);
                 break;
             case UpdateState::Available:
-                drawText(39, 66, 0.7f, kPink, uiText(app, pspapp::TextId::update_available,
-                         {{"tag", snap.tag}, {"source", snap.source}}), 428);
-                drawWrapped(39, 92, 0.5f, kTextDim, snap.notes, 428, 8, 14);
-                drawText(39, 226, 0.7f, kText, uiText(app, pspapp::TextId::update_confirm,
-                         {{"confirm", confirm}, {"back", back}}), 428);
+                drawText(left, 66, 0.7f, kPink, uiText(app, pspapp::TextId::update_available,
+                         {{"tag", snap.tag}, {"source", snap.source}}), span);
+                drawWrapped(left, 92, 0.5f, kTextDim, snap.notes, span, 8, 14);
+                drawText(left, 226, 0.7f, kText, uiText(app, pspapp::TextId::update_confirm,
+                         {{"confirm", confirm}, {"back", back}}), span);
                 break;
             case UpdateState::Downloading: {
                 const unsigned percent = snap.total ? static_cast<unsigned>(snap.done * 100 / snap.total) : 0;
-                drawText(39, 70, 0.7f, kText, uiText(app, pspapp::TextId::update_downloading,
+                drawText(left, 70, 0.7f, kText, uiText(app, pspapp::TextId::update_downloading,
                          {{"percent", std::to_string(percent)}, {"done", std::to_string(snap.done / 1024)},
-                          {"total", std::to_string(snap.total / 1024)}}), 428);
-                fillRect(39, 104, 428, 8, kLine);
-                fillRect(39, 104, static_cast<int>(snap.total ? snap.done * 428 / snap.total : 0), 8, kPink);
+                          {"total", std::to_string(snap.total / 1024)}}), span);
+                const int filled = static_cast<int>(snap.total ? snap.done * span / snap.total : 0);
+                if (mat) {
+                    fillRounded(left, 104, span, 6, 3, kLine);
+                    if (filled > 0) fillRounded(left, 104, std::max(filled, 6), 6, 3, kPink);
+                } else {
+                    fillRect(left, 104, span, 8, kLine);
+                    fillRect(left, 104, filled, 8, kPink);
+                }
                 break;
             }
             case UpdateState::Staging:
-                drawText(39, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_staging, locale), 428);
+                drawText(left, 70, 0.7f, kText, pspapp::text(pspapp::TextId::update_staging, locale), span);
                 break;
             case UpdateState::Ready:
-                drawText(39, 70, 0.7f, kPink, uiText(app, pspapp::TextId::update_ready, {{"confirm", confirm}}), 428);
+                drawText(left, 70, 0.7f, kPink, uiText(app, pspapp::TextId::update_ready, {{"confirm", confirm}}), span);
                 break;
             case UpdateState::Failed:
-                drawText(39, 70, 0.7f, kPink, uiText(app, pspapp::TextId::update_failed, {{"reason", snap.error}}), 428);
-                drawText(39, 96, 0.7f, kText, uiText(app, pspapp::TextId::update_retry, {{"confirm", confirm}}), 428);
+                drawText(left, 70, 0.7f, kPink, uiText(app, pspapp::TextId::update_failed, {{"reason", snap.error}}), span);
+                drawText(left, 96, 0.7f, kText, uiText(app, pspapp::TextId::update_retry, {{"confirm", confirm}}), span);
                 break;
         }
     } else if (app.screen() == Screen::Storage) {
-        drawText(39, 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::storage_title, locale), 428);
-        drawText(39, 60, 0.7f, kText, pspapp::text(pspapp::TextId::storage_cover_count, locale), 260);
+        drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::storage_title, locale), span);
+        if (mat) drawMaterialCard(left, 50, span, 66, 4, false);
+        drawText(mat ? left + 12 : left, 60, 0.7f, kText, pspapp::text(pspapp::TextId::storage_cover_count, locale), 240);
         drawText(330, 60, 0.7f, kText,
                  uiText(app, pspapp::TextId::storage_count_value,
-                        {{"count", std::to_string(app.coverFiles())}}), 138);
+                        {{"count", std::to_string(app.coverFiles())}}), 130);
         char size[32];
         std::snprintf(size, sizeof(size), "%.1f KiB", app.coverBytes() / 1024.0);
-        drawText(39, 86, 0.7f, kText, pspapp::text(pspapp::TextId::storage_space, locale), 260);
-        drawText(330, 86, 0.7f, kText, size, 138);
-        fillRect(39, 118, 428, 1, kLine);
-        drawWrapped(39, 135, 0.7f, kText, pspapp::text(pspapp::TextId::storage_download_info, locale), 428, 2, 18);
-        drawText(39, 185, 0.5f, kTextDim,
-                 pspapp::text(pspapp::TextId::storage_preserved_info, locale), 428);
+        drawText(mat ? left + 12 : left, 86, 0.7f, kText, pspapp::text(pspapp::TextId::storage_space, locale), 240);
+        drawText(330, 86, 0.7f, kText, size, 130);
+        if (!mat) fillRect(39, 118, 428, 1, kLine);
+        drawWrapped(left, 135, 0.7f, kText, pspapp::text(pspapp::TextId::storage_download_info, locale), span, 2, 18);
+        drawText(left, 185, 0.5f, kTextDim,
+                 pspapp::text(pspapp::TextId::storage_preserved_info, locale), span);
         if (app.clearingCovers())
-            drawText(39, 215, 0.7f, kPink, uiText(app, pspapp::TextId::storage_clear_confirm,
+            drawText(left, 215, 0.7f, kPink, uiText(app, pspapp::TextId::storage_clear_confirm,
                      {{"confirm", app.preferences().confirmButton()},
-                      {"back", app.preferences().backButton()}}), 428);
+                      {"back", app.preferences().backButton()}}), span);
     } else if (app.screen() == Screen::Help) {
         const pspapp::TextId labels[] = {
             pspapp::TextId::help_label_general, pspapp::TextId::help_label_sidebar,
@@ -3367,28 +3766,47 @@ void drawUtility(const pspapp::App& app) {
             pspapp::text(rows[1], locale), pspapp::text(rows[2], locale), pspapp::text(rows[3], locale),
             uiText(app, rows[4], {{"confirm", app.preferences().confirmButton()}}),
             pspapp::text(rows[5], locale), pspapp::text(rows[6], locale)};
+        if (mat) drawMaterialCard(left, 34, span, 214, 4, false);
         for (int i = 0; i < 7; ++i) {
             const int y = 39 + i * 29;
-            drawText(39, y + 2, 0.5f, kTextDim, pspapp::text(labels[i], locale), 68);
-            drawText(112, y, 0.7f, kText, text[i], 356);
+            drawText(mat ? left + 10 : left, y + 2, 0.5f, mat ? kPink : kTextDim, pspapp::text(labels[i], locale), 66);
+            drawText(mat ? left + 80 : 112, y, 0.7f, kText, text[i], mat ? span - 88 : 356);
         }
     } else if (app.screen() == Screen::About) {
-        drawText(39, 39, 0.9f, kText, "WiliMini", 428);
-        drawText(39, 66, 0.5f, kTextDim, app.buildVersion(), 428);
-        drawText(39, 99, 0.7f, kText, pspapp::text(pspapp::TextId::about_design, locale), 428);
-        drawText(39, 127, 0.7f, kText, pspapp::text(pspapp::TextId::about_reference, locale), 428);
-        drawText(39, 155, 0.5f, kTextDim, pspapp::text(pspapp::TextId::about_font, locale), 428);
-        fillRect(39, 188, 428, 1, kLine);
-        fillRect(33, 209, 2, 16, kPink);
-        drawText(39, 206, 0.7f, kPink, uiText(app, pspapp::TextId::about_license,
-                 {{"confirm", app.preferences().confirmButton()}}), 428);
+        if (mat) drawMaterialCard(left, 35, span, 148, 4, false);
+        const int tx = mat ? left + 14 : left;
+        const int tw = mat ? span - 28 : span;
+        drawText(tx, 41, 0.9f, kText, "WiliMini", tw);
+        drawText(tx, 68, 0.5f, kTextDim, app.buildVersion(), tw);
+        drawText(tx, 99, 0.7f, kText, pspapp::text(pspapp::TextId::about_design, locale), tw);
+        drawText(tx, 127, 0.7f, kText, pspapp::text(pspapp::TextId::about_reference, locale), tw);
+        drawText(tx, 155, 0.5f, kTextDim, pspapp::text(pspapp::TextId::about_font, locale), tw);
+        if (mat) {
+            drawMaterialCard(left, 198, span, 32, 4, true);
+            drawText(left + 14, 206, 0.7f, kPink, uiText(app, pspapp::TextId::about_license,
+                     {{"confirm", app.preferences().confirmButton()}}), span - 28);
+        } else {
+            fillRect(39, 188, 428, 1, kLine);
+            fillRect(33, 209, 2, 16, kPink);
+            drawText(39, 206, 0.7f, kPink, uiText(app, pspapp::TextId::about_license,
+                     {{"confirm", app.preferences().confirmButton()}}), 428);
+        }
     } else if (app.screen() == Screen::Licenses) {
-        drawText(39, 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::licenses_title, locale), 428);
+        drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::licenses_title, locale), span);
+        if (mat) drawMaterialCard(left, 50, span, 196, 4, false);
         for (size_t i = 0; i < pspapp::settingsLicenseCount; ++i) {
             const int y = 54 + static_cast<int>(i) * 23;
             const bool selected = app.licenseSelection() == i;
-            if (selected) fillRect(33, y + 3, 2, 16, kPink);
-            drawText(39, y, 0.7f, selected ? kPink : kText, pspapp::settingsLicenses[i].title, 428);
+            if (mat) {
+                if (selected) {
+                    fillRounded(left + 4, y - 2, span - 8, 20, 4, kMatPrimaryContainer);
+                    fillRect(left + 4, y - 2, 3, 20, kPink);
+                }
+                drawText(left + 14, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, pspapp::settingsLicenses[i].title, span - 24);
+            } else {
+                if (selected) fillRect(33, y + 3, 2, 16, kPink);
+                drawText(39, y, 0.7f, selected ? kPink : kText, pspapp::settingsLicenses[i].title, 428);
+            }
         }
     }
 }
@@ -3396,24 +3814,30 @@ void drawUtility(const pspapp::App& app) {
 const std::vector<std::string>& licenseLines(const pspapp::App& app) {
     static std::string cachedText;
     static int cachedSize = 0;
+    static int cachedWidth = 0;
     static std::vector<std::string> lines;
-    if (cachedText != app.licenseText() || cachedSize != app.preferences().bodySize) {
+    const int width = app.preferences().material() ? 414 : 428;
+    if (cachedText != app.licenseText() || cachedSize != app.preferences().bodySize || cachedWidth != width) {
         cachedText = app.licenseText();
         cachedSize = app.preferences().bodySize;
-        lines = textLines(cachedText, cachedSize, 428);
+        cachedWidth = width;
+        lines = textLines(cachedText, cachedSize, width);
     }
     return lines;
 }
 
 void drawLicenseText(const pspapp::App& app) {
-    drawText(39, 31, 0.5f, kTextDim, pspapp::settingsLicenses[app.licenseSelection()].title, 428);
+    const bool mat = app.preferences().material();
+    const int left = mat ? 54 : 39;
+    const int span = mat ? 414 : 428;
+    drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::settingsLicenses[app.licenseSelection()].title, span);
     const auto& lines = licenseLines(app);
     const int height = app.preferences().bodySize + 4;
     const int first = app.documentScroll() / height;
     for (int line = first; line < static_cast<int>(lines.size()); ++line) {
         const int y = 53 + line * height - app.documentScroll();
         if (y >= 251) break;
-        drawText(39, y, 0.7f, kText, lines[line], 428, false, 53, 251);
+        drawText(left, y, 0.7f, kText, lines[line], span, false, 53, 251);
     }
 }
 
@@ -3424,23 +3848,35 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
     const std::string activeType = types[static_cast<size_t>(tabIdx)].id;
     const std::string activeName = types[static_cast<size_t>(tabIdx)].name;
     const uint32_t white = color(255, 255, 255);
+    const bool mat = app.preferences().material();
 
     blendRect(0, 0, kWidth, 254, kBlack, 155);
-    fillRect(8, 6, 464, 244, kPanel);
-    fillRect(8, 6, 464, 2, kPink);
-    fillRect(8, 8, 1, 242, kLine);
-    fillRect(471, 8, 1, 242, kLine);
-    fillRect(8, 249, 464, 1, kLine);
+    if (mat) {
+        fillRounded(10, 9, 464, 244, 4, kMatShadowStrong);
+        drawMaterialOutlinedRect(8, 6, 464, 244, 4, kLine, kPanel);
+        fillRect(9, 7, 462, 30, kMatAppBar);
+        drawMaterialShadowDown(9, 37, 462);
+    } else {
+        fillRect(8, 6, 464, 244, kPanel);
+        fillRect(8, 6, 464, 2, kPink);
+        fillRect(8, 8, 1, 242, kLine);
+        fillRect(471, 8, 1, 242, kLine);
+        fillRect(8, 249, 464, 1, kLine);
+    }
 
     // Top category tabs (mirrors wiliwili IndexView AutoTabFrame).
-    drawText(13, 15, 0.5f, kTextDim, BTN_L, 26);
-    drawText(444, 15, 0.5f, kTextDim, BTN_R, 26);
+    drawText(13, 15, 0.5f, mat ? kMatAppBarDim : kTextDim, BTN_L, 26);
+    drawText(444, 15, 0.5f, mat ? kMatAppBarDim : kTextDim, BTN_R, 26);
     int tx = 42;
     for (size_t i = 0; i < types.size(); ++i) {
         const bool active = static_cast<int>(i) == tabIdx;
         const int tw = bitmapMeasure(types[i].name, 12) + 14;
         if (tx + tw > 440) break;
-        if (active) {
+        if (mat) {
+            const bool dark = app.preferences().darkTheme;
+            drawText(tx, 15, 0.5f, active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim, types[i].name, tw, true);
+            if (active) fillRect(tx, 35, tw, 2, dark ? kPink : kMatOnAppBar);
+        } else if (active) {
             fillRect(tx, 12, tw, 21, kPink);
             drawText(tx, 16, 0.5f, white, types[i].name, tw, true);
         } else {
@@ -3449,7 +3885,7 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
         }
         tx += tw + 6;
     }
-    fillRect(14, 37, 452, 1, kLine);
+    if (!mat) fillRect(14, 37, 452, 1, kLine);
 
     const auto* cond = app.pgcCondition(activeType);
     if (!cond || cond->filters.empty()) {
@@ -3475,7 +3911,8 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
             ? std::min(selIt->second[static_cast<size_t>(r)], valCount - 1) : 0;
 
         if (focusedRow) {
-            fillRect(12, ry, 452, 23, kPanelRaised);
+            if (mat) fillRounded(12, ry, 452, 23, 4, kPanelRaised);
+            else fillRect(12, ry, 452, 23, kPanelRaised);
             fillRect(12, ry, 3, 23, kPink);
         }
         drawText(18, ry + 5, 0.5f, focusedRow ? kPink : kTextDim, group.name, 40);
@@ -3521,11 +3958,22 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
             const int cw = chipWidth(k);
             const bool activeChip = (k == sel);
             if (activeChip && focusedRow) {
-                fillRect(cx, ry + 2, cw, 19, kPink);
-                drawText(cx + 6, ry + 5, 0.5f, white, group.values[k].name, cw - 6);
+                if (mat) {
+                    fillRounded(cx, ry + 3, cw, 19, 4, kMatShadow);
+                    fillRounded(cx, ry + 2, cw, 19, 4, kPink);
+                    drawText(cx + 6, ry + 5, 0.5f, kMatOnPrimary, group.values[k].name, cw - 6);
+                } else {
+                    fillRect(cx, ry + 2, cw, 19, kPink);
+                    drawText(cx + 6, ry + 5, 0.5f, white, group.values[k].name, cw - 6);
+                }
             } else if (activeChip) {
-                blendRect(cx, ry + 2, cw, 19, kPink, 44);
-                drawText(cx + 6, ry + 5, 0.5f, kPink, group.values[k].name, cw - 6);
+                if (mat) {
+                    fillRounded(cx, ry + 2, cw, 19, 4, kMatPrimaryContainer);
+                    drawText(cx + 6, ry + 5, 0.5f, kMatOnPrimaryContainer, group.values[k].name, cw - 6);
+                } else {
+                    blendRect(cx, ry + 2, cw, 19, kPink, 44);
+                    drawText(cx + 6, ry + 5, 0.5f, kPink, group.values[k].name, cw - 6);
+                }
             } else {
                 drawText(cx + 6, ry + 5, 0.5f, focusedRow ? kText : kTextDim, group.values[k].name, cw - 6);
             }
@@ -3551,8 +3999,10 @@ void drawPgcPosters(const pspapp::App& app) {
     const bool followed = page.request.kind == pspapp::BrowseKind::FollowBangumi ||
                           page.request.kind == pspapp::BrowseKind::FollowCinema;
     const uint32_t white = color(255, 255, 255);
+    const bool mat = app.preferences().material();
 
     // Header bar
+    if (mat) drawMaterialAppBar(0, kWidth, 31, kMatAppBar);
     if (isIndex) {
         const auto labels = app.pgcActiveLabels();
         int cx = 12;
@@ -3562,12 +4012,27 @@ void drawPgcPosters(const pspapp::App& app) {
                 const std::string more = "+" + std::to_string(labels.size() - i);
                 const int mw = bitmapMeasure(more, 12) + 10;
                 if (cx + mw <= 398) {
-                    blendRect(cx, 6, mw, 20, kPink, 32);
-                    drawText(cx, 10, 0.5f, kPink, more, mw, true);
+                    if (mat) {
+                        fillRounded(cx, 6, mw, 19, 4, app.preferences().darkTheme ? kPanelRaised : color(173, 20, 87));
+                        drawText(cx, 9, 0.5f, kMatOnAppBar, more, mw, true);
+                    } else {
+                        blendRect(cx, 6, mw, 20, kPink, 32);
+                        drawText(cx, 10, 0.5f, kPink, more, mw, true);
+                    }
                 }
                 break;
             }
-            if (i == 0) {
+            if (mat) {
+                const bool dark = app.preferences().darkTheme;
+                const uint32_t chipBg = i == 0
+                    ? (dark ? kPink : color(255, 255, 255))
+                    : (dark ? kMatPrimaryContainer : color(173, 20, 87));
+                const uint32_t chipFg = i == 0
+                    ? (dark ? kMatOnPrimary : kPink)
+                    : (dark ? kMatOnPrimaryContainer : kMatOnAppBar);
+                fillRounded(cx, 6, cw, 19, 4, chipBg);
+                drawText(cx, 9, 0.5f, chipFg, labels[i], cw, true);
+            } else if (i == 0) {
                 fillRect(cx, 6, cw, 20, kPink);
                 drawText(cx, 10, 0.5f, white, labels[i], cw, true);
             } else {
@@ -3576,16 +4041,28 @@ void drawPgcPosters(const pspapp::App& app) {
             }
             cx += cw + 6;
         }
-        blendRect(404, 6, 64, 20, kPink, 36);
-        drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
-    } else {
-        drawText(12, 7, 0.9f, kPink, page.title, 360);
-        if (isTabFeed) {
+        if (mat) {
+            const bool dark = app.preferences().darkTheme;
+            fillRounded(404, 6, 64, 19, 4, dark ? kMatPrimaryContainer : color(173, 20, 87));
+            drawText(404, 9, 0.5f, dark ? kMatOnPrimaryContainer : kMatOnAppBar, BTN_SQUARE " 筛选", 64, true);
+        } else {
             blendRect(404, 6, 64, 20, kPink, 36);
             drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
         }
+    } else {
+        drawText(12, mat ? 6 : 7, 0.9f, mat ? kMatOnAppBar : kPink, page.title, 360);
+        if (isTabFeed) {
+            if (mat) {
+                const bool dark = app.preferences().darkTheme;
+                fillRounded(404, 6, 64, 19, 4, dark ? kMatPrimaryContainer : color(173, 20, 87));
+                drawText(404, 9, 0.5f, dark ? kMatOnPrimaryContainer : kMatOnAppBar, BTN_SQUARE " 筛选", 64, true);
+            } else {
+                blendRect(404, 6, 64, 20, kPink, 36);
+                drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
+            }
+        }
     }
-    fillRect(12, 31, 456, 1, kLine);
+    if (!mat) fillRect(12, 31, 456, 1, kLine);
 
     // Sub-header: module tabs for Bangumi/Cinema, result count for PgcIndex, label for Follow*
     if (isTabFeed && !page.pgcModules.empty()) {
@@ -3622,7 +4099,7 @@ void drawPgcPosters(const pspapp::App& app) {
         drawText(12, 38, 0.5f, kTextDim, summary, 220);
     } else {
         drawText(12, 38, 0.5f, kPink, followed ? "已追作品" : "推荐", 140);
-        fillRect(12, 53, followed ? 48 : 24, 1, kPink);
+        fillRect(12, 53, followed ? 48 : 24, mat ? 2 : 1, kPink);
     }
 
     const size_t first = app.browseSelection() / 4 * 4;
@@ -3649,6 +4126,7 @@ void drawPgcPosters(const pspapp::App& app) {
             const auto& item = page.items[i];
             const int x = 12 + static_cast<int>(i - first) * 118;
             const bool selected = i == app.browseSelection();
+            if (mat) drawMaterialCard(x - 4, 58, 108, 192, 4, selected);
             if (item.next.kind != pspapp::BrowseKind::Season) {
                 fillRect(x, 62, 100, 134, kPanelRaised);
                 blendRect(x, 62, 100, 134, kPink, selected ? 44 : 20);
@@ -3657,14 +4135,14 @@ void drawPgcPosters(const pspapp::App& app) {
             } else {
                 drawCover(pspapp::pgcCoverKey(item), x, 62, 100, 134);
             }
-            if (selected) {
+            if (selected && !mat) {
                 fillRect(x - 2, 60, 104, 2, kBlue);
                 fillRect(x - 2, 196, 104, 2, kBlue);
                 fillRect(x - 2, 60, 2, 138, kBlue);
                 fillRect(x + 100, 60, 2, 138, kBlue);
             }
-            drawWrapped(x, 203, 0.7f, selected ? kPink : kText, item.title, 102, 2, 16);
-            drawText(x, 237, 0.5f, kTextDim, item.subtitle, 102);
+            drawWrapped(x, 200, 0.7f, selected ? kPink : kText, item.title, 100, 2, 16);
+            drawText(x, 235, 0.5f, kTextDim, item.subtitle, 100);
         }
     }
 
@@ -3673,22 +4151,39 @@ void drawPgcPosters(const pspapp::App& app) {
 
 void drawPgcEpisodes(const pspapp::App& app) {
     const auto& page = app.browsePage();
+    const bool mat = app.preferences().material();
     std::vector<size_t> episodes;
     for (size_t i = 0; i < page.items.size(); ++i)
         if (page.items[i].next.kind == pspapp::BrowseKind::Episode) episodes.push_back(i);
     const size_t totalEpisodes = page.totalEpisodes ? page.totalEpisodes : episodes.size();
     const bool synopsis = app.browseSelection() < page.items.size() &&
                           page.items[app.browseSelection()].next.kind == pspapp::BrowseKind::Text;
-    drawText(12, 6, 0.9f, kText, page.title, 370);
-    drawText(408, 10, 0.5f, kPink, page.followed ? "已追番" : "+ 追番", 60);
-    drawText(12, 27, 0.5f, kTextDim, page.subtitle.empty()
-        ? "共" + std::to_string(totalEpisodes) + "集" : page.subtitle, 456);
-    fillRect(12, 43, 456, 1, kLine);
+    if (mat) {
+        drawMaterialAppBar(0, kWidth, 44, kMatAppBar);
+        drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 370);
+        const bool dark = app.preferences().darkTheme;
+        fillRounded(404, 6, 64, 19, 4, page.followed
+            ? (dark ? kMatPrimaryContainer : color(173, 20, 87))
+            : (dark ? kPink : color(255, 255, 255)));
+        drawText(404, 9, 0.5f, page.followed
+            ? (dark ? kMatOnPrimaryContainer : kMatOnAppBar)
+            : (dark ? kMatOnPrimary : kPink),
+            page.followed ? "已追番" : "+ 追番", 64, true);
+        drawText(12, 26, 0.5f, kMatAppBarDim, page.subtitle.empty()
+            ? "共" + std::to_string(totalEpisodes) + "集" : page.subtitle, 456);
+    } else {
+        drawText(12, 6, 0.9f, kText, page.title, 370);
+        drawText(408, 10, 0.5f, kPink, page.followed ? "已追番" : "+ 追番", 60);
+        drawText(12, 27, 0.5f, kTextDim, page.subtitle.empty()
+            ? "共" + std::to_string(totalEpisodes) + "集" : page.subtitle, 456);
+        fillRect(12, 43, 456, 1, kLine);
+    }
     drawText(12, 48, 0.5f, synopsis ? kTextDim : kPink, "分集", 36);
     drawText(60, 48, 0.5f, synopsis ? kPink : kTextDim, "简介", 36);
-    fillRect(synopsis ? 60 : 12, 62, 24, 1, kPink);
+    fillRect(synopsis ? 60 : 12, 62, 24, mat ? 2 : 1, kPink);
     if (synopsis) {
-        drawWrapped(12, 76, 0.7f, kText, page.description, 456, 8, bodySize + 4);
+        if (mat) drawMaterialCard(12, 70, 456, 178, 4, false);
+        drawWrapped(mat ? 22 : 12, 76, 0.7f, kText, page.description, mat ? 436 : 456, 8, bodySize + 4);
         return;
     }
     const auto selected = std::find(episodes.begin(), episodes.end(), app.browseSelection());
@@ -3704,21 +4199,25 @@ void drawPgcEpisodes(const pspapp::App& app) {
         const auto& item = page.items[episodes[n]];
         const int y = 70 + static_cast<int>(n - first) * 62;
         const bool active = episodes[n] == app.browseSelection();
-        if (active) fillRect(8, y - 3, 464, 60, kPanelRaised);
-        drawCover(pspapp::pgcCoverKey(item), 12, y, 96, 54);
-        if (active) {
+        if (mat) {
+            drawMaterialCard(10, y - 3, 460, 58, 4, active);
+        } else if (active) {
+            fillRect(8, y - 3, 464, 60, kPanelRaised);
+        }
+        drawCover(pspapp::pgcCoverKey(item), mat ? 16 : 12, y, 96, 52);
+        if (active && !mat) {
             fillRect(10, y - 2, 100, 2, kBlue);
             fillRect(10, y + 54, 100, 2, kBlue);
             fillRect(10, y - 2, 2, 58, kBlue);
             fillRect(108, y - 2, 2, 58, kBlue);
         }
-        drawText(122, y + 7, 0.7f, active ? kPink : kText, item.title, 342);
+        drawText(122, y + 7, 0.7f, active ? kPink : kText, item.title, 340);
         std::string status;
         if (item.completed) status = "已看完";
         else if (item.startMs > 0) status = "继续观看 · " + formatDuration(static_cast<int>(item.startMs / 1000)) + " / " + formatDuration(item.duration);
         else if (item.duration > 0) status = std::to_string(item.duration / 60) + "分钟";
         if (!item.subtitle.empty()) status += (status.empty() ? "" : " · ") + item.subtitle;
-        drawText(122, y + 31, 0.5f, kTextDim, status, 342);
+        drawText(122, y + 31, 0.5f, kTextDim, status, 340);
     }
 }
 
@@ -3726,17 +4225,24 @@ void drawBrowse(const pspapp::App& app) {
     if (app.commentPage()) { drawCommentList(app); return; }
     const auto& page = app.browsePage();
     if (pspapp::isPgcPosterPage(page.request.kind)) { drawPgcPosters(app); return; }
+    const bool mat = app.preferences().material();
     if (!app.browseError() && !page.items.empty()) {
         if (page.request.kind == pspapp::BrowseKind::Season) { drawPgcEpisodes(app); return; }
         if (pspapp::isVideoListPage(page)) {
-            if (app.preferences().metro()) drawBrowseVideosMetro(app);
+            if (mat) drawBrowseVideosMaterial(app);
+            else if (app.preferences().metro()) drawBrowseVideosMetro(app);
             else if (app.preferences().tileHome()) drawBrowseVideosTiles(app);
             else drawBrowseVideosClassic(app);
             return;
         }
     }
-    drawText(12, 3, 0.9f, kText, page.title, 456);
-    fillRect(12, 26, 456, 1, kLine);
+    if (mat) {
+        drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+        drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 456);
+    } else {
+        drawText(12, 3, 0.9f, kText, page.title, 456);
+        fillRect(12, 26, 456, 1, kLine);
+    }
     if (page.request.kind == pspapp::BrowseKind::Image) {
         if (imageKey != page.description) {
             imageKey = page.description;
@@ -3790,22 +4296,23 @@ void drawBrowse(const pspapp::App& app) {
         if (y + 30 > 251) break;
         const bool selected = index == app.browseSelection();
         const bool tile = app.preferences().tileHome();
-        // Tile theme: each row is a tile; the selected one is filled with the accent colour.
-        const int inset = tile ? 8 : 0, width = tile ? 440 : 456;
+        // Tile theme: each row is a tile; Material 2: each row is an elevated 4dp card.
+        const int inset = (tile || mat) ? 10 : 0, width = (tile || mat) ? 436 : 456;
         const uint32_t white = color(255, 255, 255);
         const bool metro = app.preferences().metro();
         const uint32_t titleShade = tile ? (metro || !selected ? kText : white) : (selected ? kPink : kText);
         const uint32_t noteShade = tile && !metro && selected ? color(222, 230, 252) : kTextDim;
-        if (tile && metro) { if (selected) drawSelection(12, y, 456, 62, 0, kHeight); }
+        if (mat) drawMaterialCard(12, y, 456, 60, 4, selected);
+        else if (tile && metro) { if (selected) drawSelection(12, y, 456, 62, 0, kHeight); }
         else if (tile) fillRect(12, y, 456, 62, selected ? kTilePalette[0] : kPanelRaised);
         else if (selected) fillRect(6, y + 2, 2, 50, kPink);
 
         const auto& item = page.items[index];
-        drawWrapped(12 + inset, y + (tile ? 5 : 0), 0.7f, titleShade, item.title, width, 1, 18);
-        drawWrapped(12 + inset, y + (tile ? 25 : 20), 0.5f, noteShade,
+        drawWrapped(12 + inset, y + (tile || mat ? 6 : 0), 0.7f, titleShade, item.title, width, 1, 18);
+        drawWrapped(12 + inset, y + (tile || mat ? 26 : 20), 0.5f, noteShade,
             item.next.kind == pspapp::BrowseKind::LiveStream || item.text.empty()
                 ? item.subtitle : item.text, width, 2, 16);
-        if (!tile && y + 62 < 251) fillRect(12, y + 62, 456, 1, kLine);
+        if (!tile && !mat && y + 62 < 251) fillRect(12, y + 62, 456, 1, kLine);
     }
 }
 
@@ -3918,9 +4425,15 @@ void ui_dialog_present() {
 void drawUpdateNotice(const pspapp::App& app) {
     const auto locale = app.preferences().locale;
     const bool failed = app.noticeFailed();
+    const bool mat = app.preferences().material();
     fillRect(0, 0, kWidth, kHeight, color(0, 0, 0, 150));
-    fillRect(24, 24, 432, 224, kPanel);
-    fillRect(24, 24, 432, 2, failed ? kPink : kText);
+    if (mat) {
+        fillRounded(26, 28, 432, 224, 4, kMatShadowStrong);
+        drawMaterialOutlinedRect(24, 24, 432, 224, 4, kLine, kPanel);
+    } else {
+        fillRect(24, 24, 432, 224, kPanel);
+        fillRect(24, 24, 432, 2, failed ? kPink : kText);
+    }
     drawText(36, 34, 0.9f, failed ? kPink : kText,
              pspapp::text(failed ? pspapp::TextId::notice_failed_title : pspapp::TextId::notice_applied_title, locale), 408);
     const std::string message = failed
@@ -3978,7 +4491,9 @@ void ui_render(const pspapp::App& app) {
     } else if (app.screen() == pspapp::Screen::Login) {
         drawLogin(app);
     } else if (app.screen() == pspapp::Screen::Detail) {
-        if (tile) drawDetailTiles(app); else drawDetail(app);
+        if (app.preferences().material()) drawDetailMaterial(app);
+        else if (tile) drawDetailTiles(app);
+        else drawDetail(app);
     } else if (app.screen() == pspapp::Screen::Comments) {
         drawCommentList(app);
     } else if (app.screen() == pspapp::Screen::Music) {

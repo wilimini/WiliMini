@@ -10,7 +10,12 @@ const char* meBackendCode(MeBackend backend) {
 }
 
 const char* homeStyleCode(HomeStyle style) {
-    return style == HomeStyle::Metro ? "metro" : style == HomeStyle::Tiles ? "tiles" : "classic";
+    switch (style) {
+        case HomeStyle::Tiles: return "tiles";
+        case HomeStyle::Metro: return "metro";
+        case HomeStyle::Material: return "material";
+        default: return "classic";
+    }
 }
 
 const char* inputMethodCode(InputMethod method) {
@@ -113,6 +118,7 @@ bool loadPreferences(const char* path, Preferences& preferences) {
             if (value == "classic") loaded.homeStyle = HomeStyle::Classic;
             else if (value == "tiles") loaded.homeStyle = HomeStyle::Tiles;
             else if (value == "metro") loaded.homeStyle = HomeStyle::Metro;
+            else if (value == "material") loaded.homeStyle = HomeStyle::Material;
             else return false;
         }
         const auto input = root.find("input_method");
