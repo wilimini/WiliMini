@@ -1177,20 +1177,17 @@ void drawHeader(const pspapp::App& app) {
         // Material Design 2 left navigation drawer/rail on paper surface with right elevation shadow.
         // M2 navigation rail: surface, divider, the active destination in the primary colour.
         // Keyboard focus is the circular 12% state layer behind the icon.
-        fillRect(0, 28, 42, 230, kPanel);
-        fillRect(42, 28, 1, 230, kLine);
+        // The rail runs the full height beside the app bar. There is no drawer, so the app bar
+        // carries no navigation (hamburger) icon.
+        fillRect(0, 0, 42, 258, kPanel);
+        fillRect(42, 0, 1, 258, kLine);
         if (navFocus) drawDisc(21, iconY[activeNav] + 9, 15, kMatFocus);
         for (int icon = 0; icon < 5; ++icon) {
             const uint32_t tint = icon == activeNav ? kPink : kTextDim;
             drawSidebarIcon(icon, 11, iconY[icon], 19, true, tint);
         }
-        // Full-width colored Material Design 2 Top App Bar + integrated Tab Bar when on Home tabs.
-        drawMaterialAppBar(0, hasTabs ? 43 : kWidth, 28, kMatAppBar);
-        if (hasTabs) drawMaterialAppBar(43, kWidth - 43, 50, kMatAppBar);
-        // Classic Material 2 hamburger menu mark inside top-left App Bar corner.
-        fillRect(14, 9, 14, 2, kMatOnAppBar);
-        fillRect(14, 13, 14, 2, kMatOnAppBar);
-        fillRect(14, 17, 14, 2, kMatOnAppBar);
+        // M2 top app bar to the right of the rail, with the tab bar inside it on the home tabs.
+        drawMaterialAppBar(43, kWidth - 43, hasTabs ? 50 : 28, kMatAppBar);
     } else if (!tile) {
         for (int icon = 0; icon < 5; ++icon)
             drawSidebarIcon(icon, 6, iconY[icon], 19, app.preferences().darkTheme, kTextDim);
