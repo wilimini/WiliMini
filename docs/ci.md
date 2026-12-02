@@ -49,3 +49,12 @@ docker run --rm -v "$PWD":/work -w /work wilimini-ci sh -c '
 
 The image build does not need the PSP toolchain on the host. Only the checks that are
 unaffected by the image (`tools/test-host.sh`) still run on the plain runner.
+
+## Bisect packages
+
+`.github/workflows/bisect-packages.yml` builds one production package per git ref, for
+regressions that only show up on a real PSP (PPSSPP runs the ME with 6.61 firmware images
+and does not reproduce device or firmware state). Start it from the Actions tab with a
+space-separated `refs` list, or push to a `ci/bisect/**` branch to build the default list.
+Each ref becomes an artifact named `WiliMini-<ref>-<commit>`; install them one at a time and
+record `build=` from `diagnostics.txt` with every result.
