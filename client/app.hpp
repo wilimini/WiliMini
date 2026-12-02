@@ -193,6 +193,8 @@ public:
     void setStatus(const std::string &status) { status_ = status; }
     void requestComments();
     void loadMoreComments();
+    void loadPrevComments();
+    uint32_t commentContentVersion() const;
     void scrollComments(int amount);
     void setCommentScrollLimit(int limit) { commentsState().scrollLimit = limit; }
     void toggleLater();
@@ -274,7 +276,7 @@ private:
     void commitPrefetch(bool promoted);
     void startJob(Job job);
     void runJob();
-    void commitJob();
+    void commitJob(bool isPrefetch = false, bool promoted = false);
     void joinJob();
     void updateCoverQueue();
     void startCover();
@@ -293,6 +295,13 @@ private:
     void startDetail(const VideoCard &card);
     void startComments();
     void loadNextPage();
+    bool loadPrevPage();
+    void browsePrev();
+    size_t browseColumns(const BrowseRoute &frame) const;
+    enum class PageDirection { Replace = 0, Forward = 1, Backward = -1 };
+    void commitHomeFeed(std::vector<VideoCard> &feed, SlidingWindow &window,
+                        int &nextPage, bool &hasMore, bool isPrefetch, bool promoted);
+    void commitBrowseJob(PageDirection dir, bool isPrefetch, bool promoted);
     void startPlay(const VideoCard &card);
     void stopMusic();
     std::unique_ptr<MusicSession> music_;
@@ -343,8 +352,11 @@ private:
     uint64_t playbackEpisode_ = 0, playbackSeason_ = 0;
     ApiResponse stagedWrite_;
     BrowseItem activeComment_;
-    bool browseAppending_ = false, communityInputPending_ = false;
+    PageDirection jobDirection_ = PageDirection::Replace;
+    PageCursor jobBrowseCursor_;
+    PageCursor pfBrowseCursor_;
     int seasonLanding_ = 0; // 1: land on first episode after next-window load, -1: last episode after prev-window load
+    bool communityInputPending_ = false;
     bool communityLoginPending_ = false, dismissLoginAfterCheck_ = false;
     std::string communityDraft_;
     CommunityWrite inputWrite_;
@@ -394,6 +406,9 @@ private:
     int recommendPage_ = 1;
     int hotsPage_ = 1;
     int searchPage_ = 1;
+    SlidingWindow recommendWindow_;
+    SlidingWindow hotsWindow_;
+    SlidingWindow searchWindow_;
     std::vector<SearchTopic> stagedSearchTopics_;
     bool recommendHasMore_ = true;
     bool hotsHasMore_ = true;

@@ -62,7 +62,8 @@ void App::browseRefresh() {
 #endif
   // aux identifies the root/area/session type; pagination must not overwrite it
   // in the stored route.
-  browseAppending_ = false;
+  jobBrowseCursor_ = {jobBrowse_.page, jobBrowse_.cursor, jobBrowse_.aux, 0, true};
+  jobDirection_ = PageDirection::Replace;
   seasonLanding_ = 0;
   frame.error = {};
   startJob(Job::Browse);
@@ -88,10 +89,36 @@ void App::browseMore() {
   jobPgcConditionType_.clear();
   stagedPgcConditionOk_ = false;
 #endif
-  browseAppending_ = true;
+  jobBrowseCursor_ = {jobBrowse_.page, jobBrowse_.cursor, jobBrowse_.aux, 0, true};
+  jobDirection_ = PageDirection::Forward;
   seasonLanding_ = 0;
   frame.error = {};
   startJob(Job::Browse);
+}
+void App::browsePrev() {
+  if (busy() || !hasBrowse() || pgcFilterOpen())
+    return;
+  auto &frame = browseState();
+  const PageCursor *prev = frame.window.prevRequest();
+  if (!prev)
+    return;
+  jobBrowse_ = frame.page.request;
+  jobBrowse_.page = prev->page;
+  jobBrowse_.cursor = prev->cursor;
+  jobBrowse_.aux = prev->aux;
+#if BILI_EXTENDED_FEATURES
+  jobPgcConditionType_.clear();
+  stagedPgcConditionOk_ = false;
+#endif
+  jobBrowseCursor_ = *prev;
+  jobDirection_ = PageDirection::Backward;
+  seasonLanding_ = 0;
+  frame.error = {};
+  startJob(Job::Browse);
+}
+size_t App::browseColumns(const BrowseRoute &frame) const {
+  return isPgcPosterPage(frame.page.request.kind) ? 4 :
+      preferences_.homeStyle == HomeStyle::Tiles && isVideoListPage(frame.page) ? 2 : 1;
 }
 void App::browseMove(int dx, int dy) {
   if (!hasBrowse())
@@ -133,7 +160,7 @@ void App::browseMove(int dx, int dy) {
         frame.page.episodeOffset + localEps < frame.page.totalEpisodes) {
       jobBrowse_ = frame.page.request;
       jobBrowse_.page = std::max(1, frame.page.request.page) + 1;
-      browseAppending_ = false;
+      jobDirection_ = PageDirection::Replace;
       seasonLanding_ = 1;
       frame.error = {};
       startJob(Job::Browse);
@@ -142,18 +169,24 @@ void App::browseMove(int dx, int dy) {
     if (dy < 0 && frame.selection == firstEp && frame.page.episodeOffset > 0) {
       jobBrowse_ = frame.page.request;
       jobBrowse_.page = std::max(1, frame.page.request.page - 1);
-      browseAppending_ = false;
+      jobDirection_ = PageDirection::Replace;
       seasonLanding_ = -1;
       frame.error = {};
       startJob(Job::Browse);
       return;
     }
   }
-  const int columns = isPgcPosterPage(frame.page.request.kind) ? 4 :
-      preferences_.homeStyle == HomeStyle::Tiles && isVideoListPage(frame.page) ? 2 : 1;
+  const int columns = static_cast<int>(browseColumns(frame));
   const int movement = dy * columns + (columns > 1 ? dx : 0);
   if (!movement)
     return;
+  if (dy < 0 && frame.page.request.kind != BrowseKind::Season &&
+      frame.selection < static_cast<size_t>(columns) &&
+      frame.window.canStepBack()) {
+    if (!busy() && !frame.error)
+      browsePrev();
+    return;
+  }
   const size_t count = frame.page.items.size();
   if (count)
     frame.selection = static_cast<size_t>(
@@ -518,17 +551,21 @@ void App::commitCommunityWrite() {
     update(frame.context.comment);
     for (auto &item : frame.page.items) {
       update(item.comment);
-      if (!item.comment.id.empty())
+      if (!item.comment.id.empty()) {
         item.subtitle = std::to_string(item.comment.likes) + " 赞 · " +
                         std::to_string(item.comment.replies) + " 回复";
+        ++frame.contentVersion;
+      }
     }
-    if (jobWrite_.action == CommunityAction::DeleteComment)
-      frame.page.items.erase(
-          std::remove_if(frame.page.items.begin(), frame.page.items.end(),
-                         [&](const BrowseItem &item) {
-                           return item.comment.id == jobWrite_.id;
-                         }),
-          frame.page.items.end());
+    if (jobWrite_.action == CommunityAction::DeleteComment) {
+      for (size_t idx = frame.page.items.size(); idx > 0; --idx) {
+        if (frame.page.items[idx - 1].comment.id == jobWrite_.id) {
+          frame.page.items.erase(frame.page.items.begin() + static_cast<std::ptrdiff_t>(idx - 1));
+          frame.window.notifyRemoved(idx - 1);
+          ++frame.contentVersion;
+        }
+      }
+    }
   }
   for (auto &entry : navigation_.entries()) {
     auto *page = std::get_if<CommentsRoute>(&entry.state);
@@ -536,15 +573,21 @@ void App::commitCommunityWrite() {
     for (auto &c : page->items)
       if (std::to_string(c.id) == jobWrite_.id &&
           (jobWrite_.action == CommunityAction::LikeComment ||
-           jobWrite_.action == CommunityAction::HateComment))
+           jobWrite_.action == CommunityAction::HateComment)) {
         updateCommentVote(c.like, c.action,
                           jobWrite_.action == CommunityAction::LikeComment,
                           jobWrite_.undo);
-    if (jobWrite_.action == CommunityAction::DeleteComment)
-      page->items.erase(std::remove_if(page->items.begin(), page->items.end(),
-                         [&](const CommentItem &c) {
-                           return std::to_string(c.id) == jobWrite_.id;
-                         }), page->items.end());
+        ++page->contentVersion;
+      }
+    if (jobWrite_.action == CommunityAction::DeleteComment) {
+      for (size_t idx = page->items.size(); idx > 0; --idx) {
+        if (std::to_string(page->items[idx - 1].id) == jobWrite_.id) {
+          page->items.erase(page->items.begin() + static_cast<std::ptrdiff_t>(idx - 1));
+          page->window.notifyRemoved(idx - 1);
+          ++page->contentVersion;
+        }
+      }
+    }
   }
   if (jobWrite_.action == CommunityAction::DeleteComment) {
     if (screen() == Screen::Browse)
@@ -838,6 +881,13 @@ const CommentUi *App::commentUi() const {
   return const_cast<App *>(this)->commentUi();
 }
 bool App::commentPage() const { return commentUi() != nullptr; }
+uint32_t App::commentContentVersion() const {
+  if (screen() == Screen::Comments)
+    return commentsState().contentVersion;
+  if (hasBrowse())
+    return browseState().contentVersion;
+  return 0;
+}
 int App::commentSelectedRow() const {
   if (screen() == Screen::Comments)
     return static_cast<int>(commentsState().selected);
@@ -901,11 +951,16 @@ void App::commentMoveSelection(int dy) {
   auto *ui = commentUi();
   if (!ui)
     return;
-  *ui = {};
   if (screen() == Screen::Comments) {
     auto &state = commentsState();
     if (state.items.empty())
       return;
+    if (dy < 0 && state.selected == 0 && state.window.canStepBack()) {
+      if (!busy() && !navigation_.current().error)
+        loadPrevComments();
+      return;
+    }
+    *ui = {};
     const int last = static_cast<int>(state.items.size()) - 1;
     const int value = std::max(0, std::min(last, static_cast<int>(state.selected) + dy));
     state.selected = static_cast<size_t>(value);
@@ -913,6 +968,7 @@ void App::commentMoveSelection(int dy) {
     if (dy > 0 && value == last)
       loadMoreComments();
   } else {
+    *ui = {};
     browseMove(0, dy);
   }
 }
