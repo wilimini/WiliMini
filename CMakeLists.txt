@@ -229,6 +229,7 @@ add_library(wili_client_objects OBJECT
     client/services/session_store.cpp
     client/services/auth_service.cpp
     client/services/search_service.cpp
+    client/services/pgc_index.cpp
     client/services/community_service.cpp
     client/services/stream_json.cpp
     client/app_community.cpp

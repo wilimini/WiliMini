@@ -64,7 +64,9 @@ BrowseItem video(const Json &j) {
 BrowseItem season(const Json &j) {
   auto item = link(BrowseKind::Season, str(j, "title"), str(j, "season_id"));
   item.picture = str(j, "cover");
-  item.subtitle = str(obj(j, "new_ep"), "index_show", str(j, "index_show"));
+  item.subtitle = str(obj(j, "new_ep"), "index_show",
+                      str(obj(j, "bottom_right_badge"), "text",
+                          str(j, "index_show", str(j, "desc"))));
   return item;
 }
 BrowseItem commentItem(const Json &j, const BrowseRequest &r) {
@@ -191,7 +193,8 @@ void dynamicItem(BrowsePage &out, const Json &raw, bool detail) {
 } // namespace
 bool isPgcPosterPage(BrowseKind kind) {
   return kind == BrowseKind::Bangumi || kind == BrowseKind::Cinema ||
-         kind == BrowseKind::FollowBangumi || kind == BrowseKind::FollowCinema;
+         kind == BrowseKind::PgcIndex || kind == BrowseKind::FollowBangumi ||
+         kind == BrowseKind::FollowCinema;
 }
 bool isVideoListPage(const BrowsePage &page) {
   if (page.items.empty()) return false;
@@ -242,6 +245,8 @@ const char *browseTitle(BrowseKind kind) {
     return "番剧";
   case BrowseKind::Cinema:
     return "影视";
+  case BrowseKind::PgcIndex:
+    return "番剧筛选";
   case BrowseKind::Season:
     return "剧集详情";
   case BrowseKind::LiveAreas:
@@ -346,6 +351,8 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
   case BrowseKind::Discover:
     out.items = {link(BrowseKind::Bangumi, "番剧"),
                  link(BrowseKind::Cinema, "影视"),
+                 link(BrowseKind::PgcIndex, "分类索引", {},
+                      "type=2&index_type=1&order=8"),
                  link(BrowseKind::LiveAreas, "直播分区"),
                  link(BrowseKind::LiveRooms, "直播推荐")};
     return {std::move(out), {}};
@@ -404,10 +411,21 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
     break;
   case BrowseKind::Bangumi:
   case BrowseKind::Cinema:
+    // Mirror wiliwili HomeBangumiRequest/HomeCinemaRequest:
+    // initial load passes is_refresh=0, cursor=0 to receive all section modules;
+    // subsequent pages pass is_refresh=1, cursor=next_cursor for double_feed pagination.
     endpoint = r.kind == BrowseKind::Bangumi ? Api::Bangumi : Api::Cinema;
-    params = {{"is_refresh", r.cursor.empty() ? "1" : "0"},
-              {"cursor", r.cursor}};
+    params = {{"is_refresh", r.cursor.empty() ? "0" : "1"},
+              {"cursor", r.cursor.empty() ? "0" : r.cursor}};
     break;
+  case BrowseKind::PgcIndex: {
+    const auto query = parsePgcIndexUrl(r.aux);
+    out.request.aux = serializePgcIndexParams(query);
+    out.title = pgcIndexTypeName(query.at("index_type"));
+    endpoint = Api::PGCIndex;
+    params = buildPgcIndexApiParams(query, r.page);
+    break;
+  }
   case BrowseKind::Season: {
     uint64_t seasonId = 0;
     try {
@@ -655,14 +673,83 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
       out.nextCursor = str(d, "max_seqno");
       break;
     case BrowseKind::Bangumi:
-    case BrowseKind::Cinema:
-      for (const auto &module : array(d, "modules"))
-        for (const auto &j : array(module, "items"))
-          if (!str(j, "season_id").empty())
-            out.items.push_back(season(j));
-      out.hasMore = flag(d, "has_next");
-      out.nextCursor = str(d, "next_cursor");
-      out.hasMore = out.hasMore && !out.nextCursor.empty() && out.nextCursor != r.cursor;
+    case BrowseKind::Cinema: {
+      const bool initial = r.cursor.empty();
+      if (initial) {
+        for (const auto &module : array(d, "modules")) {
+          PgcModule mod;
+          mod.moduleId = number(module, "module_id");
+          mod.title = str(module, "title");
+          mod.style = str(module, "style");
+          const auto &headers = array(module, "headers");
+          if (!headers.empty()) {
+            mod.header = str(headers.at(0), "title");
+            mod.url = str(headers.at(0), "url");
+          }
+          for (const auto &j : array(module, "items")) {
+            if (!str(j, "season_id").empty())
+              mod.items.push_back(season(j));
+          }
+          if (mod.items.empty()) continue;
+          if (!mod.url.empty()) {
+            BrowseItem more;
+            if (mod.moduleId == 1741) {
+              more = link(BrowseKind::FollowBangumi,
+                          mod.header.empty() ? "我的追番" : mod.header,
+                          session.mid);
+              more.subtitle = "查看全部追番";
+            } else if (mod.moduleId == 1745) {
+              more = link(BrowseKind::FollowCinema,
+                          mod.header.empty() ? "我的追剧" : mod.header,
+                          session.mid);
+              more.subtitle = "查看全部追剧";
+            } else {
+              const auto parsed = parsePgcIndexUrl(mod.url);
+              more = link(BrowseKind::PgcIndex,
+                          mod.header.empty() ? "查看全部" : mod.header, {},
+                          serializePgcIndexParams(parsed));
+              more.next.title = pgcIndexTypeName(parsed.at("index_type"));
+              more.subtitle = "按条件筛选更多";
+            }
+            mod.items.push_back(std::move(more));
+          }
+          out.pgcModules.push_back(std::move(mod));
+        }
+        out.nextCursor = str(d, "next_cursor");
+        out.pgcHasMore = flag(d, "has_next") && !out.nextCursor.empty() &&
+                         out.nextCursor != r.cursor;
+        if (!out.pgcModules.empty()) {
+          out.items = out.pgcModules[0].items;
+          out.hasMore = out.pgcModules[0].style == "double_feed" && out.pgcHasMore;
+        }
+      } else {
+        for (const auto &module : array(d, "modules"))
+          for (const auto &j : array(module, "items"))
+            if (!str(j, "season_id").empty())
+              out.items.push_back(season(j));
+        out.nextCursor = str(d, "next_cursor");
+        out.hasMore = out.pgcHasMore = flag(d, "has_next") && !out.items.empty() &&
+                                       !out.nextCursor.empty() &&
+                                       out.nextCursor != r.cursor;
+      }
+      break;
+    }
+    case BrowseKind::PgcIndex:
+      for (const auto &j : array(d, "list")) {
+        if (str(j, "season_id").empty()) continue;
+        auto item = season(j);
+        const std::string order = str(j, "order");
+        const std::string indexShow = str(j, "index_show");
+        if (!order.empty() && !indexShow.empty())
+          item.subtitle = order + " · " + indexShow;
+        else if (!order.empty())
+          item.subtitle = order;
+        else
+          item.subtitle = indexShow;
+        out.items.push_back(std::move(item));
+      }
+      out.totalCount = number(d, "total");
+      out.hasMore = flag(d, "has_next") && !out.items.empty();
       break;
     case BrowseKind::LiveAreas:
       for (const auto &group : d.at("list"))
@@ -818,6 +905,25 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
     return {std::move(out), {}};
   } catch (const std::exception &) {
     return Result<BrowsePage>::failure(
+        {ErrorDomain::Api, ErrorKind::InvalidResponse, op});
+  }
+}
+Result<PgcIndexCondition>
+CommunityService::loadPgcCondition(const std::string &indexType) {
+  const auto op = ErrorOperation::Request;
+  const std::string normalized =
+      pgcIndexTypes()[static_cast<size_t>(pgcIndexTypePosition(indexType))].id;
+  auto result = api_.get(Api::PGCIndexFilter,
+                         {{"type", "2"}, {"index_type", normalized}}, false, op);
+  if (!result)
+    return Result<PgcIndexCondition>::failure(result.error);
+  try {
+    auto condition = parsePgcIndexCondition(result.value.data, normalized);
+    if (condition.filters.empty())
+      throw std::runtime_error("Empty PGC condition");
+    return {std::move(condition), {}};
+  } catch (const std::exception &) {
+    return Result<PgcIndexCondition>::failure(
         {ErrorDomain::Api, ErrorKind::InvalidResponse, op});
   }
 }

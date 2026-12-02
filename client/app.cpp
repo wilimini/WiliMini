@@ -293,6 +293,8 @@ const char* jobLabel(int job) {
             return "检查登录状态";
         case 11:
             return "退出本机账号";
+        case 13:
+            return "载入筛选项";
         default: return "载入";
     }
 }
@@ -526,7 +528,20 @@ void App::shoulder(int direction) {
         return;
     }
     if (atTabRoot()) switchTab(direction);
-    else if (screen() == Screen::Detail) {
+    else if (screen() == Screen::Browse) {
+        if (busy()) return;
+        auto &frame = browseState();
+        if (frame.pgcFilter.open) {
+            pgcFilterSwitchTab(direction);
+            return;
+        }
+        if ((frame.page.request.kind == BrowseKind::Bangumi ||
+             frame.page.request.kind == BrowseKind::Cinema) &&
+            frame.page.pgcModules.size() > 1) {
+            pgcSwitchModule(direction);
+            return;
+        }
+    } else if (screen() == Screen::Detail) {
         if (direction > 0) requestComments();
         else if (!busy()) openVideoActions();
     }
@@ -823,6 +838,10 @@ void App::back() {
     if (screen() == Screen::Browse && browseState().confirmingDelete) {
         browseState().confirmingDelete = false;
         status_ = "已取消删除";
+        return;
+    }
+    if (screen() == Screen::Browse && browseState().pgcFilter.open) {
+        pgcFilterCloseOverlay();
         return;
     }
     if (screen() == Screen::Storage && navigation_.get<StorageRoute>().clearing) {
@@ -1229,7 +1248,7 @@ bool App::startPrefetchIfWanted() {
         if (job != Job::Search && pfPage_ < 2) return false;
     } else if (screen() == Screen::Browse && hasBrowse()) {
         const auto &frame = browseState();
-        if (frame.error || !frame.page.hasMore || frame.page.items.empty() ||
+        if (frame.pgcFilter.open || frame.error || !frame.page.hasMore || frame.page.items.empty() ||
             frame.selection + kLookahead < frame.page.items.size())
             return false;
         job = Job::Browse;
@@ -1361,7 +1380,7 @@ void App::updateCoverQueue() {
         WLOG_D(WLC_NET, "cover cancel key=%s reason=queue_rebuilt first=%zu", jobCover_.key.c_str(), first);
         transfer_cancel = 1;
     }
-    if (!preferences_.showCovers || playbackReady_ || queuedJob_ != Job::None) return;
+    if (!preferences_.showCovers || playbackReady_ || queuedJob_ != Job::None || pgcFilterOpen()) return;
     auto enqueue = [&](const std::string &key, std::string url) {
         if (key.empty() || url.empty() || url.size() > 4096 || coverQueue_.size() >= kPageSize) return;
         if (std::any_of(coverQueue_.begin(), coverQueue_.end(), [&](const CoverRequest &c) {
@@ -1619,16 +1638,43 @@ void App::joinJob() {
 }
 
 void App::commitJob() {
+    if (job_ == Job::PgcCondition) {
+        if (stagedPgcConditionOk_) {
+            const std::string type = stagedPgcCondition_.indexType;
+            pgcConditions_[type] = std::move(stagedPgcCondition_);
+            stagedPgcConditionOk_ = false;
+            if (hasBrowse()) {
+                auto &frame = browseState();
+                initPgcFilterTabSelections(frame, type);
+            }
+            status_ = "筛选项已就绪";
+        }
+        job_ = Job::None;
+        return;
+    }
     if (job_ == Job::Browse) {
+        if (stagedPgcConditionOk_) {
+            const std::string type = stagedPgcCondition_.indexType;
+            pgcConditions_[type] = std::move(stagedPgcCondition_);
+            stagedPgcConditionOk_ = false;
+        }
         if (hasBrowse()) {
             auto &frame = browseState();
             if (browseAppending_) {
+                const bool pgcModules =
+                    (frame.page.request.kind == BrowseKind::Bangumi ||
+                     frame.page.request.kind == BrowseKind::Cinema) &&
+                    frame.pgcModule < frame.page.pgcModules.size();
                 for (auto &item : stagedBrowse_.items) {
                     if (item.key.empty() || std::none_of(frame.page.items.begin(), frame.page.items.end(),
-                        [&](const BrowseItem &old) { return old.key == item.key; })) frame.page.items.push_back(std::move(item));
+                        [&](const BrowseItem &old) { return old.key == item.key; })) {
+                        if (pgcModules) frame.page.pgcModules[frame.pgcModule].items.push_back(item);
+                        frame.page.items.push_back(std::move(item));
+                    }
                 }
                 frame.page.request = stagedBrowse_.request;
                 frame.page.hasMore = stagedBrowse_.hasMore;
+                if (pgcModules) frame.page.pgcHasMore = stagedBrowse_.pgcHasMore;
                 frame.page.nextCursor = stagedBrowse_.nextCursor;
                 frame.page.nextAux = stagedBrowse_.nextAux;
             } else {
@@ -1636,6 +1682,16 @@ void App::commitJob() {
                 const int landing = seasonLanding_;
                 seasonLanding_ = 0;
                 frame.page = std::move(stagedBrowse_);
+                if ((frame.page.request.kind == BrowseKind::Bangumi ||
+                     frame.page.request.kind == BrowseKind::Cinema) &&
+                    !frame.page.pgcModules.empty()) {
+                    if (frame.pgcModule >= frame.page.pgcModules.size()) frame.pgcModule = 0;
+                    frame.pgcModuleSelections.assign(frame.page.pgcModules.size(), 0);
+                    syncPgcModuleView(frame);
+                }
+                if (frame.page.request.kind == BrowseKind::PgcIndex) {
+                    frame.pgcPopOnFilterCancel = false;
+                }
                 frame.selection = frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1);
                 if (openingSeason || landing > 0) {
                     for (size_t i = 0; i < frame.page.items.size(); ++i)
@@ -1762,8 +1818,31 @@ void App::runJob() {
             video.cid = static_cast<long long>(jobMedia_.cid); video.duration = jobMedia_.duration;
             jobResult_ = prepareEpisodePlayback(video,jobMedia_.epId,stagedPlayback_,jobError_,playbackQuality_, &jobTypedError_);
         }
+    } else if (job_ == Job::PgcCondition) {
+        stagedPgcConditionOk_ = false;
+        auto result = communityService_.loadPgcCondition(jobPgcConditionType_);
+        if (!result) {
+            jobTypedError_ = result.error;
+            jobResult_ = -1;
+        } else {
+            stagedPgcCondition_ = std::move(result.value);
+            stagedPgcConditionOk_ = true;
+            jobResult_ = transfer_cancel ? -1 : 0;
+        }
     } else if (job_ == Job::Browse) {
         const BrowseRequest &request = prefetch_ ? pfBrowse_ : jobBrowse_;
+        stagedPgcConditionOk_ = false;
+        if (!prefetch_ && request.kind == BrowseKind::PgcIndex && !jobPgcConditionType_.empty()) {
+            auto cond = communityService_.loadPgcCondition(jobPgcConditionType_);
+            if (cond && !transfer_cancel) {
+                stagedPgcCondition_ = std::move(cond.value);
+                stagedPgcConditionOk_ = true;
+            }
+        }
+        if (transfer_cancel) {
+            jobResult_ = -1;
+            return;
+        }
         auto result = communityService_.load(request, sessions_.current());
         if (!result) { jobTypedError_ = result.error; jobResult_ = -1; }
         else {
