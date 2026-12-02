@@ -2,6 +2,9 @@
 #define PSP_AUDIO_PLAYBACK_H
 #include <pspaudio.h>
 #include <libavutil/samplefmt.h>
+#if BILI_EXTENDED_FEATURES
+#include "audio_speed.h"
+#endif
 
 /* The decoder owns FFmpeg objects. Only immutable PCM crosses to the output
  * thread; neither thread touches ME state or the video decoder's buffers. */
@@ -37,6 +40,14 @@ static struct {
     unsigned clock_played_samples;
     uint64_t clock_anchor_us;
     int rest_samples;
+#if BILI_EXTENDED_FEATURES
+    AudioSpeed speed;
+    unsigned pcm_offset;
+    uint64_t submitted_media_milli;
+    uint64_t block_media_milli[4];
+    uint64_t clock_played_media_samples;
+    int clock_speed_pct;
+#endif
 } audio;
 /* Output waits this long after prefill so video can reach its first frame.
  * The audio-only player shortens it. */
@@ -211,6 +222,140 @@ static int audio_output_thread(SceSize size, void *arg)
     while (!audio.stop && !quit_requested && (uint64_t)playback_now_us() < audio.epoch_us)
         sceKernelDelayThread(1000);
     while (!audio.stop && !quit_requested) {
+#if BILI_EXTENDED_FEATURES
+        const int speed = playback_current_speed_pct();
+        const int use_stretch = speed != 100 || !audio_speed_empty(&audio.speed) || audio.pcm_offset != 0;
+        int16_t *dma = NULL;
+        uint64_t block_media_milli = 0;
+        int fast_slot_consumed = 0;
+        if (!use_stretch) {
+            if (audio.eof && audio.consumed == audio.produced) break;
+            uint64_t before = sceKernelGetSystemTimeWide();
+            int empty = audio.consumed == audio.produced;
+            if (audio_wait(audio.ready) < 0) break;
+            if (audio.consumed == audio.produced) continue;
+            unsigned waited = sceKernelGetSystemTimeWide() - before;
+            if (empty && !audio.eof && waited > 1000) {
+                ++audio.underruns;
+                if (waited > audio.max_wait_us) audio.max_wait_us = waited;
+            }
+            while (playback_is_paused() && !audio.stop && !quit_requested)
+                sceKernelDelayThread(10000);
+            if (audio.stop || quit_requested) break;
+            unsigned slot = audio.consumed % AUDIO_BLOCKS;
+            unsigned buffered = audio.produced - audio.consumed;
+            if (!audio.eof && buffered < audio.min_buffer_blocks) audio.min_buffer_blocks = buffered;
+            dma = audio.pcm[slot];
+            block_media_milli = (uint64_t)audio.valid[slot] * 1000u;
+            fast_slot_consumed = 1;
+        } else {
+            while (playback_is_paused() && !audio.stop && !quit_requested)
+                sceKernelDelayThread(10000);
+            if (audio.stop || quit_requested) break;
+            audio_speed_set(&audio.speed, speed);
+            dma = audio.dma_pcm[audio.blocks & 3u];
+            unsigned filled = 0;
+            while (filled < AUDIO_SAMPLES && !audio.stop && !quit_requested) {
+                uint64_t milli = 0;
+                unsigned got = audio_speed_read(&audio.speed, dma + filled * 2,
+                                                AUDIO_SAMPLES - filled, &milli);
+                filled += got;
+                block_media_milli += milli;
+                if (filled >= AUDIO_SAMPLES) break;
+
+                if (audio.pcm_offset == 0) {
+                    if (audio.eof && audio.consumed == audio.produced) {
+                        audio_speed_flush(&audio.speed);
+                        got = audio_speed_read(&audio.speed, dma + filled * 2,
+                                               AUDIO_SAMPLES - filled, &milli);
+                        filled += got;
+                        block_media_milli += milli;
+                        break;
+                    }
+                    uint64_t before = sceKernelGetSystemTimeWide();
+                    int empty = audio.consumed == audio.produced;
+                    if (audio_wait(audio.ready) < 0) break;
+                    if (audio.consumed == audio.produced) continue;
+                    unsigned waited = sceKernelGetSystemTimeWide() - before;
+                    if (empty && !audio.eof && waited > 1000) {
+                        ++audio.underruns;
+                        if (waited > audio.max_wait_us) audio.max_wait_us = waited;
+                    }
+                    while (playback_is_paused() && !audio.stop && !quit_requested)
+                        sceKernelDelayThread(10000);
+                    if (audio.stop || quit_requested) break;
+                    unsigned buffered = audio.produced - audio.consumed;
+                    if (!audio.eof && buffered < audio.min_buffer_blocks) audio.min_buffer_blocks = buffered;
+                }
+                unsigned slot = audio.consumed % AUDIO_BLOCKS;
+                unsigned slot_valid = audio.valid[slot];
+                unsigned avail = slot_valid > audio.pcm_offset ? slot_valid - audio.pcm_offset : 0;
+                unsigned fed = avail > 0
+                    ? audio_speed_write(&audio.speed, audio.pcm[slot] + audio.pcm_offset * 2, avail)
+                    : 0;
+                audio.pcm_offset += fed;
+                if (audio.pcm_offset >= slot_valid) {
+                    audio.pcm_offset = 0;
+                    ++audio.consumed;
+                    sceKernelSignalSema(audio.space, 1);
+                } else if (fed == 0 && audio_speed_available(&audio.speed) == 0) {
+                    audio_speed_flush(&audio.speed);
+                }
+            }
+            if (audio.stop || quit_requested || filled == 0) break;
+            if (filled < AUDIO_SAMPLES)
+                memset(dma + filled * 2, 0, (AUDIO_SAMPLES - filled) * 2 * sizeof(int16_t));
+        }
+        uint64_t before = sceKernelGetSystemTimeWide();
+        if (!audio.first_output_us) audio.first_output_us = before;
+        sceKernelDcacheWritebackRange(dma, sizeof(audio.pcm[0]));
+        int ret = sceAudioSRCOutputBlocking(PSP_AUDIO_VOLUME_MAX, dma);
+        if (ret < 0) { audio.error = ret; break; }
+        uint64_t returned = sceKernelGetSystemTimeWide();
+        if (!audio.first_return_us) audio.first_return_us = returned;
+        if (audio.last_output_us && returned - audio.last_output_us > audio.max_output_gap_us)
+            audio.max_output_gap_us = returned - audio.last_output_us;
+        uint64_t expected = audio.first_return_us +
+            (uint64_t)audio.blocks * AUDIO_SAMPLES * 1000000 / audio.rate;
+        if (returned > expected && returned - expected > audio.max_clock_drift_us)
+            audio.max_clock_drift_us = returned - expected;
+        audio.last_output_us = returned;
+        audio.submitted_samples += AUDIO_SAMPLES;
+        int rest = sceAudioOutput2GetRestSample();
+        audio.rest_samples = rest;
+        unsigned dma_idx = audio.blocks & 3u;
+        audio.block_media_milli[dma_idx] = block_media_milli;
+        audio.submitted_media_milli += block_media_milli;
+        uint64_t m0 = audio.block_media_milli[dma_idx];
+        uint64_t m1 = audio.blocks > 0 ? audio.block_media_milli[(dma_idx + 3u) & 3u] : m0;
+        uint64_t rest_milli = m0;
+        if (rest >= 0 && rest <= 2 * AUDIO_SAMPLES) {
+            if (rest <= AUDIO_SAMPLES)
+                rest_milli = (m0 * (uint64_t)rest) / AUDIO_SAMPLES;
+            else
+                rest_milli = m0 + (m1 * (uint64_t)(rest - AUDIO_SAMPLES)) / AUDIO_SAMPLES;
+        }
+        uint64_t played_media_milli = audio.submitted_media_milli >= rest_milli
+            ? audio.submitted_media_milli - rest_milli : 0;
+        uint64_t played_media = played_media_milli / 1000u;
+        if (played_media < audio.clock_played_media_samples)
+            played_media = audio.clock_played_media_samples;
+        /* Get the clock before publishing: this call can wait on controls_lock. */
+        uint64_t anchor = playback_now_us();
+        ++audio.clock_sequence;
+        __asm__ volatile("" ::: "memory");
+        audio.clock_played_samples = (unsigned)played_media;
+        audio.clock_played_media_samples = played_media;
+        audio.clock_speed_pct = speed;
+        audio.clock_anchor_us = anchor;
+        __asm__ volatile("" ::: "memory");
+        ++audio.clock_sequence;
+        ++audio.blocks;
+        if (fast_slot_consumed) {
+            ++audio.consumed;
+            sceKernelSignalSema(audio.space, 1);
+        }
+#else
         if (audio.eof && audio.consumed == audio.produced) break;
         uint64_t before = sceKernelGetSystemTimeWide();
         int empty = audio.consumed == audio.produced;
@@ -260,6 +405,7 @@ static int audio_output_thread(SceSize size, void *arg)
         ++audio.blocks;
         ++audio.consumed;
         sceKernelSignalSema(audio.space, 1);
+#endif
     }
     /* SRC can retain the last two blocks after the blocking call returns. */
     if (!audio.stop && !quit_requested)
@@ -297,7 +443,13 @@ static int audio_start_workers(const char *run_path)
     audio.decoder_thread = sceKernelCreateThread("aac_decode", audio_decode_thread,
                            0x18, 128 * 1024, PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);
     audio.output_thread = sceKernelCreateThread("pcm_output", audio_output_thread,
-                           0x10, 16 * 1024, PSP_THREAD_ATTR_USER, NULL);
+                           0x10,
+#if BILI_EXTENDED_FEATURES
+                           32 * 1024,
+#else
+                           16 * 1024,
+#endif
+                           PSP_THREAD_ATTR_USER, NULL);
     if (audio.decoder_thread < 0 || audio.output_thread < 0) return -102;
     source_memory("audio_workers_created");
     ret = sceKernelStartThread(audio.decoder_thread, 0, NULL);
@@ -366,6 +518,10 @@ static int audio_open(const char *source, const PspVideoSource *stream,
            decoder->name, audio.rate, audio.channels);
     if ((audio.rate != 48000 && audio.rate != 44100) ||
         (audio.channels != 1 && audio.channels != 2)) return AVERROR(EINVAL);
+#if BILI_EXTENDED_FEATURES
+    audio_speed_init(&audio.speed, audio.rate);
+    audio.clock_speed_pct = 100;
+#endif
     audio.frame = av_frame_alloc();
     audio.packet = av_packet_alloc();
     if (!audio.frame || !audio.packet) return AVERROR(ENOMEM);
@@ -437,6 +593,33 @@ static void audio_close(int drain)
 
 static int64_t audio_clock_us(void)
 {
+#if BILI_EXTENDED_FEATURES
+    unsigned seq;
+    uint64_t samples;
+    uint64_t anchor;
+    int speed;
+    do {
+        seq = audio.clock_sequence;
+        __asm__ volatile("" ::: "memory");
+        samples = audio.clock_played_media_samples;
+        anchor = audio.clock_anchor_us;
+        speed = audio.clock_speed_pct;
+        __asm__ volatile("" ::: "memory");
+    } while ((seq & 1) || seq != audio.clock_sequence);
+    if (speed < 50) speed = playback_current_speed_pct();
+    int64_t now = playback_now_us();
+    if (!anchor) return audio.first_pts_us + (now - (int64_t)audio.epoch_us) * speed / 100;
+    int64_t elapsed = now - (int64_t)anchor;
+    if (elapsed < 0) elapsed = 0;
+    /* Bound interpolation while more PCM may arrive. After the last submitted
+     * block, continue from the same anchor so a longer video can reach EOF. */
+    int64_t block_us = (int64_t)AUDIO_SAMPLES * 1000000 / audio.rate;
+    if (!(audio.eof && audio.consumed == audio.produced && audio_speed_empty(&audio.speed)) &&
+        elapsed > block_us)
+        elapsed = block_us;
+    return audio.first_pts_us + (int64_t)(samples * 1000000ULL / (uint64_t)audio.rate) +
+           elapsed * speed / 100;
+#else
     unsigned seq, samples;
     uint64_t anchor;
     do {
@@ -456,6 +639,7 @@ static int64_t audio_clock_us(void)
     if (!(audio.eof && audio.consumed == audio.produced) && elapsed > block_us)
         elapsed = block_us;
     return audio.first_pts_us + (int64_t)samples * 1000000 / audio.rate + elapsed;
+#endif
 }
 static int audio_playback_failed(void)
 {

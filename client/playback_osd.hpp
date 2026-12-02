@@ -67,7 +67,7 @@ private:
     bool lastHasOverlay_ = false;
     GeYuvRenderer yuv_;
     std::string title_, seeking_, buffering_, qualityNames_[3];
-    std::string menuLabels_[5], density_[3], on_, off_, noSubtitles_, display_;
+    std::string menuLabels_[6], density_[3], on_, off_, noSubtitles_, display_;
     void icon(int x, int y, unsigned id);
     PspVideoPresenter presenter_{};
     void cache(const std::string& text);

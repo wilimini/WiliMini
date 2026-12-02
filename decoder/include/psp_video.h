@@ -44,6 +44,7 @@ typedef struct {
     int quality, quality_count, qualities[3];
     int danmaku_enabled, danmaku_density, danmaku_opacity;
     int subtitle_track, subtitle_count; /* 0 is off; tracks are 1-based. */
+    int speed_pct; /* Playback speed percent (50, 75, 100, 125, 150, 200; 0 -> 100). */
 } PspVideoSettings;
 typedef struct {
     int64_t position_ms, duration_ms, preview_ms;

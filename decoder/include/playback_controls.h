@@ -8,9 +8,21 @@
 enum { PC_CONFIRM=1, PC_BACK=2, PC_PAUSE=4, PC_PANEL=8, PC_LEFT=16, PC_RIGHT=32, PC_REWIND=64, PC_FORWARD=128, PC_UP=256, PC_DOWN=512, PC_DANMAKU=1024 };
 enum { PC_NONE, PC_EXIT, PC_SEEK, PC_QUALITY };
 enum { PC_PLAYING, PC_FOOTER, PC_MENU, PC_VALUES };
+#define PC_SPEED_COUNT 6
+static const int pc_speed_values[PC_SPEED_COUNT] = {50, 75, 100, 125, 150, 200};
+static inline int pc_speed_normalize(int pct) {
+    for (int i = 0; i < PC_SPEED_COUNT; ++i)
+        if (pc_speed_values[i] == pct) return pct;
+    return 100;
+}
+static inline int pc_speed_index(int pct) {
+    for (int i = 0; i < PC_SPEED_COUNT; ++i)
+        if (pc_speed_values[i] == pct) return i;
+    return 2; /* 100% */
+}
 typedef struct {
     unsigned previous, direction;
-    int paused, visible, seeking, seekable, armed;
+    int paused, visible, seeking, seekable, armed, speed_enabled;
     int menu_open, menu_row, quality_index, menu_value;
     PspVideoSettings settings;
     int64_t position_ms, duration_ms, preview_ms;
@@ -33,6 +45,7 @@ static inline void pc_init(PlaybackControls *s, int64_t now, int paused) {
     s->settings.danmaku_enabled = 1;
     s->settings.danmaku_density = 1;
     s->settings.danmaku_opacity = 75;
+    s->settings.speed_pct = 100;
     s->hide_at = now + 3000000;
     if (paused) pc_pause(s, now);
 }
@@ -64,14 +77,24 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
         s->visible = 1; s->hide_at = now + 3000000;
     }
     if (s->menu_open == 1) {
-        // Footer order: danmaku, subtitles, quality. Never seek while focused.
-        int index = s->menu_row == 0 ? 2 : s->menu_row == 4 ? 1 : 0;
-        if (pressed & PC_LEFT) index = (index + 2) % 3;
-        if (pressed & PC_RIGHT) index = (index + 1) % 3;
-        s->menu_row = index == 2 ? 0 : index == 1 ? 4 : 1;
+        // Footer order: danmaku, [speed], subtitles, quality. Never seek while focused.
+        // Quality (row 0) stays at the last slot so RIGHT -> danmaku and LEFT -> subtitles
+        // remain unchanged regardless of whether speed is enabled.
+        if (s->speed_enabled) {
+            int index = s->menu_row == 0 ? 3 : s->menu_row == 4 ? 2 : s->menu_row == 5 ? 1 : 0;
+            if (pressed & PC_LEFT) index = (index + 3) % 4;
+            if (pressed & PC_RIGHT) index = (index + 1) % 4;
+            s->menu_row = index == 3 ? 0 : index == 2 ? 4 : index == 1 ? 5 : 1;
+        } else {
+            int index = s->menu_row == 0 ? 2 : s->menu_row == 4 ? 1 : 0;
+            if (pressed & PC_LEFT) index = (index + 2) % 3;
+            if (pressed & PC_RIGHT) index = (index + 1) % 3;
+            s->menu_row = index == 2 ? 0 : index == 1 ? 4 : 1;
+        }
         if (pressed & PC_CONFIRM) {
             s->menu_open = PC_MENU;
-            s->menu_value = s->settings.subtitle_track;
+            s->menu_value = s->menu_row == 5 ? pc_speed_index(s->settings.speed_pct)
+                                             : s->settings.subtitle_track;
             for (int i = 0; i < s->settings.quality_count; ++i)
                 if (s->settings.qualities[i] == s->settings.quality) s->quality_index = i;
         }
@@ -101,6 +124,14 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
             s->menu_value = (s->menu_value + step + count) % count;
             if (pressed & PC_CONFIRM) {
                 s->settings.subtitle_track = s->menu_value;
+                s->menu_open = PC_FOOTER;
+            }
+        } else if (s->menu_row == 5) {
+            if (s->menu_value < 0 || s->menu_value >= PC_SPEED_COUNT)
+                s->menu_value = pc_speed_index(s->settings.speed_pct);
+            s->menu_value = (s->menu_value + step + PC_SPEED_COUNT) % PC_SPEED_COUNT;
+            if (pressed & PC_CONFIRM) {
+                s->settings.speed_pct = pc_speed_values[s->menu_value];
                 s->menu_open = PC_FOOTER;
             }
         } else {

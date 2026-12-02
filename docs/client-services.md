@@ -38,6 +38,13 @@ at network shutdown. Cover and media transfers do not borrow this handle.
 Reuse depends on the server keeping the connection open; curl reconnects when
 necessary. This does not eliminate the first TLS handshake to a new origin.
 
+On PSP-1000 (`wili_mini_1000.prx`, built with `BILI_EXTENDED_FEATURES=0`),
+heavy post-v3.4 features are compiled out to protect the 32 MB RAM budget:
+PGC multi-criteria index filtering and full-module tab fetches (`is_refresh=0`)
+are excluded (Bangumi and Cinema tabs keep the lighter `is_refresh=1` feed), and
+playback speed time-stretching is excluded from the decoder and playback OSD.
+The Material Design 2 UI theme remains enabled on PSP-1000.
+
 On PSP-1000, entering playback releases idle API and cover handles after the
 UI worker has joined. The overlay thread releases its idle handles when it
 goes idle or exits, not after each request, so back-to-back subtitle, danmaku

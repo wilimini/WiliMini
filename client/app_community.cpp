@@ -36,10 +36,12 @@ void App::browseRefresh() {
   if (busy() || !hasBrowse())
     return;
   auto &frame = browseState();
+#if BILI_EXTENDED_FEATURES
   if (frame.pgcFilter.open) {
     pgcFilterReset();
     return;
   }
+#endif
   if (frame.page.request.kind == BrowseKind::Text ||
       frame.page.request.kind == BrowseKind::Image ||
       frame.page.request.kind == BrowseKind::CommentActions)
@@ -48,6 +50,7 @@ void App::browseRefresh() {
   if (jobBrowse_.kind != BrowseKind::Season || frame.page.items.empty())
     jobBrowse_.page = 1;
   jobBrowse_.cursor.clear();
+#if BILI_EXTENDED_FEATURES
   jobPgcConditionType_.clear();
   stagedPgcConditionOk_ = false;
   if (jobBrowse_.kind == BrowseKind::PgcIndex) {
@@ -56,6 +59,7 @@ void App::browseRefresh() {
     if (pgcConditions_.find(indexType) == pgcConditions_.end())
       jobPgcConditionType_ = indexType;
   }
+#endif
   // aux identifies the root/area/session type; pagination must not overwrite it
   // in the stored route.
   browseAppending_ = false;
@@ -64,7 +68,7 @@ void App::browseRefresh() {
   startJob(Job::Browse);
 }
 void App::browseMore() {
-  if (busy() || !hasBrowse() || browseState().pgcFilter.open ||
+  if (busy() || !hasBrowse() || pgcFilterOpen() ||
       !browseState().page.hasMore)
     return;
   auto &frame = browseState();
@@ -80,8 +84,10 @@ void App::browseMore() {
   if (jobBrowse_.kind == BrowseKind::Notifications ||
       jobBrowse_.kind == BrowseKind::History)
     jobBrowse_.aux = frame.page.nextAux;
+#if BILI_EXTENDED_FEATURES
   jobPgcConditionType_.clear();
   stagedPgcConditionOk_ = false;
+#endif
   browseAppending_ = true;
   seasonLanding_ = 0;
   frame.error = {};
@@ -91,10 +97,12 @@ void App::browseMove(int dx, int dy) {
   if (!hasBrowse())
     return;
   auto &frame = browseState();
+#if BILI_EXTENDED_FEATURES
   if (frame.pgcFilter.open) {
     pgcFilterMove(dx, dy);
     return;
   }
+#endif
   if (frame.page.request.kind == BrowseKind::Text) {
     frame.scroll =
         std::max(0, std::min(browseState().scrollLimit,
@@ -161,10 +169,12 @@ void App::browseActivate() {
   if (busy() || !hasBrowse())
     return;
   auto &frame = browseState();
+#if BILI_EXTENDED_FEATURES
   if (frame.pgcFilter.open) {
     pgcFilterApply();
     return;
   }
+#endif
   if (frame.error.kind == ErrorKind::LoginRequired ||
       frame.error.kind == ErrorKind::SessionExpired) {
     communityLoginPending_ = true;
@@ -450,6 +460,7 @@ void App::communityShortcut() {
       w.id = browseState().page.request.id;
       w.undo = browseState().page.followed;
       communityWrite(w);
+#if BILI_EXTENDED_FEATURES
     } else if (kind == BrowseKind::Bangumi || kind == BrowseKind::Cinema) {
       openPgcFilterShortcut();
     } else if (kind == BrowseKind::PgcIndex) {
@@ -457,6 +468,7 @@ void App::communityShortcut() {
         pgcFilterCloseOverlay();
       else
         pgcFilterOpenOverlay();
+#endif
     } else if (kind == BrowseKind::WatchLater &&
                browseState().selection <
                    browseState().page.items.size()) {
@@ -569,6 +581,7 @@ void App::commitCommunityWrite() {
   status_ = "操作成功";
 }
 
+#if BILI_EXTENDED_FEATURES
 // ---- PGC modules & filter overlay (mirrors wiliwili HomeBangumi / PGCIndexActivity) ----------
 void App::syncPgcModuleView(BrowseRoute &frame) {
   if (frame.page.pgcModules.empty())
@@ -806,6 +819,7 @@ void App::openPgcFilterShortcut() {
   pushBrowse(std::move(route));
   pgcFilterOpenOverlay();
 }
+#endif
 
 // ---- Comment lists ---------------------------------------------------------------------------
 // Video comments and reply threads: up/down move between comments, confirm expands the selected

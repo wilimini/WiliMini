@@ -70,5 +70,47 @@ int main(void) {
     pc_input(&s, PC_UP, 3200000); assert(s.settings.danmaku_opacity == 75);
     pc_input(&s, PC_CONFIRM, 3300000); assert(s.settings.danmaku_opacity == 50);
     pc_input(&s, PC_PANEL, 3400000); assert(s.menu_open == PC_PLAYING);
+
+    /* Extended 4-item footer with playback speed enabled:
+     * [Danmaku(1), Speed(5), Subtitles(4), Quality(0)].
+     * Quality -> RIGHT wraps to Danmaku, Quality -> LEFT goes to Subtitles. */
+    assert(pc_speed_normalize(0) == 100);
+    assert(pc_speed_normalize(140) == 100);
+    assert(pc_speed_normalize(150) == 150);
+    assert(pc_speed_normalize(999) == 100);
+    assert(pc_speed_index(50) == 0);
+    assert(pc_speed_index(100) == 2);
+    assert(pc_speed_index(200) == 5);
+    assert(pc_speed_index(999) == 2);
+
+    init(&s);
+    s.speed_enabled = 1;
+    s.settings.speed_pct = 100;
+    pc_input(&s, PC_PANEL, 1100000);
+    assert(s.menu_open == PC_FOOTER && s.menu_row == 0);
+    pc_input(&s, PC_RIGHT, 1200000); assert(s.menu_row == 1); /* Quality -> Danmaku */
+    pc_input(&s, 0, 1250000);
+    pc_input(&s, PC_RIGHT, 1300000); assert(s.menu_row == 5); /* Danmaku -> Speed */
+    pc_input(&s, 0, 1350000);
+    pc_input(&s, PC_RIGHT, 1400000); assert(s.menu_row == 4); /* Speed -> Subtitles */
+    pc_input(&s, 0, 1450000);
+    pc_input(&s, PC_RIGHT, 1500000); assert(s.menu_row == 0); /* Subtitles -> Quality */
+    pc_input(&s, PC_LEFT, 1600000); assert(s.menu_row == 4);  /* Quality -> Subtitles */
+    pc_input(&s, 0, 1650000);
+    pc_input(&s, PC_LEFT, 1700000); assert(s.menu_row == 5);  /* Subtitles -> Speed */
+    pc_input(&s, PC_CONFIRM, 1800000);
+    assert(s.menu_open == PC_MENU && s.menu_value == 2); /* 1.0x */
+    pc_input(&s, PC_DOWN, 1900000);
+    assert(s.menu_value == 3 && s.settings.speed_pct == 100); /* Preview only */
+    pc_input(&s, PC_BACK, 2000000);
+    assert(s.menu_open == PC_FOOTER && s.settings.speed_pct == 100);
+    pc_input(&s, PC_CONFIRM, 2100000);
+    assert(s.menu_value == 2);
+    pc_input(&s, PC_DOWN, 2200000);
+    pc_input(&s, 0, 2250000);
+    pc_input(&s, PC_DOWN, 2300000);
+    pc_input(&s, PC_CONFIRM, 2400000);
+    assert(s.settings.speed_pct == 150 && s.menu_open == PC_FOOTER);
+
     puts("playback controls: PASS");
 }

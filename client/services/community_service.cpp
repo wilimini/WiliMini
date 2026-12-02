@@ -351,8 +351,10 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
   case BrowseKind::Discover:
     out.items = {link(BrowseKind::Bangumi, "番剧"),
                  link(BrowseKind::Cinema, "影视"),
+#if BILI_EXTENDED_FEATURES
                  link(BrowseKind::PgcIndex, "分类索引", {},
                       "type=2&index_type=1&order=8"),
+#endif
                  link(BrowseKind::LiveAreas, "直播分区"),
                  link(BrowseKind::LiveRooms, "直播推荐")};
     return {std::move(out), {}};
@@ -411,13 +413,20 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
     break;
   case BrowseKind::Bangumi:
   case BrowseKind::Cinema:
+#if BILI_EXTENDED_FEATURES
     // Mirror wiliwili HomeBangumiRequest/HomeCinemaRequest:
     // initial load passes is_refresh=0, cursor=0 to receive all section modules;
     // subsequent pages pass is_refresh=1, cursor=next_cursor for double_feed pagination.
     endpoint = r.kind == BrowseKind::Bangumi ? Api::Bangumi : Api::Cinema;
     params = {{"is_refresh", r.cursor.empty() ? "0" : "1"},
               {"cursor", r.cursor.empty() ? "0" : r.cursor}};
+#else
+    endpoint = r.kind == BrowseKind::Bangumi ? Api::Bangumi : Api::Cinema;
+    params = {{"is_refresh", r.cursor.empty() ? "1" : "0"},
+              {"cursor", r.cursor}};
+#endif
     break;
+#if BILI_EXTENDED_FEATURES
   case BrowseKind::PgcIndex: {
     const auto query = parsePgcIndexUrl(r.aux);
     out.request.aux = serializePgcIndexParams(query);
@@ -426,6 +435,7 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
     params = buildPgcIndexApiParams(query, r.page);
     break;
   }
+#endif
   case BrowseKind::Season: {
     uint64_t seasonId = 0;
     try {
@@ -674,6 +684,7 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
       break;
     case BrowseKind::Bangumi:
     case BrowseKind::Cinema: {
+#if BILI_EXTENDED_FEATURES
       const bool initial = r.cursor.empty();
       if (initial) {
         for (const auto &module : array(d, "modules")) {
@@ -732,8 +743,17 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
                                        !out.nextCursor.empty() &&
                                        out.nextCursor != r.cursor;
       }
+#else
+      for (const auto &module : array(d, "modules"))
+        for (const auto &j : array(module, "items"))
+          if (!str(j, "season_id").empty())
+            out.items.push_back(season(j));
+      out.hasMore = flag(d, "has_next");
+      out.nextCursor = str(d, "next_cursor");
+#endif
       break;
     }
+#if BILI_EXTENDED_FEATURES
     case BrowseKind::PgcIndex:
       for (const auto &j : array(d, "list")) {
         if (str(j, "season_id").empty()) continue;
@@ -751,6 +771,7 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
       out.totalCount = number(d, "total");
       out.hasMore = flag(d, "has_next") && !out.items.empty();
       break;
+#endif
     case BrowseKind::LiveAreas:
       for (const auto &group : d.at("list"))
         for (const auto &j : array(group, "area_list"))
@@ -908,6 +929,7 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
         {ErrorDomain::Api, ErrorKind::InvalidResponse, op});
   }
 }
+#if BILI_EXTENDED_FEATURES
 Result<PgcIndexCondition>
 CommunityService::loadPgcCondition(const std::string &indexType) {
   const auto op = ErrorOperation::Request;
@@ -927,6 +949,7 @@ CommunityService::loadPgcCondition(const std::string &indexType) {
         {ErrorDomain::Api, ErrorKind::InvalidResponse, op});
   }
 }
+#endif
 Result<PlaybackProgress>
 CommunityService::videoProgress(const std::string &bvid, uint64_t cid) {
   auto result =

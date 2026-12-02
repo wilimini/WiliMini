@@ -154,6 +154,7 @@ public:
     void setBrowseScrollLimit(int limit) { browseState().scrollLimit = limit; }
     void communityShortcut();
     void openVideoActions();
+#if BILI_EXTENDED_FEATURES
     size_t pgcModule() const { return hasBrowse() ? browseState().pgcModule : 0; }
     void pgcSwitchModule(int direction);
     bool pgcFilterOpen() const { return hasBrowse() && browseState().pgcFilter.open; }
@@ -166,6 +167,10 @@ public:
     void pgcFilterMove(int dx, int dy);
     void pgcFilterReset();
     void pgcFilterApply();
+#else
+    static constexpr size_t pgcModule() { return 0; }
+    static constexpr bool pgcFilterOpen() { return false; }
+#endif
 
     void refresh();
     void cancelRequest();
@@ -317,10 +322,12 @@ private:
     size_t coverPage_ = 0, coverDepth_ = 0;
 
     BrowseRequest jobBrowse_;
+#if BILI_EXTENDED_FEATURES
     std::map<std::string, PgcIndexCondition> pgcConditions_;
     std::string jobPgcConditionType_;
     bool stagedPgcConditionOk_ = false;
     PgcIndexCondition stagedPgcCondition_;
+#endif
     // Prefetch requests are private to the worker so foreground actions can keep editing job*_.
     bool prefetch_ = false, prefetchPromoted_ = false;
     int pfPage_ = 1;
@@ -363,10 +370,12 @@ private:
     void pushCommentActions(const BrowseItem &item);
     void clearAccountPages();
     void commitCommunityWrite();
+#if BILI_EXTENDED_FEATURES
     void syncPgcModuleView(BrowseRoute &frame);
     void initPgcFilterTabSelections(BrowseRoute &frame, const std::string &indexType);
     void requestPgcCondition(const std::string &indexType);
     void openPgcFilterShortcut();
+#endif
 
     BilibiliApi api_;
     CommunityService communityService_{api_};
@@ -404,7 +413,7 @@ private:
     bool playbackPaused_ = false;
     int playbackQuality_ = 16;
     uint64_t playbackOverlayCid_ = 0;
-    PspVideoSettings playerSettings_{16, 1, {16, 0, 0}, 1, 1, 75, 0, 0};
+    PspVideoSettings playerSettings_{16, 1, {16, 0, 0}, 1, 1, 75, 0, 0, 100};
 
     Job job_ = Job::None;
     Job queuedJob_ = Job::None;

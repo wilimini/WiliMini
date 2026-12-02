@@ -13,6 +13,9 @@
 static unsigned pacer_slots = PACER_MAX_SLOTS;
 static int64_t audio_clock_us(void);
 static int audio_playback_failed(void);
+#ifndef PACER_SPEED_PCT
+#define PACER_SPEED_PCT() 100
+#endif
 /* Returns nonzero once the planes of a frame published with this sequence
  * number may be read. Sequence 0 is always ready. Called from pts_present. */
 static int pacer_frame_ready(uint32_t seq);
@@ -84,13 +87,16 @@ static int pacer_worker(SceSize size, void *arg)
             sceKernelDelayThread(1000);
         while (!drop && !quit_requested) {
             if (playback_seeking) { drop = 1; break; }
+            int speed = PACER_SPEED_PCT();
+            if (speed < 50) speed = 100;
             int64_t delta = target - audio_clock_us();
             int paused = playback_is_paused();
             if ((!paused && delta <= 0) || (paused && (!pacer_presented || pacer_seek_preview))) break;
-            if (paused || delta > 14000) {
+            int64_t delta_wall = (delta * 100) / speed;
+            if (paused || delta_wall > 14000) {
                 if (present_video(NULL, PSP_VIDEO_PIXEL_FORMAT_YUV420P) < 0) { pacer_error = -113; drop = 1; break; }
             }
-            unsigned sleep_us = paused ? 8000u : (delta > 4000 ? 4000u : (unsigned)delta);
+            unsigned sleep_us = paused ? 8000u : (delta_wall > 4000 ? 4000u : (unsigned)delta_wall);
             sceKernelDelayThread(sleep_us);
             if (audio_playback_failed()) drop = 1;
         }
@@ -102,8 +108,10 @@ static int pacer_worker(SceSize size, void *arg)
             unsigned next_slot = (pacer_consumed + 1) % pacer_slots;
             int64_t next_pts = pacer_pts[next_slot];
             int64_t now_audio = audio_clock_us();
+            int speed = PACER_SPEED_PCT();
+            if (speed < 50) speed = 100;
             if (now_audio >= next_pts &&
-                (pacer_frame_ready(pacer_seq[next_slot]) || now_audio >= next_pts + 33333))
+                (pacer_frame_ready(pacer_seq[next_slot]) || now_audio >= next_pts + (int64_t)33333 * speed / 100))
                 drop = 1;
         }
         if (!drop && !quit_requested) {
