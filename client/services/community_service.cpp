@@ -124,6 +124,39 @@ Json normalizeDynamic(const Json &raw) {
   j["modules"] = std::move(modules);
   return j;
 }
+int parseDurationText(const std::string &text) {
+  if (text.empty()) return 0;
+  int total = 0, part = 0;
+  bool any = false;
+  for (char c : text) {
+    if (c >= '0' && c <= '9') {
+      part = part * 10 + (c - '0');
+      any = true;
+    } else if (c == ':') {
+      total = total * 60 + part;
+      part = 0;
+    } else {
+      return 0;
+    }
+  }
+  return any ? total * 60 + part : 0;
+}
+std::string compactCount(int n) {
+  if (n >= 10000) {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%.1f万", static_cast<double>(n) / 10000.0);
+    return buf;
+  }
+  return std::to_string(std::max(0, n));
+}
+std::string compactCountStr(const std::string &s) {
+  if (s.empty()) return "0";
+  try {
+    return compactCount(std::stoi(s));
+  } catch (...) {
+    return s;
+  }
+}
 void dynamicItem(BrowsePage &out, const Json &raw, bool detail) {
   const Json j = normalizeDynamic(raw);
   const auto &modules = obj(j, "modules"),
@@ -131,19 +164,80 @@ void dynamicItem(BrowsePage &out, const Json &raw, bool detail) {
   const auto &dynamic = obj(modules, "module_dynamic"),
              &major = obj(dynamic, "major");
   const auto &archive = obj(major, "archive");
-  out.followed = flag(obj(obj(modules, "module_stat"), "like"), "like_state") ||
-                 flag(obj(obj(modules, "module_stat"), "like"), "status");
+  const auto &draw = obj(major, "draw");
+  const auto &drawItems = array(draw, "items");
+  const auto &statMod = obj(modules, "module_stat");
+  const auto &likeObj = obj(statMod, "like");
+  const auto &commentObj = obj(statMod, "comment");
+  const auto &forwardObj = obj(statMod, "forward");
+  out.followed = flag(likeObj, "like_state") || flag(likeObj, "status");
+
+  auto live = obj(major, "live_rcmd");
+  if (live.contains("content") && live.at("content").is_string())
+    live = Json::parse(live.at("content").get<std::string>(), nullptr, false);
+  const auto &play = obj(obj(live, "card_info"), "live_play_info").empty()
+                         ? obj(live, "live_play_info")
+                         : obj(obj(live, "card_info"), "live_play_info");
+
+  std::string origAuthor, origText;
+  if (j.contains("orig") && j.at("orig").is_object()) {
+    const Json orig = normalizeDynamic(j.at("orig"));
+    const auto &oMod = obj(orig, "modules");
+    const auto &oAuth = obj(oMod, "module_author");
+    const auto &oDyn = obj(oMod, "module_dynamic");
+    const auto &oArch = obj(obj(oDyn, "major"), "archive");
+    origAuthor = str(oAuth, "name");
+    origText = str(obj(oDyn, "desc"), "text");
+    if (origText.empty()) origText = str(oArch, "title");
+    else if (!str(oArch, "title").empty()) origText = str(oArch, "title") + " · " + origText;
+  }
+
+  const int likes = number(likeObj, "count");
+  const int replies = number(commentObj, "count");
+  const int forwards = number(forwardObj, "count");
+  std::string stats = "赞 " + compactCount(likes) + " · 评 " + compactCount(replies) +
+                      " · 转 " + compactCount(forwards);
+
   if (!detail) {
-    auto item =
-        link(BrowseKind::DynamicDetail, str(author, "name"), str(j, "id_str"));
+    const std::string dynId = str(j, "id_str");
+    auto item = link(BrowseKind::DynamicDetail, str(author, "name"), dynId);
+    item.mid = str(author, "mid");
     item.subtitle = str(author, "pub_time");
-    item.text = str(obj(dynamic, "desc"), "text",
-                    str(archive, "title", str(j, "type")));
-    item.picture = str(archive, "cover");
+    item.text = str(obj(dynamic, "desc"), "text");
+    item.forwardAuthor = origAuthor;
+    item.forwardText = origText;
+    if (!str(archive, "bvid").empty() || !str(archive, "title").empty()) {
+      item.badge = "投稿视频";
+      item.bvid = str(archive, "bvid");
+      item.picture = str(archive, "cover");
+      item.coverKey = item.bvid.empty() ? ("dyn_" + dynId) : item.bvid;
+      item.duration = parseDurationText(str(archive, "duration_text"));
+      const std::string vTitle = str(archive, "title");
+      const std::string playCount = str(obj(archive, "stat"), "play");
+      if (!playCount.empty())
+        stats = compactCountStr(playCount) + " 播放 · " + stats;
+      if (origText.empty() && !vTitle.empty()) item.forwardText = vTitle;
+    } else if (!drawItems.empty()) {
+      item.badge = "图文 " + std::to_string(drawItems.size()) + "图";
+      item.picture = str(drawItems.front(), "src");
+      item.coverKey = "dyn_" + dynId;
+    } else if (!str(play, "room_id").empty()) {
+      item.badge = "直播中";
+      item.picture = str(play, "cover");
+      item.coverKey = "live_" + str(play, "room_id");
+      if (item.forwardText.empty()) item.forwardText = str(play, "title");
+    } else if (!origText.empty()) {
+      item.badge = "转发";
+    } else {
+      item.badge = "动态";
+    }
+    item.statLine = std::move(stats);
     out.items.push_back(std::move(item));
     return;
   }
   out.title = str(author, "name", "动态详情");
+  out.subtitle = str(author, "pub_time");
+  out.nextAux = stats;
   out.description = str(obj(dynamic, "desc"), "text");
   if (!out.description.empty()) {
     auto text = link(BrowseKind::Text, "阅读全文");
@@ -153,39 +247,40 @@ void dynamicItem(BrowsePage &out, const Json &raw, bool detail) {
   if (!str(archive, "bvid").empty()) {
     auto item = video(archive);
     item.picture = str(archive, "cover");
+    item.coverKey = item.bvid;
+    if (!item.duration) item.duration = parseDurationText(str(archive, "duration_text"));
     out.items.push_back(std::move(item));
   }
-  auto live = obj(major, "live_rcmd");
-  if (live.contains("content") && live.at("content").is_string())
-    live = Json::parse(live.at("content").get<std::string>(), nullptr, false);
-  const auto &play = obj(obj(live, "card_info"), "live_play_info").empty()
-                         ? obj(live, "live_play_info")
-                         : obj(obj(live, "card_info"), "live_play_info");
-  if (!str(play, "room_id").empty())
-    out.items.push_back(
-        link(BrowseKind::LiveRoom, str(play, "title"), str(play, "room_id")));
+  if (!str(play, "room_id").empty()) {
+    auto item = link(BrowseKind::LiveRoom, str(play, "title"), str(play, "room_id"));
+    item.picture = str(play, "cover");
+    item.coverKey = "live_" + str(play, "room_id");
+    out.items.push_back(std::move(item));
+  }
   if (!str(author, "mid").empty())
     out.items.push_back(link(BrowseKind::Space,
                              "UP 主 · " + str(author, "name"),
                              str(author, "mid")));
-  const auto &comment = obj(obj(modules, "module_stat"), "comment");
   const auto &basic = obj(j, "basic");
   const std::string oid = str(basic, "comment_id_str");
   if (!oid.empty()) {
     auto item =
-        link(BrowseKind::Comments, "评论 · " + str(comment, "count", "0"), oid);
+        link(BrowseKind::Comments, "评论 · " + str(commentObj, "count", "0"), oid);
     item.next.type = number(basic, "comment_type");
     out.items.push_back(std::move(item));
   }
   if (j.contains("orig") && j.at("orig").is_object()) {
-    auto original = link(BrowseKind::DynamicDetail, "查看转发原动态",
+    auto original = link(BrowseKind::DynamicDetail,
+                         origAuthor.empty() ? "查看转发原动态" : ("原动态 · " + origAuthor),
                          str(j.at("orig"), "id_str"));
+    original.text = origText;
     out.items.push_back(std::move(original));
   }
-  for (const auto &image : array(obj(major, "draw"), "items")) {
-    auto item = link(BrowseKind::Image, "动态图片",
+  for (const auto &image : drawItems) {
+    auto item = link(BrowseKind::Image, "动态图片 " + std::to_string(out.items.size()),
                      str(j, "id_str") + "_" + std::to_string(out.items.size()));
     item.picture = str(image, "src");
+    item.coverKey = "dyn_" + str(j, "id_str") + "_" + std::to_string(out.items.size());
     item.text = item.picture;
     out.items.push_back(std::move(item));
   }
@@ -203,6 +298,8 @@ bool isVideoListPage(const BrowsePage &page) {
   return true;
 }
 std::string pgcCoverKey(const BrowseItem &item) {
+  if (!item.coverKey.empty())
+    return item.coverKey;
   if (item.next.kind == BrowseKind::Season && !item.next.id.empty() &&
       item.next.id.find_first_not_of("0123456789") == std::string::npos)
     return "pgc_season_" + item.next.id;
@@ -550,10 +647,24 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
       throw std::runtime_error("Expected data");
     switch (r.kind) {
     case BrowseKind::DynamicFeed:
-      if (r.page == 1 && r.id.empty())
-        out.items.push_back(
-            link(BrowseKind::Following, "关注的人", session.mid, "dynamic"));
-      for (const auto &j : d.at("items"))
+      if (r.page == 1 && r.id.empty()) {
+        out.upList.push_back(link(BrowseKind::DynamicFeed, "全部动态", {}, {}));
+        if (session.valid()) {
+          auto ups = api_.get(Api::DynamicUpListV2, {{"teenagers_mode", "0"}}, false, op);
+          if (ups && ups.value.data.is_object()) {
+            for (const auto &up : array(ups.value.data, "items")) {
+              const std::string upMid = str(up, "mid");
+              const std::string uname = str(up, "uname");
+              if (upMid.empty() || uname.empty()) continue;
+              auto entry = link(BrowseKind::DynamicFeed, uname, upMid);
+              entry.mid = upMid;
+              entry.duration = flag(up, "has_update") ? 1 : 0;
+              out.upList.push_back(std::move(entry));
+            }
+          }
+        }
+      }
+      for (const auto &j : array(d, "items"))
         dynamicItem(out, j, false);
       out.hasMore = flag(d, "has_more");
       out.nextCursor = str(d, "offset");

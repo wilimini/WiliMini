@@ -62,7 +62,8 @@ struct CommunityComment {
   int likes = 0, replies = 0, action = 0;
 };
 struct BrowseItem {
-  std::string key, title, subtitle, text, picture, bvid, mid;
+  std::string key, title, subtitle, text, picture, coverKey, bvid, mid;
+  std::string badge, statLine, forwardAuthor, forwardText;
   uint64_t aid = 0, cid = 0, epId = 0;
   int duration = 0;
   int64_t startMs = 0;
@@ -82,6 +83,7 @@ struct BrowsePage {
   BrowseRequest request;
   std::string title, description, nextCursor, nextAux, subtitle;
   std::vector<BrowseItem> items;
+  std::vector<BrowseItem> upList;
 #if BILI_EXTENDED_FEATURES
   std::vector<PgcModule> pgcModules;
   int totalCount = 0;

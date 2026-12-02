@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <pspkernel.h>
@@ -149,6 +151,8 @@ public:
     const BrowsePage &browsePage() const { return browseState().page; }
     const AppError &browseError() const { return browseState().error; }
     size_t browseSelection() const { return browseState().selection; }
+    bool dynamicUpFocus() const { return hasBrowse() && browseState().dynamicUpFocus; }
+    size_t dynamicUpSelection() const { return hasBrowse() ? browseState().dynamicUpSelection : 0; }
     int browseScroll() const { return browseState().scroll; }
     size_t selectedComment() const { return commentsState().selected; }
     void setBrowseScrollLimit(int limit) { browseState().scrollLimit = limit; }
@@ -321,6 +325,7 @@ private:
     unsigned coverGeneration_ = 0;
     struct CoverRequest { std::string key, url; };
     std::vector<CoverRequest> coverQueue_;
+    std::unordered_set<std::string> knownCachedCovers_;
     CoverRequest jobCover_;
     std::string completedCoverKey_;
     bool coverActive_ = false, coverDirty_ = true, coverEnabled_ = false;

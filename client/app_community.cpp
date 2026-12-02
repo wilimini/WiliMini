@@ -176,6 +176,28 @@ void App::browseMove(int dx, int dy) {
       return;
     }
   }
+  if (frame.page.request.kind == BrowseKind::DynamicFeed &&
+      !frame.page.upList.empty()) {
+    if (!frame.dynamicUpFocus && dx < 0) {
+      frame.dynamicUpFocus = true;
+      frame.confirmingDelete = false;
+      return;
+    }
+    if (frame.dynamicUpFocus) {
+      if (dx > 0 && !frame.page.items.empty()) {
+        frame.dynamicUpFocus = false;
+        frame.confirmingDelete = false;
+        return;
+      }
+      if (dy != 0) {
+        frame.dynamicUpSelection = static_cast<size_t>(std::clamp(
+            static_cast<int>(frame.dynamicUpSelection) + dy, 0,
+            static_cast<int>(frame.page.upList.size()) - 1));
+        frame.confirmingDelete = false;
+      }
+      return;
+    }
+  }
   const int columns = static_cast<int>(browseColumns(frame));
   const int movement = dy * columns + (columns > 1 ? dx : 0);
   if (!movement)
@@ -212,6 +234,21 @@ void App::browseActivate() {
       frame.error.kind == ErrorKind::SessionExpired) {
     communityLoginPending_ = true;
     openLogin();
+    return;
+  }
+  if (frame.page.request.kind == BrowseKind::DynamicFeed &&
+      frame.dynamicUpFocus && !frame.page.upList.empty()) {
+    if (frame.dynamicUpSelection < frame.page.upList.size()) {
+      jobBrowse_ = frame.page.upList[frame.dynamicUpSelection].next;
+      jobBrowseCursor_ = {jobBrowse_.page, jobBrowse_.cursor, jobBrowse_.aux, 0, true};
+      jobDirection_ = PageDirection::Replace;
+      seasonLanding_ = 0;
+      frame.selection = 0;
+      frame.scroll = 0;
+      frame.dynamicUpFocus = false;
+      frame.error = {};
+      startJob(Job::Browse);
+    }
     return;
   }
   if (frame.selection >= frame.page.items.size())

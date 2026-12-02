@@ -118,6 +118,8 @@ struct BrowseRoute {
     BrowsePage page;
     BrowseItem context;
     size_t selection = 0;
+    bool dynamicUpFocus = false;
+    size_t dynamicUpSelection = 0;
 #if BILI_EXTENDED_FEATURES
     size_t pgcModule = 0;
     std::vector<size_t> pgcModuleSelections;
