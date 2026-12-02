@@ -91,13 +91,16 @@ int main(int argc, char** argv) {
     // The home style is Classic for files saved before it existed, round-trips, and is validated.
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false})";
     assert(pspapp::loadPreferences(path, value) && value.homeStyle == pspapp::HomeStyle::Classic && !value.tileHome());
-    for (auto style : {pspapp::HomeStyle::Tiles, pspapp::HomeStyle::Metro, pspapp::HomeStyle::Classic}) {
+    for (auto style : {pspapp::HomeStyle::Tiles, pspapp::HomeStyle::Metro,
+                       pspapp::HomeStyle::Material, pspapp::HomeStyle::Classic}) {
         value.homeStyle = style;
         assert(pspapp::savePreferences(path, value));
         pspapp::Preferences styleRestored;
         assert(pspapp::loadPreferences(path, styleRestored) && styleRestored.homeStyle == style);
-        assert(styleRestored.tileHome() == (style != pspapp::HomeStyle::Classic));
+        assert(styleRestored.tileHome() ==
+               (style == pspapp::HomeStyle::Tiles || style == pspapp::HomeStyle::Metro));
         assert(styleRestored.metro() == (style == pspapp::HomeStyle::Metro));
+        assert(styleRestored.material() == (style == pspapp::HomeStyle::Material));
     }
     // The input method defaults to Auto, round-trips and is validated.
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false})";
