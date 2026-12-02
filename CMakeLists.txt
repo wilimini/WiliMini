@@ -225,7 +225,6 @@ add_library(wili_client_objects OBJECT
     client/services/update_curl.cpp
     client/services/update_controller.cpp
     client/preferences.cpp
-    client/app_settings.cpp
     client/playback.cpp
     client/ge_yuv_renderer.cpp
     client/music_session.cpp
@@ -242,7 +241,6 @@ add_library(wili_client_objects OBJECT
     client/services/session_store.cpp
     client/services/auth_service.cpp
     client/services/search_service.cpp
-    client/services/stream_json.cpp
     client/localization.cpp
     "${CMAKE_BINARY_DIR}/generated/localization.generated.cpp"
     client/third_party/qrcodegen/qrcodegen.c
@@ -314,7 +312,9 @@ set(CLIENT_PROFILE_SOURCES
     client/memory_budget.cpp
     client/app.cpp
     client/app_community.cpp
+    client/app_settings.cpp
     client/services/community_service.cpp
+    client/services/stream_json.cpp
     client/playback_osd.cpp
     client/ui.cpp)
 
