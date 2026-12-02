@@ -24,6 +24,8 @@ STYLES = {
     'tiles': ['--tiles'],
     'metro': ['--metro'],
     'metro-dark': ['--metro', '--dark'],
+    'material': ['--material'],
+    'material-dark': ['--material', '--dark'],
 }
 # Home hub, then open the first tile and its list; a crash or hang leaves a blank/black frame.
 PRESS = '3.5:0x4000:0.15,6:0x2000:0.15'

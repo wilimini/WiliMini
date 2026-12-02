@@ -137,6 +137,12 @@ ends the list again so the copy has completed, fills the background and draws th
 bottom halves back as two scaled sprites. It runs only during the 200 ms transition. The CPU
 never reads VRAM.
 
+The Material style uses Material Design 2 motion instead, with the curves and durations of
+Material Components: a 210 ms fade-through of the page content on the deceleration curve
+(the rail, app bar and tabs stay in place), 250 ms list scrolling and tab-indicator moves on
+the standard curve `cubic-bezier(0.4, 0, 0.2, 1)`, and a 280 ms elevation change when card
+focus moves. The fade is one translucent sprite over the content; nothing is copied.
+
 ## Dialogs
 
 `ui_dialog_frame()`/`ui_dialog_present()` close the list before a PSP system dialog (network
