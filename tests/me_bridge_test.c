@@ -4,7 +4,7 @@
 #include "bridge_mock.h"
 static unsigned bootstrap_ram = 0x20090003, bootstrap_high = 0x3c048840;
 static unsigned bootstrap_low = 0x34840000, mailbox, dma_status, ticks, scratch[16];
-static unsigned injected_address, dma_source;
+static unsigned injected_address, dma_source, witness_word = 0x279c637c;
 static int table_id, current_k1 = 17, init_calls, inject_calls, alloc_fail;
 static int backend_error, timeout_dma, allocations;
 static int interrupts_disabled;
@@ -17,6 +17,7 @@ unsigned *test_register(unsigned address) {
     if (address == 0xbfc00064) return &bootstrap_high;
     if (address == 0xbfc00068) return &bootstrap_low;
     if (address == 0xbfc00700) return &mailbox;
+    if (address == 0x88300018) return &witness_word;
     assert(address == 0xbc8001b0);
     return &dma_status;
 }
@@ -82,8 +83,10 @@ int main(void) {
     assert(meLabInit(0x08801000) == -8 && init_calls == before);
     assert(last_event(ME_DIAG_BOOTSTRAP).result == -8);
     bootstrap_high = 0x3c048840;
-    table_id = -1;
+    table_id = -1; witness_word = 0x12345678;
     assert(meLabInit(0x08801000) == -99 && init_calls == before);
+    assert(last_event(ME_DIAG_PROFILE).result == -99);
+    assert(last_event(ME_DIAG_PROFILE).c == 0x12345678);
     table_id = ME_CORE_T2_IMG_TABLE;
     backend_error = -4;
     assert(meLabInit(0x08801000) == -4 && !ready);
