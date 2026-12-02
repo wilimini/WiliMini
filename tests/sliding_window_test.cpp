@@ -137,10 +137,75 @@ void testEmptyPageAndRemoval() {
     assert(window.totalCount() == 12);
 }
 
+void testGridParityAndSyncOffsets() {
+    std::vector<int> items;
+    SlidingWindow window;
+    size_t selection = 0;
+
+    // Simulate deduplicated odd Page 1 (19 items) + Page 2 (20 items) in a 2-column grid.
+    for (int i = 0; i < 19; ++i) items.push_back(i);
+    window.reset({1, "", "", 0, true}, {2, "c2", "", 20, true}, 19);
+    const uint64_t initialReset = window.sync().resetGen;
+    assert(initialReset >= 1);
+
+    for (int i = 0; i < 20; ++i) items.push_back(100 + i);
+    const WindowTrim t2 = window.pushBack({2, "c2", "", 20, true}, {3, "c3", "", 40, true}, 20, 15, 2);
+    assert(t2.trimmed == 0 && t2.selection == 15);
+    assert(items.size() == 39);
+
+    // Mid-scroll prefetch of Page 3 while user is on right column (index 35 -> col 1).
+    selection = 35;
+    for (int i = 0; i < 20; ++i) items.push_back(200 + i);
+    const WindowTrim t3 = window.pushBack({3, "c3", "", 40, true}, {4, "c4", "", 60, true}, 20, selection, 2);
+    // Must trim an even count (18, carrying 1 item into Page 2) so all surviving items keep parity.
+    assert(t3.trimmed == 18);
+    assert(t3.trimmed % 2 == 0);
+    assert(t3.selection == 17);
+    assert((t3.selection % 2) == (selection % 2));
+    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t3.trimmed));
+    assert(items.front() == 18);
+    assert(items[1] == 100);
+    assert(window.totalCount() == items.size());
+    assert(window.sync().shiftGen == 1);
+    assert(window.sync().delta == -18);
+
+    // Next forward prefetch of Page 4 trims carried Page 2 (21 items -> 20 trimmed, carrying 1).
+    selection = t3.selection + 20; // index 37, col 1
+    for (int i = 0; i < 20; ++i) items.push_back(300 + i);
+    const WindowTrim t4 = window.pushBack({4, "c4", "", 60, true}, {5, "c5", "", 80, true}, 20, selection, 2);
+    assert(t4.trimmed == 20);
+    assert(t4.trimmed % 2 == 0);
+    assert(t4.selection == 17);
+    assert((t4.selection % 2) == (selection % 2));
+    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t4.trimmed));
+    assert(window.totalCount() == items.size());
+    assert(window.sync().shiftGen == 2);
+    assert(window.sync().delta == -20);
+
+    // Variable-height layout pixel delta verification (forward trim + backward prepend).
+    const std::vector<int> prevTops{4, 80, 170, 260, 350};
+    const std::vector<int> afterTrimTops{4, 94, 184, 270};
+    float deltaPx = 0.f;
+    assert(pspapp::windowVariableDeltaPx(-2, prevTops, afterTrimTops, deltaPx));
+    assert(deltaPx == -166.f); // 4 - 170: item 2 moved from y=170 to y=4
+    assert(pspapp::windowVariableDeltaPx(2, afterTrimTops, prevTops, deltaPx));
+    assert(deltaPx == +166.f); // 170 - 4: old item 0 moved from y=4 to y=170
+    assert(!pspapp::windowVariableDeltaPx(-10, prevTops, afterTrimTops, deltaPx));
+
+    // Stepping backward reports positive delta and increments resetGen on clear/reset.
+    selection = 1; // col 1 on carried Page 2
+    stepBackPage(items, window, 100, 20, 2, selection);
+    assert(window.sync().shiftGen == 3);
+    assert(window.sync().delta == 20);
+    window.clear();
+    assert(window.sync().resetGen > initialReset);
+}
+
 } // namespace
 
 int main() {
     testForwardAndBackwardMultiPage();
     testEmptyPageAndRemoval();
+    testGridParityAndSyncOffsets();
     return 0;
 }

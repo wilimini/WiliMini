@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,32 @@ struct WindowTrim {
     size_t selection = 0;
 };
 
+struct WindowSync {
+    uint64_t resetGen = 0;
+    uint64_t shiftGen = 0;
+    std::ptrdiff_t delta = 0;
+};
+
+// Computes the pixel offset delta after `delta` items are prepended (> 0) or trimmed (< 0)
+// from a variable-height list whose previous item tops are in `prevTops` and current tops in `curTops`.
+inline bool windowVariableDeltaPx(std::ptrdiff_t delta, const std::vector<int>& prevTops,
+                                  const std::vector<int>& curTops, float& deltaPxOut) {
+    if (delta < 0) {
+        const size_t trimmed = static_cast<size_t>(-delta);
+        if (trimmed >= prevTops.size() || curTops.empty()) return false;
+        deltaPxOut = static_cast<float>(curTops[0] - prevTops[trimmed]);
+        return true;
+    }
+    if (delta > 0) {
+        const size_t inserted = static_cast<size_t>(delta);
+        if (prevTops.empty() || inserted >= curTops.size()) return false;
+        deltaPxOut = static_cast<float>(curTops[inserted] - prevTops[0]);
+        return true;
+    }
+    deltaPxOut = 0.f;
+    return true;
+}
+
 // Bounded 2-page sliding window with lightweight cursor history so forward scrolling
 // discards old head chunks once more than two pages are resident and upward scrolling
 // can reload trimmed chunks seamlessly.
@@ -37,15 +64,20 @@ public:
     void clear() {
         active_.clear();
         prev_.clear();
+        ++sync_.resetGen;
+        sync_.delta = 0;
     }
 
     void reset(PageCursor request, PageCursor end, size_t count) {
         active_.clear();
         prev_.clear();
         active_.push_back({std::move(request), std::move(end), count});
+        ++sync_.resetGen;
+        sync_.delta = 0;
     }
 
-    WindowTrim pushBack(PageCursor request, PageCursor end, size_t count, size_t selection) {
+    WindowTrim pushBack(PageCursor request, PageCursor end, size_t count, size_t selection,
+                        size_t columns = 1) {
         if (active_.empty()) {
             reset(std::move(request), std::move(end), count);
             return {0, selection};
@@ -55,12 +87,24 @@ public:
             return {0, selection};
         }
         active_.push_back({std::move(request), std::move(end), count});
-        size_t trimmed = 0;
+        size_t rawTrim = 0;
+        std::vector<PageChunk> evicted;
         while (active_.size() > kMaxPages) {
             PageChunk front = std::move(active_.front());
             active_.erase(active_.begin());
-            trimmed += front.count;
-            if (front.count > 0) prev_.push_back(std::move(front));
+            rawTrim += front.count;
+            if (front.count > 0) evicted.push_back(std::move(front));
+        }
+        // Keep the trimmed front count aligned to complete grid rows so deduplicated odd
+        // chunks never shift surviving cards between left and right columns.
+        const size_t cols = std::max<size_t>(1, columns);
+        const size_t carry = rawTrim % cols;
+        const size_t trimmed = rawTrim - carry;
+        if (carry > 0 && !active_.empty()) active_.front().count += carry;
+        if (trimmed > 0) {
+            for (auto& chunk : evicted) prev_.push_back(std::move(chunk));
+            ++sync_.shiftGen;
+            sync_.delta = -static_cast<std::ptrdiff_t>(trimmed);
         }
         const size_t adjusted = selection >= trimmed ? selection - trimmed : 0;
         return {trimmed, adjusted};
@@ -88,6 +132,8 @@ public:
             trimmedBack += active_.back().count;
             active_.pop_back();
         }
+        ++sync_.shiftGen;
+        sync_.delta = static_cast<std::ptrdiff_t>(count);
         const size_t cols = std::max<size_t>(1, columns);
         const size_t col = oldSelection % cols;
         size_t landed = count - 1;
@@ -99,6 +145,8 @@ public:
         }
         return {trimmedBack, landed};
     }
+
+    const WindowSync& sync() const { return sync_; }
 
     const PageCursor* tailEnd() const {
         return active_.empty() ? nullptr : &active_.back().end;
@@ -126,6 +174,7 @@ public:
 private:
     std::vector<PageChunk> active_;
     std::vector<PageChunk> prev_;
+    WindowSync sync_;
 };
 
 } // namespace pspapp
