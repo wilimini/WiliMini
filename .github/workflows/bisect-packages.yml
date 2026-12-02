@@ -1,0 +1,111 @@
+name: Bisect packages
+
+# Builds one installable package per git ref so a device-only regression can be
+# bisected on real hardware. PPSSPP runs the ME with 6.61 firmware images, so it
+# cannot reproduce firmware- or device-state-specific ME failures; this workflow
+# only produces the packages, the test itself happens on the PSP.
+#
+# Run it from the Actions tab (any branch that carries this file) with a list of
+# refs, or push to a ci/bisect/** branch to build the default list. Every package's
+# build string names its commit, so diagnostics.txt identifies what was tested.
+
+on:
+  workflow_dispatch:
+    inputs:
+      refs:
+        description: Space-separated commits, tags or branches to package
+        required: true
+        default: v3.4 3e3ea8d bf13279 origin/main c777f31 0f3de0f HEAD
+  push:
+    branches: ["ci/bisect/**"]
+
+permissions:
+  contents: read
+
+env:
+  # v3.4 release, v3.4 + PSP menu background only (#43), v3.4 + ME stop/360p
+  # changes only, main, + PGC, + Material theme, and this branch (main + ME
+  # witness diagnostics).
+  DEFAULT_REFS: v3.4 3e3ea8d bf13279 origin/main c777f31 0f3de0f HEAD
+
+jobs:
+  refs:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - id: list
+        env:
+          INPUT_REFS: ${{ inputs.refs }}
+        run: |
+          refs=${INPUT_REFS:-$DEFAULT_REFS}
+          printf '%s\n' $refs | python3 -c 'import json,sys; print("matrix=" + json.dumps([r.strip() for r in sys.stdin if r.strip()]))' >> "$GITHUB_OUTPUT"
+
+  image:
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  package:
+    needs: [refs, image]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ${{ needs.image.outputs.ci_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check out ${{ matrix.ref }}
+        id: rev
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --tags --force origin
+          git checkout --detach "$REF"
+          git submodule update --init --recursive
+          echo "short=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "name=$(printf '%s' "$REF" | tr '/' '-')" >> "$GITHUB_OUTPUT"
+          git log -1 --format='Packaging %h %s'
+
+      - name: Link prebuilt libcurl source
+        run: mkdir -p build && ln -sfn "$BILI_CURL_SOURCE_DIR" build/curl-source
+
+      - name: Build PSP package
+        run: |
+          psp-cmake -S . -B build/client -DCMAKE_BUILD_TYPE=Release \
+            -DPSP_FFMPEG_PREFIX="$PSP_FFMPEG_PREFIX" -DPSP_CURL_PREFIX="$PSP_CURL_PREFIX" \
+            -DBILI_FFMPEG_SOURCE_DIR="$BILI_FFMPEG_SOURCE_DIR" \
+            -DBILI_FFMPEG_BUILD_DIR="$BILI_FFMPEG_BUILD_DIR" \
+            -DBILI_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+          cmake --build build/client --target package --parallel "$(nproc)"
+
+      - name: Archive package
+        env:
+          NAME: ${{ steps.rev.outputs.name }}-${{ steps.rev.outputs.short }}
+        run: |
+          mkdir -p artifacts
+          (cd dist/PSP/GAME && python3 -m zipfile -c "$GITHUB_WORKSPACE/artifacts/WiliMini-$NAME.zip" WiliMini)
+          (cd artifacts && sha256sum "WiliMini-$NAME.zip" > "WiliMini-$NAME.zip.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WiliMini-${{ steps.rev.outputs.name }}-${{ steps.rev.outputs.short }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14

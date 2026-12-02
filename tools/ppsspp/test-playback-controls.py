@@ -70,7 +70,8 @@ for name in sys.argv[1:] or cases:
     elif name in ('seek', 'split-seek'):
         checks[name+'_in_session'] = result['seek_count'] == 1 and result['last_seek_ms'] == 7000 and len(result['plays']) == 1
         checks[name+'_eof'] = result['eof'] == 1 and result['position_ms'] >= 7800
-        checks[name+'_single_me_init'] = (out / (name + '.log')).read_text().count('MEM rgb_start') == 1
+        # One ME start per session: video_output_start() logs pacer_start once per start.
+        checks[name+'_single_me_init'] = (out / (name + '.log')).read_text().count('MEM pacer_start') == 1
     elif name == 'menu':
         checks['menu_visible'] = any(x['menu'] for x in samples)
         checks['danmaku_toggle'] = any(not x['danmaku'] for x in samples)

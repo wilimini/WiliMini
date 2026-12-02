@@ -1,6 +1,10 @@
 #ifndef WILIMINI_ME_FIRMWARE_PROFILE_H
 #define WILIMINI_ME_FIRMWARE_PROFILE_H
 
+/* The word the ME core mapper reads from the firmware ME image to pick a table.
+ * Recorded raw in the profile diagnostic so an unknown image can be identified. */
+#define ME_BRIDGE_WITNESS_ADDR 0x88300018u
+
 /* MIST's live syscall tables, selected by the image witness word. */
 static inline unsigned me_bridge_table_address(int table)
 {
