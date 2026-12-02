@@ -12,6 +12,7 @@
 
 #include "services/community_service.hpp"
 #include "services/search_service.hpp"
+#include "sliding_window.hpp"
 
 namespace pspapp {
 
@@ -98,6 +99,8 @@ struct CommentsRoute {
     int scroll = 0, scrollLimit = 0, next = 0;
     bool end = true;
     CommentUi ui;
+    SlidingWindow window;
+    uint32_t contentVersion = 0;
 };
 #if BILI_EXTENDED_FEATURES
 // Per-page state of the PGC index filter sheet (mirrors wiliwili's IndexView).
@@ -125,6 +128,8 @@ struct BrowseRoute {
     AppError error;
     bool confirmingDelete = false;
     CommentUi ui;
+    SlidingWindow window;
+    uint32_t contentVersion = 0;
 };
 struct LoginRoute { static constexpr Screen kind = Screen::Login; };
 struct SettingsRoute {

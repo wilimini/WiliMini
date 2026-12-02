@@ -32,14 +32,19 @@ namespace {
 constexpr size_t kGridColumns = 2;
 constexpr size_t kPageSize = 6;
 
-void appendUniqueCards(std::vector<VideoCard>& target, std::vector<VideoCard>& source) {
+size_t appendUniqueCards(std::vector<VideoCard>& target, std::vector<VideoCard>& source) {
+    size_t added = 0;
     for (auto& card : source) {
         if (card.bvid.empty()) continue;
         const bool exists = std::any_of(target.begin(), target.end(), [&card](const VideoCard& item) {
             return item.bvid == card.bvid;
         });
-        if (!exists) target.push_back(std::move(card));
+        if (!exists) {
+            target.push_back(std::move(card));
+            ++added;
+        }
     }
+    return added;
 }
 
 std::string trim(std::string value) {
@@ -636,6 +641,7 @@ void App::moveSelection(int dx, int dy) {
         }
         if (screen() == Screen::Home && root().tab != Tab::Search && dy < 0 &&
             root().selection < (preferences_.metro() ? 1 : kGridColumns)) {
+            if (loadPrevPage()) return;
             navigation_.current().focus = FocusArea::Categories;
             return;
         }
@@ -646,6 +652,10 @@ void App::moveSelection(int dx, int dy) {
         if (!total) return;
         // Tiles style: search results are a two-column grid like the home tab.
         const bool grid = preferences_.homeStyle == HomeStyle::Tiles && root().searchView == SearchView::Results;
+        if (root().searchView == SearchView::Results && dy < 0 &&
+            root().selection < (grid ? kGridColumns : 1) && searchWindow_.canStepBack()) {
+            if (loadPrevPage()) return;
+        }
         int value = static_cast<int>(root().selection) + (grid ? dx + dy * static_cast<int>(kGridColumns) : dy);
         if (grid && dx > 0 && root().selection % kGridColumns == kGridColumns - 1) value = static_cast<int>(root().selection);
         if (grid && dx < 0 && root().selection % kGridColumns == 0) value = static_cast<int>(root().selection);
@@ -986,7 +996,10 @@ void App::search(const std::string& keyword) {
     if (nextQuery.empty()) return;
     if (root().tab == Tab::Search && root().searchView == SearchView::Landing) root().searchLandingSelection = root().selection;
     if (root().tab != Tab::Search) root().tabSelections[static_cast<int>(root().tab)] = root().selection;
-    if (root().query != nextQuery) search_.clear();
+    if (root().query != nextQuery) {
+        search_.clear();
+        searchWindow_.clear();
+    }
     ++searchGeneration_;
     root().query = nextQuery;
     root().searchView = SearchView::Results;
@@ -1026,7 +1039,10 @@ void App::requestComments() {
     }
     if (screen() != Screen::Comments) navigation_.push<CommentsRoute>();
     jobCommentNext_ = 0;
+    jobDirection_ = PageDirection::Replace;
     commentsState().items.clear();
+    commentsState().window.clear();
+    ++commentsState().contentVersion;
     commentsState().next = 0;
     commentsState().end = false;
     commentsState().scroll = 0;
@@ -1044,6 +1060,16 @@ void App::loadMoreComments() {
         return;
     }
     jobCommentNext_ = commentsState().next;
+    jobDirection_ = PageDirection::Forward;
+    startComments();
+}
+
+void App::loadPrevComments() {
+    if (busy() || screen() != Screen::Comments || detailState().detail.card.aid == 0) return;
+    const PageCursor* prev = commentsState().window.prevRequest();
+    if (!prev) return;
+    jobCommentNext_ = prev->next;
+    jobDirection_ = PageDirection::Backward;
     startComments();
 }
 
@@ -1205,11 +1231,13 @@ void App::saveSearchHistory() { pspapp::saveSearchHistory(searchHistory_); }
 
 void App::startRecommend() {
     jobPage_ = recommendPage_;
+    jobDirection_ = jobPage_ <= 1 ? PageDirection::Replace : PageDirection::Forward;
     startJob(Job::Recommend);
 }
 
 void App::startHots() {
     jobPage_ = hotsPage_;
+    jobDirection_ = jobPage_ <= 1 ? PageDirection::Replace : PageDirection::Forward;
     startJob(Job::Hots);
 }
 
@@ -1218,6 +1246,7 @@ void App::startSearch() {
     jobSearchGeneration_ = searchGeneration_;
     jobPage_ = searchPage_;
     jobQuery_ = root().query;
+    jobDirection_ = jobPage_ <= 1 ? PageDirection::Replace : PageDirection::Forward;
     startJob(Job::Search);
 }
 
@@ -1261,6 +1290,7 @@ bool App::startPrefetchIfWanted() {
         pfBrowse_.cursor = frame.page.nextCursor;
         if (pfBrowse_.kind == BrowseKind::Notifications || pfBrowse_.kind == BrowseKind::History)
             pfBrowse_.aux = frame.page.nextAux;
+        pfBrowseCursor_ = {pfBrowse_.page, pfBrowse_.cursor, pfBrowse_.aux, 0, true};
     } else {
         return false;
     }
@@ -1305,18 +1335,35 @@ void App::finishPrefetch() {
 }
 
 void App::commitPrefetch(bool promoted) {
-    const size_t rootSelection = root().selection;
-    const size_t browseSelection = hasBrowse() ? browseState().selection : 0;
     const std::string status = status_;
-    if (job_ == Job::Browse) browseAppending_ = true;
-    else jobPage_ = pfPage_;
-    commitJob();  // appends exactly like an explicit load...
-    if (!promoted) {  // ...but leaves the reader where they were
-        root().selection = rootSelection;
-        if (hasBrowse()) browseState().selection = browseSelection;
-        status_ = status;
-    }
+    if (job_ != Job::Browse) jobPage_ = pfPage_;
+    commitJob(true, promoted);
+    if (!promoted) status_ = status;
     coverDirty_ = true;
+}
+
+bool App::loadPrevPage() {
+    if (busy() || screen() != Screen::Home) return false;
+    const Tab tab = root().tab;
+    SlidingWindow* window = tab == Tab::Recommend ? &recommendWindow_
+                          : tab == Tab::Hots      ? &hotsWindow_
+                          : (tab == Tab::Search && root().searchView == SearchView::Results) ? &searchWindow_
+                                                  : nullptr;
+    if (!window) return false;
+    const PageCursor* prev = window->prevRequest();
+    if (!prev) return false;
+    jobPage_ = prev->page;
+    jobDirection_ = PageDirection::Backward;
+    if (tab == Tab::Search) {
+        if (root().query.empty()) return false;
+        root().searchError.clear();
+        jobSearchGeneration_ = searchGeneration_;
+        jobQuery_ = root().query;
+        startJob(Job::Search);
+    } else {
+        startJob(tab == Tab::Hots ? Job::Hots : Job::Recommend);
+    }
+    return true;
 }
 
 void App::loadNextPage() {
@@ -1641,7 +1688,249 @@ void App::joinJob() {
     }
 }
 
-void App::commitJob() {
+void App::commitHomeFeed(std::vector<VideoCard>& feed, SlidingWindow& window,
+                         int& nextPage, bool& hasMore, bool isPrefetch, bool promoted) {
+    const PageDirection dir = isPrefetch ? PageDirection::Forward : jobDirection_;
+    if (dir == PageDirection::Replace || window.activePages() == 0) {
+        feed = std::move(stagedCards_);
+        window.reset({jobPage_, {}, {}, 0, true},
+                     {jobPage_ + 1, {}, {}, 0, stagedHasMore_},
+                     feed.size());
+        root().selection = 0;
+        nextPage = jobPage_ + 1;
+        hasMore = stagedHasMore_;
+        return;
+    }
+    if (dir == PageDirection::Backward) {
+        const size_t columns = root().tab == Tab::Search
+            ? (preferences_.homeStyle == HomeStyle::Tiles ? kGridColumns : 1)
+            : (preferences_.metro() ? 1 : kGridColumns);
+        std::vector<VideoCard> prepended;
+        prepended.reserve(stagedCards_.size());
+        for (auto& card : stagedCards_) {
+            if (card.bvid.empty()) continue;
+            const bool dupExisting = std::any_of(feed.begin(), feed.end(),
+                [&card](const VideoCard& old) { return old.bvid == card.bvid; });
+            const bool dupNew = std::any_of(prepended.begin(), prepended.end(),
+                [&card](const VideoCard& old) { return old.bvid == card.bvid; });
+            if (!dupExisting && !dupNew) prepended.push_back(std::move(card));
+        }
+        const size_t inserted = prepended.size();
+        feed.insert(feed.begin(), std::make_move_iterator(prepended.begin()),
+                    std::make_move_iterator(prepended.end()));
+        const WindowTrim trim = window.pushFront(
+            {jobPage_, {}, {}, 0, true},
+            {jobPage_ + 1, {}, {}, 0, stagedHasMore_},
+            inserted, columns, root().selection);
+        if (trim.trimmed > 0 && trim.trimmed <= feed.size())
+            feed.erase(feed.end() - static_cast<std::ptrdiff_t>(trim.trimmed), feed.end());
+        root().selection = feed.empty() ? 0 : std::min(trim.selection, feed.size() - 1);
+        if (const PageCursor* tail = window.tailEnd()) {
+            nextPage = tail->page;
+            hasMore = tail->hasMore;
+        }
+        return;
+    }
+    const size_t oldSize = feed.size();
+    const size_t appended = appendUniqueCards(feed, stagedCards_);
+    const size_t anchorSelection = (isPrefetch && !promoted) ? root().selection : oldSize;
+    const WindowTrim trim = window.pushBack(
+        {jobPage_, {}, {}, 0, true},
+        {jobPage_ + 1, {}, {}, 0, stagedHasMore_},
+        appended, anchorSelection);
+    if (trim.trimmed > 0 && trim.trimmed <= feed.size())
+        feed.erase(feed.begin(), feed.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));
+    root().selection = feed.empty() ? 0 : std::min(trim.selection, feed.size() - 1);
+    if (const PageCursor* tail = window.tailEnd()) {
+        nextPage = tail->page;
+        hasMore = tail->hasMore;
+    }
+}
+
+void App::commitBrowseJob(PageDirection dir, bool isPrefetch, bool promoted) {
+    if (!hasBrowse()) return;
+    auto& frame = browseState();
+    const PageCursor reqCursor = isPrefetch ? pfBrowseCursor_ : jobBrowseCursor_;
+    const bool usesAuxCursor = frame.page.request.kind == BrowseKind::Notifications ||
+                               frame.page.request.kind == BrowseKind::History;
+    if (dir == PageDirection::Replace || frame.page.request.kind == BrowseKind::Season ||
+        frame.window.activePages() == 0) {
+        const bool openingSeason = frame.page.items.empty() && stagedBrowse_.request.kind == BrowseKind::Season;
+        const int landing = seasonLanding_;
+        seasonLanding_ = 0;
+        frame.page = std::move(stagedBrowse_);
+#if BILI_EXTENDED_FEATURES
+        const bool hasPgcModules =
+            (frame.page.request.kind == BrowseKind::Bangumi ||
+             frame.page.request.kind == BrowseKind::Cinema) &&
+            !frame.page.pgcModules.empty();
+        if (hasPgcModules) {
+            if (frame.pgcModule >= frame.page.pgcModules.size()) frame.pgcModule = 0;
+            frame.pgcModuleSelections.assign(frame.page.pgcModules.size(), 0);
+            syncPgcModuleView(frame);
+        }
+        if (frame.page.request.kind == BrowseKind::PgcIndex) {
+            frame.pgcPopOnFilterCancel = false;
+        }
+#endif
+        if (frame.page.request.kind != BrowseKind::Season) {
+            size_t windowCount = frame.page.items.size();
+#if BILI_EXTENDED_FEATURES
+            if (hasPgcModules) {
+                for (const auto& mod : frame.page.pgcModules) {
+                    if (mod.style == "double_feed") {
+                        windowCount = mod.items.size();
+                        break;
+                    }
+                }
+            }
+            const bool resetHasMore = hasPgcModules ? frame.page.pgcHasMore : frame.page.hasMore;
+#else
+            const bool resetHasMore = frame.page.hasMore;
+#endif
+            PageCursor endCursor{
+                frame.page.request.page + 1,
+                frame.page.nextCursor,
+                usesAuxCursor ? frame.page.nextAux : frame.page.request.aux,
+                0,
+                resetHasMore};
+            frame.window.reset(reqCursor, std::move(endCursor), windowCount);
+        } else {
+            frame.window.clear();
+        }
+        frame.selection = frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1);
+        if (openingSeason || landing > 0) {
+            for (size_t i = 0; i < frame.page.items.size(); ++i)
+                if (frame.page.items[i].next.kind == BrowseKind::Episode) { frame.selection = i; break; }
+        } else if (landing < 0) {
+            for (size_t i = frame.page.items.size(); i > 0; --i)
+                if (frame.page.items[i - 1].next.kind == BrowseKind::Episode) { frame.selection = i - 1; break; }
+        }
+        ++frame.contentVersion;
+        return;
+    }
+#if BILI_EXTENDED_FEATURES
+    const bool pgcModules =
+        (frame.page.request.kind == BrowseKind::Bangumi ||
+         frame.page.request.kind == BrowseKind::Cinema) &&
+        frame.pgcModule < frame.page.pgcModules.size();
+    const bool nextHasMore = pgcModules ? stagedBrowse_.pgcHasMore : stagedBrowse_.hasMore;
+#else
+    const bool nextHasMore = stagedBrowse_.hasMore;
+#endif
+    PageCursor endCursor{
+        reqCursor.page + 1,
+        stagedBrowse_.nextCursor,
+        usesAuxCursor ? stagedBrowse_.nextAux : frame.page.request.aux,
+        0,
+        nextHasMore};
+    if (dir == PageDirection::Backward) {
+        const auto& sourceItems = [&]() -> const std::vector<BrowseItem>& {
+#if BILI_EXTENDED_FEATURES
+            if (pgcModules && frame.pgcModule < stagedBrowse_.pgcModules.size() &&
+                !stagedBrowse_.pgcModules[frame.pgcModule].items.empty()) {
+                return stagedBrowse_.pgcModules[frame.pgcModule].items;
+            }
+#endif
+            return stagedBrowse_.items;
+        }();
+        std::vector<BrowseItem> prepended;
+        prepended.reserve(sourceItems.size());
+        for (const auto& item : sourceItems) {
+            if (item.key.empty() ||
+                (std::none_of(frame.page.items.begin(), frame.page.items.end(),
+                              [&](const BrowseItem& old) { return old.key == item.key; }) &&
+                 std::none_of(prepended.begin(), prepended.end(),
+                              [&](const BrowseItem& old) { return old.key == item.key; }))) {
+                prepended.push_back(item);
+            }
+        }
+        const size_t inserted = prepended.size();
+        frame.page.items.insert(frame.page.items.begin(), prepended.begin(), prepended.end());
+#if BILI_EXTENDED_FEATURES
+        if (pgcModules) {
+            auto& modItems = frame.page.pgcModules[frame.pgcModule].items;
+            modItems.insert(modItems.begin(), prepended.begin(), prepended.end());
+        }
+#endif
+        const WindowTrim trim = frame.window.pushFront(
+            reqCursor, std::move(endCursor), inserted, browseColumns(frame), frame.selection);
+        if (trim.trimmed > 0 && trim.trimmed <= frame.page.items.size()) {
+            frame.page.items.erase(frame.page.items.end() - static_cast<std::ptrdiff_t>(trim.trimmed),
+                                   frame.page.items.end());
+#if BILI_EXTENDED_FEATURES
+            if (pgcModules && trim.trimmed <= frame.page.pgcModules[frame.pgcModule].items.size()) {
+                auto& modItems = frame.page.pgcModules[frame.pgcModule].items;
+                modItems.erase(modItems.end() - static_cast<std::ptrdiff_t>(trim.trimmed), modItems.end());
+            }
+#endif
+        }
+        frame.selection = frame.page.items.empty() ? 0 : std::min(trim.selection, frame.page.items.size() - 1);
+        if (const PageCursor* tail = frame.window.tailEnd()) {
+            frame.page.request.page = std::max(1, tail->page - 1);
+            frame.page.nextCursor = tail->cursor;
+            frame.page.nextAux = tail->aux;
+            frame.page.hasMore = tail->hasMore;
+#if BILI_EXTENDED_FEATURES
+            if (pgcModules) {
+                frame.page.pgcHasMore = tail->hasMore;
+                frame.page.hasMore = frame.page.pgcModules[frame.pgcModule].style == "double_feed" && frame.page.pgcHasMore;
+            }
+#endif
+        }
+        frame.ui = {};
+        ++frame.contentVersion;
+        return;
+    }
+    std::vector<BrowseItem> incoming;
+    incoming.reserve(stagedBrowse_.items.size());
+    for (auto& item : stagedBrowse_.items) {
+        if (item.key.empty() ||
+            (std::none_of(frame.page.items.begin(), frame.page.items.end(),
+                          [&](const BrowseItem& old) { return old.key == item.key; }) &&
+             std::none_of(incoming.begin(), incoming.end(),
+                          [&](const BrowseItem& old) { return old.key == item.key; }))) {
+            incoming.push_back(std::move(item));
+        }
+    }
+    const size_t appended = incoming.size();
+    for (auto& item : incoming) {
+#if BILI_EXTENDED_FEATURES
+        if (pgcModules) frame.page.pgcModules[frame.pgcModule].items.push_back(item);
+#endif
+        frame.page.items.push_back(std::move(item));
+    }
+    const size_t anchorSelection = (isPrefetch && !promoted)
+        ? frame.selection
+        : (frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1));
+    const WindowTrim trim = frame.window.pushBack(
+        reqCursor, std::move(endCursor), appended, anchorSelection);
+    if (trim.trimmed > 0 && trim.trimmed <= frame.page.items.size()) {
+        frame.page.items.erase(frame.page.items.begin(),
+                               frame.page.items.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));
+#if BILI_EXTENDED_FEATURES
+        if (pgcModules && trim.trimmed <= frame.page.pgcModules[frame.pgcModule].items.size()) {
+            auto& modItems = frame.page.pgcModules[frame.pgcModule].items;
+            modItems.erase(modItems.begin(), modItems.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));
+        }
+#endif
+    }
+    frame.selection = frame.page.items.empty() ? 0 : std::min(trim.selection, frame.page.items.size() - 1);
+    frame.page.request.page = stagedBrowse_.request.page;
+    frame.page.request.cursor = stagedBrowse_.request.cursor;
+    frame.page.hasMore = stagedBrowse_.hasMore;
+#if BILI_EXTENDED_FEATURES
+    if (pgcModules) {
+        frame.page.pgcHasMore = stagedBrowse_.pgcHasMore;
+        frame.page.hasMore = frame.page.pgcModules[frame.pgcModule].style == "double_feed" && frame.page.pgcHasMore;
+    }
+#endif
+    frame.page.nextCursor = stagedBrowse_.nextCursor;
+    frame.page.nextAux = stagedBrowse_.nextAux;
+    ++frame.contentVersion;
+}
+
+void App::commitJob(bool isPrefetch, bool promoted) {
 #if BILI_EXTENDED_FEATURES
     if (job_ == Job::PgcCondition) {
         if (stagedPgcConditionOk_) {
@@ -1658,6 +1947,7 @@ void App::commitJob() {
         return;
     }
 #endif
+    const PageDirection dir = isPrefetch ? PageDirection::Forward : jobDirection_;
     if (job_ == Job::Browse) {
 #if BILI_EXTENDED_FEATURES
         if (stagedPgcConditionOk_) {
@@ -1668,55 +1958,7 @@ void App::commitJob() {
 #endif
         if (hasBrowse()) {
             auto &frame = browseState();
-            if (browseAppending_) {
-#if BILI_EXTENDED_FEATURES
-                const bool pgcModules =
-                    (frame.page.request.kind == BrowseKind::Bangumi ||
-                     frame.page.request.kind == BrowseKind::Cinema) &&
-                    frame.pgcModule < frame.page.pgcModules.size();
-#endif
-                for (auto &item : stagedBrowse_.items) {
-                    if (item.key.empty() || std::none_of(frame.page.items.begin(), frame.page.items.end(),
-                        [&](const BrowseItem &old) { return old.key == item.key; })) {
-#if BILI_EXTENDED_FEATURES
-                        if (pgcModules) frame.page.pgcModules[frame.pgcModule].items.push_back(item);
-#endif
-                        frame.page.items.push_back(std::move(item));
-                    }
-                }
-                frame.page.request = stagedBrowse_.request;
-                frame.page.hasMore = stagedBrowse_.hasMore;
-#if BILI_EXTENDED_FEATURES
-                if (pgcModules) frame.page.pgcHasMore = stagedBrowse_.pgcHasMore;
-#endif
-                frame.page.nextCursor = stagedBrowse_.nextCursor;
-                frame.page.nextAux = stagedBrowse_.nextAux;
-            } else {
-                const bool openingSeason = frame.page.items.empty() && stagedBrowse_.request.kind == BrowseKind::Season;
-                const int landing = seasonLanding_;
-                seasonLanding_ = 0;
-                frame.page = std::move(stagedBrowse_);
-#if BILI_EXTENDED_FEATURES
-                if ((frame.page.request.kind == BrowseKind::Bangumi ||
-                     frame.page.request.kind == BrowseKind::Cinema) &&
-                    !frame.page.pgcModules.empty()) {
-                    if (frame.pgcModule >= frame.page.pgcModules.size()) frame.pgcModule = 0;
-                    frame.pgcModuleSelections.assign(frame.page.pgcModules.size(), 0);
-                    syncPgcModuleView(frame);
-                }
-                if (frame.page.request.kind == BrowseKind::PgcIndex) {
-                    frame.pgcPopOnFilterCancel = false;
-                }
-#endif
-                frame.selection = frame.page.items.empty() ? 0 : std::min(frame.selection, frame.page.items.size() - 1);
-                if (openingSeason || landing > 0) {
-                    for (size_t i = 0; i < frame.page.items.size(); ++i)
-                        if (frame.page.items[i].next.kind == BrowseKind::Episode) { frame.selection = i; break; }
-                } else if (landing < 0) {
-                    for (size_t i = frame.page.items.size(); i > 0; --i)
-                        if (frame.page.items[i - 1].next.kind == BrowseKind::Episode) { frame.selection = i - 1; break; }
-                }
-            }
+            commitBrowseJob(dir, isPrefetch, promoted);
             frame.error = {};
             status_ = frame.page.items.empty() ? "暂无内容" : frame.page.title;
         }
@@ -1751,21 +1993,11 @@ void App::commitJob() {
         root().searchTopics = std::move(stagedSearchTopics_);
         status_ = root().searchTopics.empty() ? "暂无热搜 · " BTN_SQUARE " 输入关键词" : "热搜已更新";
     } else if (job_ == Job::Recommend) {
-        const size_t oldSize = recommend_.size();
-        if (jobPage_ > 1) appendUniqueCards(recommend_, stagedCards_);
-        else recommend_ = std::move(stagedCards_);
-        root().selection = jobPage_ > 1 && oldSize ? oldSize : 0;
-        recommendPage_ = jobPage_ + 1;
-        recommendHasMore_ = stagedHasMore_;
+        commitHomeFeed(recommend_, recommendWindow_, recommendPage_, recommendHasMore_, isPrefetch, promoted);
         status_ = "推荐 · 第 " + std::to_string(jobPage_) + " 页 · " +
                   (recommendHasMore_ ? BTN_DOWN " 到底继续加载" : "已加载完");
     } else if (job_ == Job::Hots) {
-        const size_t oldSize = hots_.size();
-        if (jobPage_ > 1) appendUniqueCards(hots_, stagedCards_);
-        else hots_ = std::move(stagedCards_);
-        root().selection = jobPage_ > 1 && oldSize ? oldSize : 0;
-        hotsPage_ = jobPage_ + 1;
-        hotsHasMore_ = stagedHasMore_;
+        commitHomeFeed(hots_, hotsWindow_, hotsPage_, hotsHasMore_, isPrefetch, promoted);
         status_ = "热门 · 第 " + std::to_string(jobPage_) + " 页 · " +
                   (hotsHasMore_ ? BTN_DOWN " 到底继续加载" : "已加载完");
     } else if (job_ == Job::Search) {
@@ -1773,12 +2005,7 @@ void App::commitJob() {
             job_ = Job::None;
             return;
         }
-        const size_t oldSize = search_.size();
-        if (jobPage_ > 1) appendUniqueCards(search_, stagedCards_);
-        else search_ = std::move(stagedCards_);
-        root().selection = jobPage_ > 1 && oldSize ? oldSize : 0;
-        searchPage_ = jobPage_ + 1;
-        searchHasMore_ = stagedHasMore_;
+        commitHomeFeed(search_, searchWindow_, searchPage_, searchHasMore_, isPrefetch, promoted);
 
         status_ = search_.empty() ? "没有找到相关视频" :
                   "搜索：" + root().query + " · 已载入 " + std::to_string(search_.size()) + " 条" +
@@ -1791,13 +2018,54 @@ void App::commitJob() {
             if (detailState().detail.pages[i].cid == detailState().detail.card.cid) detailState().part = i;
         status_ = "视频详情 · " + std::string(preferences_.confirmButton()) + " 播放 · " BTN_R " 评论 · " BTN_SQUARE " 稍后观看";
     } else if (job_ == Job::Comments) {
-        if (jobCommentNext_ == 0) commentsState().items = std::move(stagedComments_);
-        else commentsState().items.insert(commentsState().items.end(), stagedComments_.begin(), stagedComments_.end());
-        commentsState().next = stagedCommentNext_;
-        commentsState().end = stagedCommentsEnd_;
-        status_ = commentsState().items.empty() ? "暂无评论" :
-                  "评论 · " + std::to_string(commentsState().items.size()) + " 条" +
-                      (commentsState().end ? " · 已加载完" : "");
+        auto& state = commentsState();
+        if (dir == PageDirection::Replace || state.window.activePages() == 0) {
+            state.items = std::move(stagedComments_);
+            state.window.reset({1, {}, {}, jobCommentNext_, true},
+                               {2, {}, {}, stagedCommentNext_, !stagedCommentsEnd_},
+                               state.items.size());
+            state.selected = 0;
+            state.scroll = 0;
+            state.next = stagedCommentNext_;
+            state.end = stagedCommentsEnd_;
+        } else if (dir == PageDirection::Backward) {
+            const size_t inserted = stagedComments_.size();
+            state.items.insert(state.items.begin(),
+                               std::make_move_iterator(stagedComments_.begin()),
+                               std::make_move_iterator(stagedComments_.end()));
+            const WindowTrim trim = state.window.pushFront(
+                {1, {}, {}, jobCommentNext_, true},
+                {2, {}, {}, stagedCommentNext_, !stagedCommentsEnd_},
+                inserted, 1, state.selected);
+            if (trim.trimmed > 0 && trim.trimmed <= state.items.size())
+                state.items.erase(state.items.end() - static_cast<std::ptrdiff_t>(trim.trimmed),
+                                  state.items.end());
+            state.selected = state.items.empty() ? 0 : std::min(trim.selection, state.items.size() - 1);
+            if (const PageCursor* tail = state.window.tailEnd()) {
+                state.next = tail->next;
+                state.end = !tail->hasMore;
+            }
+        } else {
+            const size_t added = stagedComments_.size();
+            state.items.insert(state.items.end(),
+                               std::make_move_iterator(stagedComments_.begin()),
+                               std::make_move_iterator(stagedComments_.end()));
+            const WindowTrim trim = state.window.pushBack(
+                {1, {}, {}, jobCommentNext_, true},
+                {2, {}, {}, stagedCommentNext_, !stagedCommentsEnd_},
+                added, state.selected);
+            if (trim.trimmed > 0 && trim.trimmed <= state.items.size())
+                state.items.erase(state.items.begin(),
+                                  state.items.begin() + static_cast<std::ptrdiff_t>(trim.trimmed));
+            state.selected = state.items.empty() ? 0 : std::min(trim.selection, state.items.size() - 1);
+            state.next = stagedCommentNext_;
+            state.end = stagedCommentsEnd_;
+        }
+        state.ui = {};
+        ++state.contentVersion;
+        status_ = state.items.empty() ? "暂无评论" :
+                  "评论 · " + std::to_string(state.items.size()) + " 条" +
+                      (state.end ? " · 已加载完" : "");
     } else if (job_ == Job::Play || job_ == Job::CommunityPlay) {
         if (job_ == Job::Play) {
             playbackCard_ = jobCard_;

@@ -2450,22 +2450,76 @@ struct CommentLayoutInfo {
     size_t rows = 0;
 };
 
-CommentLayoutInfo commentLayoutFor(const pspapp::App& app, const std::vector<CommentView>& views, const CommentGeom& geom) {
-    CommentLayoutInfo info;
+struct CommentRenderCache {
+    uint64_t pageKey = 0;
+    uint32_t contentVersion = 0;
+    int bodySize = 0;
+    int geomWidth = 0;
+    bool valid = false;
+    std::vector<CommentView> views;
     std::vector<pspapp::CommentRowSpec> specs;
+    int lastSelected = -1;
+    bool lastExpanded = false;
+    int lastInner = -1;
+    int lastGeomTop = 0;
+    int lastGeomBottom = 0;
+    CommentLayoutInfo info;
+
+    void clear() {
+        *this = CommentRenderCache{};
+        std::vector<CommentView>().swap(views);
+        std::vector<pspapp::CommentRowSpec>().swap(specs);
+    }
+};
+
+CommentRenderCache commentCache;
+
+const CommentRenderCache& cachedComments(const pspapp::App& app, const CommentGeom& geom) {
+    const uint64_t key = app.pageKey();
+    const uint32_t ver = app.commentContentVersion();
     const int bodySize = app.preferences().bodySize;
-    for (const auto& v : views)
-        specs.push_back({std::max<int>(1, static_cast<int>(textLines(v.message, bodySize, geom.width).size())),
-                         static_cast<int>(std::min<size_t>(v.preview.size(), 2)), v.replies});
-    info.rows = specs.size();
-    pspapp::CommentLayoutParams params;
-    params.lineHeight = bodySize + 4;
-    params.viewportHeight = geom.bottom - geom.top;
-    params.selected = specs.empty() ? 0 : std::min<int>(app.commentSelectedRow(), static_cast<int>(specs.size()) - 1);
-    params.expanded = app.commentExpanded() && params.selected < static_cast<int>(views.size());
-    params.inner = app.commentInner();
-    info.layout = pspapp::layoutComments(specs, params);
-    return info;
+    if (!commentCache.valid || commentCache.pageKey != key ||
+        commentCache.contentVersion != ver || commentCache.bodySize != bodySize ||
+        commentCache.geomWidth != geom.width) {
+        commentCache.views = commentViews(app);
+        commentCache.specs.clear();
+        commentCache.specs.reserve(commentCache.views.size());
+        for (const auto& v : commentCache.views) {
+            commentCache.specs.push_back(
+                {std::max<int>(1, static_cast<int>(textLines(v.message, bodySize, geom.width).size())),
+                 static_cast<int>(std::min<size_t>(v.preview.size(), 2)), v.replies});
+        }
+        commentCache.pageKey = key;
+        commentCache.contentVersion = ver;
+        commentCache.bodySize = bodySize;
+        commentCache.geomWidth = geom.width;
+        commentCache.lastSelected = -1;
+        commentCache.valid = true;
+    }
+    const int selected = commentCache.specs.empty()
+        ? 0
+        : std::min<int>(app.commentSelectedRow(), static_cast<int>(commentCache.specs.size()) - 1);
+    const bool expanded = app.commentExpanded() &&
+        selected < static_cast<int>(commentCache.views.size());
+    const int inner = app.commentInner();
+    if (commentCache.lastSelected != selected || commentCache.lastExpanded != expanded ||
+        commentCache.lastInner != inner || commentCache.lastGeomTop != geom.top ||
+        commentCache.lastGeomBottom != geom.bottom) {
+        pspapp::CommentLayoutParams params;
+        params.lineHeight = bodySize + 4;
+        params.viewportHeight = geom.bottom - geom.top;
+        params.selected = selected;
+        params.expanded = expanded;
+        params.inner = inner;
+        commentCache.info.rows = commentCache.specs.size();
+        commentCache.info.layout = pspapp::layoutComments(commentCache.specs, params);
+        commentCache.lastSelected = selected;
+        commentCache.lastExpanded = expanded;
+        commentCache.lastInner = inner;
+        commentCache.lastGeomTop = geom.top;
+        commentCache.lastGeomBottom = geom.bottom;
+    }
+    return commentCache;
 }
 
 std::string withEllipsis(std::string line) {
@@ -2666,8 +2720,10 @@ void drawCommentList(const pspapp::App& app) {
     using namespace pspapp;
     const CommentStyle style = commentStyle(app);
     drawCommentHeader(app, style);
-    const auto views = commentViews(app);
     const CommentGeom geom = commentGeom(app);
+    const CommentRenderCache& cached = cachedComments(app, geom);
+    const auto& views = cached.views;
+    const CommentLayoutInfo& info = cached.info;
     const Locale locale = app.preferences().locale;
     listBounds.top = geom.top;
     if (views.empty() && !(app.screen() == Screen::Browse && app.browsePage().hasMore)) {
@@ -2677,7 +2733,6 @@ void drawCommentList(const pspapp::App& app) {
                  : failed ? errorMessage(app.browseError()) : text(TextId::comment_empty, locale), 440);
         return;
     }
-    const CommentLayoutInfo info = commentLayoutFor(app, views, geom);
     const int scroll = updateScroll(static_cast<float>(info.layout.scrollTarget));
     const int selected = info.rows ? std::min<int>(app.commentSelectedRow(), static_cast<int>(info.rows) - 1) : 0;
     const bool focus = app.focusArea() == FocusArea::Content;
@@ -4454,8 +4509,7 @@ void ui_comment_move(pspapp::App& app, int direction) {
     if (!app.commentPage()) return;
     if (app.commentExpanded()) {
         // A long expanded comment scrolls inside its row before the selection moves on.
-        const auto views = commentViews(app);
-        const CommentLayoutInfo info = commentLayoutFor(app, views, commentGeom(app));
+        const CommentLayoutInfo& info = cachedComments(app, commentGeom(app)).info;
         const int inner = app.commentInner();
         if (direction > 0 && inner < info.layout.maxInner) { app.commentSetInner(std::min(info.layout.maxInner, inner + 2)); return; }
         if (direction < 0 && inner > 0) { app.commentSetInner(std::max(0, inner - 2)); return; }
@@ -4606,6 +4660,7 @@ void ui_render(const pspapp::App& app) {
         pageFx.key = pageKey;
         pageFx.enterMs = nowMs;
     }
+    if (!app.commentPage() && commentCache.valid) commentCache.clear();
     const bool tile = app.preferences().tileHome();
     listBounds = ListBounds{};
     if (app.screen() == pspapp::Screen::Browse && app.hasBrowse()) {
