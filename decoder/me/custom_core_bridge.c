@@ -8,6 +8,7 @@
 #include "custom_core_runtime.h"
 #include "me_bridge.h"
 #include "me_diagnostics.h"
+#include "firmware_profile.h"
 #include "build_diagnostics.h"
 #include <errno.h>
 #include <string.h>
@@ -110,12 +111,15 @@ int meLabInit(uint32_t entry)
     if (poisoned || pending) { pspSdkSetK1(k1); return -EBUSY; }
     if (ready) { pspSdkSetK1(k1); return ready_table; }
     int table = meCoreGetTableIdFromWitnessWord();
+    const unsigned witness = hw(ME_BRIDGE_WITNESS_ADDR);
     diagnostics.table = table;
     if (table != ME_CORE_IMG_TABLE && table != ME_CORE_T2_IMG_TABLE) {
-        me_diagnostic(ME_DIAG_PROFILE, -4, table, 0, 0);
-        pspSdkSetK1(k1); return -4;
+        /* Same codes as the MIST bridge: -99 unknown image, -100/-101 bl/sd image. */
+        const int ret = -100 - table;
+        me_diagnostic(ME_DIAG_PROFILE, ret, table, 0, witness);
+        pspSdkSetK1(k1); return ret;
     }
-    me_diagnostic(ME_DIAG_PROFILE, 0, table, 0, 0);
+    me_diagnostic(ME_DIAG_PROFILE, 0, table, 0, witness);
     CustomCoreBoot boot;
     int ret = customCoreStart(entry, &boot);
     if (ret < 0) { pspSdkSetK1(k1); return ret; }

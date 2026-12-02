@@ -197,7 +197,7 @@ ME 桥使用最多 24 条记录的固定内存环；流水线只提交一次常�
 | 事件 | a | b | c |
 | --- | --- | --- | --- |
 | init | 已初始化 | 仍有待完成任务 | 任务入口地址 |
-| profile | 固件表 ID | ME 表地址 | 0 |
+| profile | 固件表 ID | ME 表地址（Custom Core 为 0） | 88300018 处 ME 镜像识别字 |
 | bootstrap | BFC00060 RAM 配置 | BFC00064 | BFC00068 |
 | backend | 0 | 0 | 0 |
 | dma_begin | 读取的 ME 地址 | 目标物理地址 | BC8001B0 DMA 状态 |

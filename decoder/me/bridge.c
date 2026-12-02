@@ -64,7 +64,8 @@ int meLabInit(uint32_t entry)
     int table = meCoreGetTableIdFromWitnessWord();
     diagnostics.table = table;
     unsigned table_address = me_bridge_table_address(table);
-    me_diagnostic(ME_DIAG_PROFILE, table_address ? 0 : -100 - table, table, table_address, 0);
+    me_diagnostic(ME_DIAG_PROFILE, table_address ? 0 : -100 - table, table, table_address,
+                  hw(ME_BRIDGE_WITNESS_ADDR));
     if (!table_address) { pspSdkSetK1(k1); return -100 - table; }
     unsigned ram = hw(0xbfc00060), high = hw(0xbfc00064), low = hw(0xbfc00068);
     me_diagnostic(ME_DIAG_BOOTSTRAP, me_bridge_bootstrap_valid(ram, high, low) ? 0 : -8, ram, high, low);
