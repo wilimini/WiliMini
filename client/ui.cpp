@@ -87,6 +87,7 @@ pspapp::InputMethod inputMethodPreference = pspapp::InputMethod::Pinyin;
 bool confirmWithCirclePreference = false;
 pspapp::Locale uiLocale = pspapp::Locale::ZhHans;
 bool showCovers = true;
+bool materialMotion = false;  // Material Design 2 motion, see cubicBezier()
 
 void applyPreferences(const pspapp::Preferences& settings) {
     bodySize = settings.bodySize;
@@ -94,6 +95,7 @@ void applyPreferences(const pspapp::Preferences& settings) {
     confirmWithCirclePreference = settings.confirmWithCircle;
     uiLocale = settings.locale;
     showCovers = settings.showCovers;
+    materialMotion = settings.material();
     kBackground = settings.darkTheme ? color(35, 37, 42) : color(242, 243, 245);
     kPanel = settings.darkTheme ? color(42, 44, 50) : color(255, 255, 255);
     kPanelRaised = settings.darkTheme ? color(48, 51, 58) : color(232, 235, 239);
@@ -134,6 +136,44 @@ void applyPreferences(const pspapp::Preferences& settings) {
         kTextDim = settings.darkTheme ? color(150, 152, 158) : color(112, 114, 120);
         kPink = settings.darkTheme ? color(92, 150, 255) : color(0, 80, 239);
     }
+}
+
+// ---- Material Design 2 motion ----------------------------------------------------------------
+// Curves and durations follow Material Components (mdc-animation, mdc-tab-indicator,
+// mdc-elevation): standard cubic-bezier(0.4, 0, 0.2, 1) for on-screen movement, deceleration
+// (0, 0, 0.2, 1) for entering content; 250 ms for the tab indicator and list moves, 280 ms for
+// elevation, and a 210 ms fade-through for page changes. Other home styles keep their motion.
+uint64_t motionNowUs() { return sceKernelGetSystemTimeWide(); }
+
+// y of a CSS-style cubic-bezier with endpoints (0, 0) and (1, 1) at progress x.
+float cubicBezier(float x1, float y1, float x2, float y2, float x) {
+    if (x <= 0.f) return 0.f;
+    if (x >= 1.f) return 1.f;
+    auto at = [](float a, float b, float t) {
+        const float u = 1.f - t;
+        return 3.f * u * u * t * a + 3.f * u * t * t * b + t * t * t;
+    };
+    float lo = 0.f, hi = 1.f, t = x;
+    for (int i = 0; i < 16; ++i) {  // bisection: monotonic in x for these curves
+        if (at(x1, x2, t) < x) lo = t; else hi = t;
+        t = 0.5f * (lo + hi);
+    }
+    return at(y1, y2, t);
+}
+float mdStandard(float x) { return cubicBezier(0.4f, 0.f, 0.2f, 1.f, x); }
+float mdDecelerate(float x) { return cubicBezier(0.f, 0.f, 0.2f, 1.f, x); }
+float motionProgress(uint64_t startUs, unsigned durationMs) {
+    if (!startUs) return 1.f;
+    const float t = static_cast<float>(motionNowUs() - startUs) / (durationMs * 1000.f);
+    return t < 0.f ? 0.f : t > 1.f ? 1.f : t;
+}
+uint32_t mixColor(uint32_t a, uint32_t b, float t) {
+    uint32_t out = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        const float ca = static_cast<float>((a >> shift) & 255), cb = static_cast<float>((b >> shift) & 255);
+        out |= static_cast<uint32_t>(ca + (cb - ca) * t + 0.5f) << shift;
+    }
+    return out;
 }
 
 std::string uiText(const pspapp::App& app, pspapp::TextId id,
@@ -696,10 +736,20 @@ void drawMaterialShadowDown(int x, int y, int w) {
     geSprite(TexState{}, x, y + 2, w, 1, 0, 0, (kMatShadow & 0x00ffffffu) | (((kMatShadow >> 24) / 3) << 24));
 }
 
-// Material Design 2 elevated paper card: crisp 4dp corners, layered drop shadow, primary focus outline.
-void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clipTop = 0, int clipBottom = kHeight) {
+// Material Design 2 elevated card with 4dp corners. `lift` runs from 0 (resting, 1dp) to 1
+// (focused: 8dp with the 12% primary activated layer); values in between animate the change.
+void drawMaterialCardLift(int x, int y, int w, int h, int r, float lift, int clipTop = 0, int clipBottom = kHeight) {
     if (y >= clipBottom || y + h <= clipTop) return;
     const int rad = std::min(r, 4);
+    if (lift > 0.f && lift < 1.f) {
+        const uint32_t clear = kMatShadow & 0x00ffffffu;
+        fillRoundedClipped(x - 1, y + 2, w + 2, h + 3, rad + 1, mixColor(clear, kMatShadow, lift), clipTop, clipBottom);
+        fillRoundedClipped(x, y + 1, w, h + 1 + static_cast<int>(lift + 0.5f), rad,
+                           mixColor(kMatShadow, kMatShadowStrong, lift), clipTop, clipBottom);
+        fillRoundedClipped(x, y, w, h, rad, mixColor(kPanel, kMatPrimaryContainer, lift), clipTop, clipBottom);
+        return;
+    }
+    const bool selected = lift >= 1.f;
     // Resting cards sit at 1dp. The focused card rises to 8dp and takes the 12% primary
     // activated layer; M2 marks state with elevation and overlays, not coloured outlines.
     if (selected) {
@@ -711,6 +761,9 @@ void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clip
         fillRoundedClipped(x, y, w, h, rad, kPanel, clipTop, clipBottom);
     }
 }
+void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clipTop = 0, int clipBottom = kHeight) {
+    drawMaterialCardLift(x, y, w, h, r, selected ? 1.f : 0.f, clipTop, clipBottom);
+}
 
 void drawMaterialOutlinedRect(int x, int y, int w, int h, int r, uint32_t border, uint32_t fill,
                               int clipTop = 0, int clipBottom = kHeight) {
@@ -719,7 +772,11 @@ void drawMaterialOutlinedRect(int x, int y, int w, int h, int r, uint32_t border
     fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), fill, clipTop, clipBottom);
 }
 
+// Persistent chrome of the current frame (rail, app bar, tab bar) stays put during fade-through.
+int materialChromeLeft = 0, materialChromeBottom = 0;
 void drawMaterialAppBar(int x, int w, int h, uint32_t shade) {
+    materialChromeLeft = std::max(materialChromeLeft, x);
+    materialChromeBottom = std::max(materialChromeBottom, h + 3);
     geSprite(TexState{}, x, 0, w, h, 0, 0, shade | 0xff000000u);
     drawMaterialShadowDown(x, h, w);
 }
@@ -1239,6 +1296,9 @@ void drawHeader(const pspapp::App& app) {
         if (mat) {
             const bool catFocus = app.focusArea() == pspapp::FocusArea::Categories;
             const bool dark = app.preferences().darkTheme;
+            // M2 tab indicator: slides between tabs over 250 ms on the standard curve.
+            static float indicatorFrom[2], indicatorTo[2] = {-1.f, 0.f};
+            static uint64_t indicatorStartUs = 0;
             int tx = left;
             for (int i = 0; i < 4; ++i) {
                 const bool active = static_cast<int>(app.tab()) == i;
@@ -1247,9 +1307,21 @@ void drawHeader(const pspapp::App& app) {
                 // M2 tabs: 2px indicator; focus adds the on-app-bar state layer behind the tab.
                 if (active && catFocus) geSprite(TexState{}, tx, 29, tw, 21, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
                 drawText(tx, 32, 0.5f, tabInk, labels[i], tw, true);
-                if (active) fillRect(tx, 48, tw, 2, dark ? kPink : kMatOnAppBar);
+                if (active && (indicatorTo[0] != tx || indicatorTo[1] != tw)) {
+                    const float e = mdStandard(motionProgress(indicatorStartUs, 250));
+                    const bool first = indicatorTo[0] < 0.f;
+                    indicatorFrom[0] = first ? tx : indicatorFrom[0] + (indicatorTo[0] - indicatorFrom[0]) * e;
+                    indicatorFrom[1] = first ? tw : indicatorFrom[1] + (indicatorTo[1] - indicatorFrom[1]) * e;
+                    indicatorTo[0] = static_cast<float>(tx);
+                    indicatorTo[1] = static_cast<float>(tw);
+                    indicatorStartUs = first ? 0 : motionNowUs();
+                }
                 tx += tw + 8;
             }
+            const float e = mdStandard(motionProgress(indicatorStartUs, 250));
+            const int ix = static_cast<int>(indicatorFrom[0] + (indicatorTo[0] - indicatorFrom[0]) * e + 0.5f);
+            const int iw = static_cast<int>(indicatorFrom[1] + (indicatorTo[1] - indicatorFrom[1]) * e + 0.5f);
+            fillRect(ix, 48, iw, 2, dark ? kPink : kMatOnAppBar);
         } else {
             for (int i = 0; i < 4; ++i) {
                 drawText(39 + i * 56, 30, 0.5f, static_cast<int>(app.tab()) == i ? kPink : kTextDim,
@@ -1874,6 +1946,11 @@ struct PageFx {
     float glide[4]{};
     bool ringReady = false;  // Tiles style focus ring
     float ring[4]{};
+    // Material: eased scroll and the focus change being animated.
+    float tweenFrom = 0.f, tweenTo = 0.f;
+    uint64_t tweenStartUs = 0;
+    int focusCur = -2, focusPrev = -1;
+    uint64_t focusStartUs = 0;
 };
 PageFx pageFx;
 
@@ -1892,9 +1969,21 @@ int updateScroll(float target) {
         // from the top would scroll through every row on the way (slow, and each row decodes a cover).
         pageFx.positioned = true;
         pageFx.scroll = target;
+        pageFx.tweenTo = target;
         pageFx.velocity = 0.f;
         pageFx.lastUs = now;
         return static_cast<int>(target + 0.5f);
+    }
+    if (materialMotion) {
+        // M2 moves without overshoot: retarget from the current position on the standard curve.
+        if (target != pageFx.tweenTo) {
+            pageFx.tweenFrom = pageFx.scroll;
+            pageFx.tweenTo = target;
+            pageFx.tweenStartUs = now;
+        }
+        const float e = mdStandard(motionProgress(pageFx.tweenStartUs, 250));
+        pageFx.scroll = pageFx.tweenFrom + (pageFx.tweenTo - pageFx.tweenFrom) * e;
+        return static_cast<int>(pageFx.scroll + 0.5f);
     }
     const float dt = pageFx.lastUs ? std::min(0.033f, static_cast<float>(now - pageFx.lastUs) / 1000000.0f) : 0.016f;
     pageFx.lastUs = now;
@@ -1905,6 +1994,21 @@ int updateScroll(float target) {
         pageFx.velocity = 0.f;
     }
     return static_cast<int>(pageFx.scroll + 0.5f);
+}
+
+// Material focus elevation: how far card `index` is raised while focus moves to `selected`
+// (-1: none). The newly focused card rises and the previous one settles over 280 ms.
+float materialLift(int index, int selected) {
+    if (selected != pageFx.focusCur) {
+        // The first focus of a page appears at rest height without animating.
+        pageFx.focusPrev = pageFx.focusCur;
+        pageFx.focusStartUs = pageFx.focusCur == -2 ? 0 : motionNowUs();
+        pageFx.focusCur = selected;
+    }
+    const float e = mdStandard(motionProgress(pageFx.focusStartUs, 280));
+    if (index == pageFx.focusCur) return e;
+    if (index == pageFx.focusPrev) return 1.f - e;
+    return 0.f;
 }
 
 // Selected-row highlight: accent tint with an underline, as on the web design.
@@ -2232,7 +2336,8 @@ void drawBrowseVideosMaterial(const pspapp::App& app) {
         const int y = 35 + static_cast<int>(index - first) * 70;
         if (y + 64 > 252) break;
         const bool selected = index == app.browseSelection();
-        drawMaterialCard(12, y, 456, 64, 4, selected);
+        drawMaterialCardLift(12, y, 456, 64, 4,
+                             materialLift(static_cast<int>(index), static_cast<int>(app.browseSelection())));
         const auto& item = page.items[index];
         drawCover(item.bvid, 18, y + 4, 100, 56);
         drawWrapped(126, y + 5, 0.7f, selected ? kPink : kText, item.title, 334, 2, 18);
@@ -2746,8 +2851,9 @@ void drawCardGrid(const pspapp::App& app) {
             const int x = 54 + static_cast<int>(index % 2) * 212;
             const int y = 57 + static_cast<int>(index / 2) * 160 - scroll;
             if (y >= clipBottom || y + 150 <= clipTop) continue;
-            const bool selected = index == app.selection() && app.focusArea() == pspapp::FocusArea::Content;
-            drawMaterialCard(x, y, 202, 150, 4, selected, clipTop, clipBottom);
+            const int focused = app.focusArea() == pspapp::FocusArea::Content ? static_cast<int>(app.selection()) : -1;
+            const bool selected = static_cast<int>(index) == focused;
+            drawMaterialCardLift(x, y, 202, 150, 4, materialLift(static_cast<int>(index), focused), clipTop, clipBottom);
             drawCover(cards[index].bvid, x + 4, y + 4, 194, 104, false, clipTop, clipBottom);
             if (cards[index].duration > 0 && y + 90 >= clipTop && y + 104 <= clipBottom) {
                 const std::string duration = formatDuration(cards[index].duration);
@@ -4177,6 +4283,7 @@ void ui_render(const pspapp::App& app) {
     }
     beginFrame();
     fillRect(0, 0, kWidth, kHeight, kBackground);
+    materialChromeLeft = materialChromeBottom = 0;
     const int64_t nowMs = static_cast<int64_t>(sceKernelGetSystemTimeWide() / 1000);
     const bool hub = app.tileHubVisible();
     if (hub && !hubFx.wasVisible) hubFx.enterMs = nowMs;      // tiles flip in again
@@ -4224,6 +4331,17 @@ void ui_render(const pspapp::App& app) {
         else drawCardGrid(app);
     }
     if (!hub && app.preferences().tileHome()) squeezePage(nowMs);
+    if (materialMotion && !hub) {
+        // M2 fade-through: the new page's content fades in on the deceleration curve while the
+        // persistent rail, app bar and tabs stay in place.
+        const float t = static_cast<float>(nowMs - pageFx.enterMs) / 210.f;
+        if (t < 1.f) {
+            const float veil = 1.f - mdDecelerate(t < 0.f ? 0.f : t);
+            const int x = materialChromeLeft, y = materialChromeBottom;
+            geSprite(TexState{}, x, y, kWidth - x, 258 - y, 0, 0,
+                     (kBackground & 0x00ffffffu) | (static_cast<uint32_t>(veil * 255.f) << 24));
+        }
+    }
     drawFooter(app);
     if (app.noticeVisible()) drawUpdateNotice(app);
 #ifdef BILI_UI_FRAME_STATS
