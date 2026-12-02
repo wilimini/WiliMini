@@ -68,6 +68,8 @@ uint32_t kMatPrimaryContainer = color(252, 228, 236);
 uint32_t kMatOnPrimaryContainer = color(194, 24, 91);
 uint32_t kMatOnPrimary = color(255, 255, 255);
 uint32_t kMatOutline = color(189, 189, 189);
+// M2 focus state layer: on-surface at 12% over the surface.
+uint32_t kMatFocus = color(225, 225, 225);
 uint32_t kMatShadow = color(0, 0, 0, 38);
 uint32_t kMatShadowStrong = color(0, 0, 0, 64);
 constexpr uint32_t kBlue = color(0, 174, 236);
@@ -114,9 +116,12 @@ void applyPreferences(const pspapp::Preferences& settings) {
         kMatAppBarDim = settings.darkTheme ? color(158, 158, 158) : color(255, 204, 221);
         kMatSurfaceHigh = settings.darkTheme ? color(46, 46, 46) : color(255, 255, 255);
         kMatPrimaryContainer = settings.darkTheme ? color(58, 34, 43) : color(252, 228, 236);
-        kMatOnPrimaryContainer = settings.darkTheme ? color(248, 187, 208) : color(194, 24, 91);
+        // M2 activated items keep the surface text and tint the label with the primary colour.
+        kMatOnPrimaryContainer = settings.darkTheme ? color(244, 143, 177) : color(216, 27, 96);
         kMatOnPrimary = settings.darkTheme ? color(28, 18, 22) : color(255, 255, 255);
-        kMatOutline = settings.darkTheme ? color(82, 82, 82) : color(189, 189, 189);
+        // M2 outlined components use on-surface at 12%; focus is the same layer over the surface.
+        kMatOutline = settings.darkTheme ? color(56, 56, 56) : color(224, 224, 224);
+        kMatFocus = settings.darkTheme ? color(57, 57, 57) : color(225, 225, 225);
         kMatShadow = settings.darkTheme ? color(0, 0, 0, 76) : color(0, 0, 0, 32);
         kMatShadowStrong = settings.darkTheme ? color(0, 0, 0, 118) : color(0, 0, 0, 56);
     } else if (settings.tileHome()) {
@@ -695,15 +700,15 @@ void drawMaterialShadowDown(int x, int y, int w) {
 void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clipTop = 0, int clipBottom = kHeight) {
     if (y >= clipBottom || y + h <= clipTop) return;
     const int rad = std::min(r, 4);
+    // Resting cards sit at 1dp. The focused card rises to 8dp and takes the 12% primary
+    // activated layer; M2 marks state with elevation and overlays, not coloured outlines.
     if (selected) {
-        fillRoundedClipped(x + 1, y + 3, w, h, rad, kMatShadow, clipTop, clipBottom);
-        fillRoundedClipped(x, y + 2, w, h, rad, kMatShadowStrong, clipTop, clipBottom);
-        fillRoundedClipped(x - 1, y - 1, w + 2, h + 2, rad + 1, kPink, clipTop, clipBottom);
-        fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), kMatSurfaceHigh, clipTop, clipBottom);
+        fillRoundedClipped(x - 1, y + 2, w + 2, h + 3, rad + 1, kMatShadow, clipTop, clipBottom);
+        fillRoundedClipped(x, y + 1, w, h + 2, rad, kMatShadowStrong, clipTop, clipBottom);
+        fillRoundedClipped(x, y, w, h, rad, kMatPrimaryContainer, clipTop, clipBottom);
     } else {
-        fillRoundedClipped(x, y + 2, w, h, rad, kMatShadow, clipTop, clipBottom);
-        fillRoundedClipped(x, y, w, h, rad, kLine, clipTop, clipBottom);
-        fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), kPanel, clipTop, clipBottom);
+        fillRoundedClipped(x, y + 1, w, h, rad, kMatShadow, clipTop, clipBottom);
+        fillRoundedClipped(x, y, w, h, rad, kPanel, clipTop, clipBottom);
     }
 }
 
@@ -1170,15 +1175,13 @@ void drawHeader(const pspapp::App& app) {
     if (mat) {
         const bool hasTabs = !app.utilityPage() && app.tab() != pspapp::Tab::Mine && app.tab() != pspapp::Tab::Search;
         // Material Design 2 left navigation drawer/rail on paper surface with right elevation shadow.
+        // M2 navigation rail: surface, divider, the active destination in the primary colour.
+        // Keyboard focus is the circular 12% state layer behind the icon.
         fillRect(0, 28, 42, 230, kPanel);
         fillRect(42, 28, 1, 230, kLine);
-        geSprite(TexState{}, 43, 28, 1, 230, 0, 0, kMatShadow);
-        fillRounded(4, iconY[activeNav] - 4, 34, 27, 4, navFocus ? kPink : kMatPrimaryContainer);
-        fillRect(0, iconY[activeNav] - 4, 3, 27, kPink);
+        if (navFocus) drawDisc(21, iconY[activeNav] + 9, 15, kMatFocus);
         for (int icon = 0; icon < 5; ++icon) {
-            const uint32_t tint = icon == activeNav
-                ? (navFocus ? kMatOnPrimary : kMatOnPrimaryContainer)
-                : kTextDim;
+            const uint32_t tint = icon == activeNav ? kPink : kTextDim;
             drawSidebarIcon(icon, 11, iconY[icon], 19, true, tint);
         }
         // Full-width colored Material Design 2 Top App Bar + integrated Tab Bar when on Home tabs.
@@ -1244,11 +1247,10 @@ void drawHeader(const pspapp::App& app) {
                 const bool active = static_cast<int>(app.tab()) == i;
                 const int tw = std::max(44, bitmapMeasure(labels[i], 12) + 18);
                 const uint32_t tabInk = active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim;
+                // M2 tabs: 2px indicator; focus adds the on-app-bar state layer behind the tab.
+                if (active && catFocus) geSprite(TexState{}, tx, 29, tw, 21, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
                 drawText(tx, 32, 0.5f, tabInk, labels[i], tw, true);
-                if (active) {
-                    const uint32_t barColor = dark ? kPink : kMatOnAppBar;
-                    fillRect(tx, catFocus ? 47 : 48, tw, catFocus ? 3 : 2, barColor);
-                }
+                if (active) fillRect(tx, 48, tw, 2, dark ? kPink : kMatOnAppBar);
                 tx += tw + 8;
             }
         } else {
@@ -3268,8 +3270,9 @@ void drawDetailMaterial(const pspapp::App& app) {
     drawWrapped(156, 37, 0.9f, kText, detail.card.title, 304, 2, 19);
     const std::string upLabel = "UP " + detail.card.author;
     const int upW = std::min(220, bitmapMeasure(upLabel, 12) + 12);
-    fillRounded(156, 77, upW, 17, 4, kMatPrimaryContainer);
-    drawText(162, 80, 0.5f, kMatOnPrimaryContainer, upLabel, upW - 12);
+    // M2 chip: fully rounded, on-surface 12% fill.
+    fillRounded(156, 77, upW, 17, 8, kMatFocus);
+    drawText(162, 80, 0.5f, kText, upLabel, upW - 12);
     const std::string stats = formatCount(detail.card.views) + " 播放  ·  " + formatCount(detail.danmaku) + " 弹幕";
     drawText(156, 97, 0.5f, kTextDim, stats, 304);
 
@@ -3283,16 +3286,17 @@ void drawDetailMaterial(const pspapp::App& app) {
     const int commentX = 12 + playW + 8;
     const std::string commentText = BTN_R " 评论";
     const int commentW = std::max(64, bitmapMeasure(commentText, 12) + 18);
+    // M2 outlined buttons: 12% outline, label in the primary colour.
     drawMaterialOutlinedRect(commentX, 122, commentW, 21, 4, kMatOutline, kPanel);
-    drawText(commentX, 126, 0.5f, kText, commentText, commentW, true);
+    drawText(commentX, 126, 0.5f, kPink, commentText, commentW, true);
 
     const int laterX = commentX + commentW + 8;
     const bool later = app.currentIsLater();
     const std::string laterText = later ? BTN_SQUARE " 已稍后" : BTN_SQUARE " 稍后";
     const int laterW = std::max(72, bitmapMeasure(laterText, 12) + 18);
-    drawMaterialOutlinedRect(laterX, 122, laterW, 21, 4, later ? kPink : kMatOutline,
+    drawMaterialOutlinedRect(laterX, 122, laterW, 21, 4, kMatOutline,
                              later ? kMatPrimaryContainer : kPanel);
-    drawText(laterX, 126, 0.5f, later ? kMatOnPrimaryContainer : kText, laterText, laterW, true);
+    drawText(laterX, 126, 0.5f, kPink, laterText, laterW, true);
 
     const int statX = laterX + laterW + 10;
     if (statX < 458)
@@ -3313,8 +3317,7 @@ void drawDetailMaterial(const pspapp::App& app) {
             const int y = 194 + static_cast<int>(row) * 26;
             const bool selected = index == app.detailPart();
             if (selected) {
-                fillRounded(18, y - 2, 444, 22, 4, kMatPrimaryContainer);
-                fillRect(18, y - 2, 3, 22, kPink);
+                fillRect(13, y - 2, 454, 22, kMatPrimaryContainer);
             }
             drawText(28, y, 0.7f, selected ? kMatOnPrimaryContainer : kText,
                      "P" + std::to_string(index + 1) + "  " + detail.pages[index].title, 370);
@@ -3467,8 +3470,7 @@ void drawSearch(const pspapp::App& app) {
             const int y = 54 + static_cast<int>(i) * 24;
             const bool selected = contentFocus && app.selection() == i;
             if (mat) {
-                fillRounded(left, y - 2, span, 21, 4, selected ? kMatPrimaryContainer : kPanel);
-                if (selected) fillRect(left, y - 2, 3, 21, kPink);
+                fillRect(left, y - 2, span, 21, selected ? kMatPrimaryContainer : kPanel);
                 drawText(left + 12, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, history[i], span - 24);
             } else {
                 drawText(39, y, 0.7f, mark(i, y, 14), history[i], 428);
@@ -3491,7 +3493,6 @@ void drawSearch(const pspapp::App& app) {
 
             const bool selHist = contentFocus && app.selection() == 1;
             fillRounded(left, 66, span, 23, 4, selHist ? kMatPrimaryContainer : kPanelRaised);
-            if (selHist) fillRect(left, 66, 3, 23, kPink);
             drawText(left + 10, 71, 0.5f, selHist ? kMatOnPrimaryContainer : kTextDim, "历史", 44);
             drawText(left + 58, 70, 0.7f, selHist ? kMatOnPrimaryContainer : kText,
                      preview.empty() ? "暂无记录 · " + std::string(app.preferences().confirmButton()) + " 查看" : preview,
@@ -3585,7 +3586,7 @@ void drawUtility(const pspapp::App& app) {
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     if (app.screen() == Screen::Settings) {
-        drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
+        drawText(left, mat ? 33 : 31, 0.5f, mat ? kPink : kTextDim, pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
         drawText(left + span - 85, mat ? 33 : 31, 0.5f, kTextDim,
                  std::to_string(app.settingSelection() + 1) + " / " +
                      std::to_string(static_cast<size_t>(pspapp::SettingItem::Count)), 85);
@@ -3637,7 +3638,7 @@ void drawUtility(const pspapp::App& app) {
             pspapp::text(pspapp::TextId::value_view, locale),
             pspapp::text(pspapp::TextId::value_check, locale),
             pspapp::text(pspapp::TextId::value_view, locale)};
-        if (mat) drawMaterialCard(52, 47, 416, 203, 4, false);
+        if (mat) fillRect(43, 47, 437, 205, kPanel);
         const size_t end = std::min(static_cast<size_t>(pspapp::SettingItem::Count),
                                     app.settingsScroll() + pspapp::settingsVisibleRows);
         for (size_t i = app.settingsScroll(); i < end; ++i) {
@@ -3645,10 +3646,9 @@ void drawUtility(const pspapp::App& app) {
             const bool selected = app.settingSelection() == i;
             if (mat) {
                 if (selected) {
-                    fillRounded(55, y - 1, 410, 18, 4, kMatPrimaryContainer);
-                    fillRect(55, y - 1, 3, 18, kPink);
+                    fillRect(43, y - 1, 437, 18, kMatPrimaryContainer);
                 }
-                drawText(64, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, pspapp::text(labels[i], locale), 232);
+                drawText(56, y, 0.7f, kText, pspapp::text(labels[i], locale), 240);
                 drawText(304, y, 0.7f, selected ? kPink : kTextDim, values[i], 158);
                 continue;
             }
@@ -3789,8 +3789,7 @@ void drawUtility(const pspapp::App& app) {
             const bool selected = app.licenseSelection() == i;
             if (mat) {
                 if (selected) {
-                    fillRounded(left + 4, y - 2, span - 8, 20, 4, kMatPrimaryContainer);
-                    fillRect(left + 4, y - 2, 3, 20, kPink);
+                    fillRect(left + 1, y - 2, span - 2, 20, kMatPrimaryContainer);
                 }
                 drawText(left + 14, y, 0.7f, selected ? kMatOnPrimaryContainer : kText, pspapp::settingsLicenses[i].title, span - 24);
             } else {
