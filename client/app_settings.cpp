@@ -72,7 +72,9 @@ void App::changeSetting() {
         case SettingItem::DarkTheme: next.darkTheme = !next.darkTheme; break;
         case SettingItem::HomeStyle:
             next.homeStyle = next.homeStyle == HomeStyle::Classic ? HomeStyle::Tiles
-                           : next.homeStyle == HomeStyle::Tiles ? HomeStyle::Metro : HomeStyle::Classic;
+                           : next.homeStyle == HomeStyle::Tiles ? HomeStyle::Metro
+                           : next.homeStyle == HomeStyle::Metro ? HomeStyle::Material
+                                                                : HomeStyle::Classic;
             break;
         case SettingItem::BodySize: next.bodySize = next.bodySize == 14 ? 16 : 14; break;
         case SettingItem::ShowCovers: next.showCovers = !next.showCovers; break;

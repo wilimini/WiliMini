@@ -38,8 +38,9 @@ enum class LogVerbosity : int { Error = 1, Warn = 2, Info = 3, Debug = 4 };
 const char* logVerbosityCode(LogVerbosity level);
 
 // Home screen style. Tiles and Metro both use the tile home; Tiles shows cover grids on
-// the sub-pages, Metro follows the web design with large titles and list rows.
-enum class HomeStyle : int { Classic = 0, Tiles = 1, Metro = 2 };
+// the sub-pages, Metro follows the web design with large titles and list rows. Material uses
+// a Material Design 3 navigation rail, tonal surfaces, and rounded cards.
+enum class HomeStyle : int { Classic = 0, Tiles = 1, Metro = 2, Material = 3 };
 const char* homeStyleCode(HomeStyle style);
 
 // Text entry: the built-in pinyin keyboard (default) or the PSP system keyboard.
@@ -66,8 +67,9 @@ struct Preferences {
     // Chosen in Settings; old files default to Classic.
     HomeStyle homeStyle = HomeStyle::Classic;
     InputMethod inputMethod = InputMethod::Pinyin;
-    bool tileHome() const { return homeStyle != HomeStyle::Classic; }
+    bool tileHome() const { return homeStyle == HomeStyle::Tiles || homeStyle == HomeStyle::Metro; }
     bool metro() const { return homeStyle == HomeStyle::Metro; }
+    bool material() const { return homeStyle == HomeStyle::Material; }
     // Optional per-channel overrides such as "net=debug,player=warn". Edited by hand in
     // settings.json and preserved on save; see wili_log_configure().
     std::string logChannels;
