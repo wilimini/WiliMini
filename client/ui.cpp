@@ -59,8 +59,10 @@ uint32_t kLine = color(221, 224, 229);
 uint32_t kText = color(43, 46, 53);
 uint32_t kTextDim = color(117, 123, 134);
 uint32_t kPink = color(204, 65, 113);
-// Material Design 2 semantic tokens (active when HomeStyle::Material is selected).
+// Semantic tokens shared by the shell-layout themes (Material, Apple HIG, Aero, Carbon).
 uint32_t kMatAppBar = color(216, 27, 96);
+uint32_t kMatAppBarBottom = color(216, 27, 96);
+uint32_t kMatGlassHighlight = color(255, 255, 255, 110);
 uint32_t kMatOnAppBar = color(255, 255, 255);
 uint32_t kMatAppBarDim = color(255, 205, 222);
 uint32_t kMatSurfaceHigh = color(255, 255, 255);
@@ -68,7 +70,11 @@ uint32_t kMatPrimaryContainer = color(252, 228, 236);
 uint32_t kMatOnPrimaryContainer = color(194, 24, 91);
 uint32_t kMatOnPrimary = color(255, 255, 255);
 uint32_t kMatOutline = color(189, 189, 189);
-// M2 focus state layer: on-surface at 12% over the surface.
+uint32_t kMatRailBg = color(255, 255, 255);
+uint32_t kMatFocusRing = color(15, 98, 254);
+uint32_t kMatFocusTabFill = color(255, 255, 255);
+uint32_t kMatHeaderSubtext = color(216, 27, 96);
+// Focus state layer over surface.
 uint32_t kMatFocus = color(225, 225, 225);
 uint32_t kMatShadow = color(0, 0, 0, 38);
 uint32_t kMatShadowStrong = color(0, 0, 0, 64);
@@ -87,7 +93,9 @@ pspapp::InputMethod inputMethodPreference = pspapp::InputMethod::Pinyin;
 bool confirmWithCirclePreference = false;
 pspapp::Locale uiLocale = pspapp::Locale::ZhHans;
 bool showCovers = true;
-bool materialMotion = false;  // Material Design 2 motion, see cubicBezier()
+enum class ShellTheme { None, Material, AppleHig, Aero, Carbon };
+ShellTheme shellTheme = ShellTheme::None;
+bool materialMotion = false;  // Shell theme motion, see cubicBezier()
 
 void applyPreferences(const pspapp::Preferences& settings) {
     bodySize = settings.bodySize;
@@ -95,7 +103,12 @@ void applyPreferences(const pspapp::Preferences& settings) {
     confirmWithCirclePreference = settings.confirmWithCircle;
     uiLocale = settings.locale;
     showCovers = settings.showCovers;
-    materialMotion = settings.material();
+    shellTheme = settings.appleHig() ? ShellTheme::AppleHig
+               : settings.aero() ? ShellTheme::Aero
+               : settings.carbon() ? ShellTheme::Carbon
+               : settings.material() ? ShellTheme::Material
+                                     : ShellTheme::None;
+    materialMotion = shellTheme != ShellTheme::None;
     kBackground = settings.darkTheme ? color(35, 37, 42) : color(242, 243, 245);
     kPanel = settings.darkTheme ? color(42, 44, 50) : color(255, 255, 255);
     kPanelRaised = settings.darkTheme ? color(48, 51, 58) : color(232, 235, 239);
@@ -103,7 +116,84 @@ void applyPreferences(const pspapp::Preferences& settings) {
     kText = settings.darkTheme ? color(235, 237, 242) : color(43, 46, 53);
     kTextDim = settings.darkTheme ? color(163, 170, 184) : color(117, 123, 134);
     kPink = settings.darkTheme ? color(255, 128, 170) : color(204, 65, 113);
-    if (settings.material()) {
+    if (shellTheme == ShellTheme::AppleHig) {
+        // Apple HIG: systemGroupedBackground (#F2F2F7 / #000000), secondary grouped surfaces
+        // (#FFFFFF / #1C1C1E), systemBlue (#007AFF / #0A84FF), and frosted hairline bars.
+        kBackground = settings.darkTheme ? color(0, 0, 0) : color(242, 242, 247);
+        kPanel = settings.darkTheme ? color(28, 28, 30) : color(255, 255, 255);
+        kPanelRaised = settings.darkTheme ? color(44, 44, 46) : color(229, 229, 234);
+        kLine = settings.darkTheme ? color(56, 56, 58) : color(198, 198, 200);
+        kText = settings.darkTheme ? color(255, 255, 255) : color(0, 0, 0);
+        kTextDim = settings.darkTheme ? color(152, 152, 159) : color(108, 108, 112);
+        kPink = settings.darkTheme ? color(10, 132, 255) : color(0, 122, 255);
+        kMatAppBar = settings.darkTheme ? color(22, 22, 24) : color(249, 249, 251);
+        kMatAppBarBottom = kMatAppBar;
+        kMatOnAppBar = kText;
+        kMatAppBarDim = kTextDim;
+        kMatRailBg = settings.darkTheme ? color(20, 20, 22) : color(246, 246, 250);
+        kMatSurfaceHigh = settings.darkTheme ? color(44, 44, 46) : color(255, 255, 255);
+        kMatPrimaryContainer = settings.darkTheme ? color(16, 44, 74) : color(229, 241, 255);
+        kMatOnPrimaryContainer = kPink;
+        kMatOnPrimary = color(255, 255, 255);
+        kMatOutline = settings.darkTheme ? color(66, 66, 70) : color(214, 214, 219);
+        kMatFocus = settings.darkTheme ? color(44, 44, 48) : color(225, 236, 248);
+        kMatFocusRing = kPink;
+        kMatFocusTabFill = settings.darkTheme ? color(99, 99, 102) : color(255, 255, 255);
+        kMatHeaderSubtext = kPink;
+        kMatShadow = settings.darkTheme ? color(0, 0, 0, 48) : color(0, 0, 0, 18);
+        kMatShadowStrong = settings.darkTheme ? color(0, 0, 0, 84) : color(0, 0, 0, 34);
+    } else if (shellTheme == ShellTheme::Aero) {
+        // Windows Vista/7 Aero: DWM two-tone glossy glass frames, crisp #FFFFFF / #1A1E24
+        // content canvas, #003399 Main Instruction headings, and sky-blue luminous selection.
+        kBackground = settings.darkTheme ? color(24, 28, 34) : color(240, 246, 252);
+        kPanel = settings.darkTheme ? color(36, 42, 50) : color(255, 255, 255);
+        kPanelRaised = settings.darkTheme ? color(48, 56, 68) : color(232, 241, 250);
+        kLine = settings.darkTheme ? color(66, 78, 94) : color(188, 206, 226);
+        kText = settings.darkTheme ? color(240, 245, 252) : color(15, 25, 40);
+        kTextDim = settings.darkTheme ? color(166, 180, 198) : color(76, 94, 114);
+        kPink = settings.darkTheme ? color(86, 176, 255) : color(0, 102, 204);
+        kMatAppBar = settings.darkTheme ? color(58, 68, 82) : color(226, 240, 253);
+        kMatAppBarBottom = settings.darkTheme ? color(28, 34, 42) : color(184, 211, 239);
+        kMatGlassHighlight = settings.darkTheme ? color(160, 192, 224, 96) : color(255, 255, 255, 200);
+        kMatOnAppBar = settings.darkTheme ? color(244, 248, 255) : color(12, 34, 68);
+        kMatAppBarDim = settings.darkTheme ? color(168, 186, 208) : color(64, 90, 122);
+        kMatRailBg = settings.darkTheme ? color(30, 36, 44) : color(214, 231, 248);
+        kMatSurfaceHigh = settings.darkTheme ? color(48, 56, 68) : color(255, 255, 255);
+        kMatPrimaryContainer = settings.darkTheme ? color(30, 62, 92) : color(215, 238, 252);
+        kMatOnPrimaryContainer = settings.darkTheme ? color(126, 200, 255) : color(0, 51, 153);
+        kMatOnPrimary = color(255, 255, 255);
+        kMatOutline = settings.darkTheme ? color(86, 118, 152) : color(125, 162, 206);
+        kMatFocus = settings.darkTheme ? color(42, 72, 102) : color(198, 226, 250);
+        kMatFocusRing = settings.darkTheme ? color(86, 176, 255) : color(60, 127, 177);
+        kMatHeaderSubtext = settings.darkTheme ? color(126, 200, 255) : color(0, 51, 153);
+        kMatShadow = settings.darkTheme ? color(0, 0, 0, 88) : color(18, 42, 74, 42);
+        kMatShadowStrong = settings.darkTheme ? color(0, 0, 0, 136) : color(18, 42, 74, 82);
+    } else if (shellTheme == ShellTheme::Carbon) {
+        // IBM Carbon Design System v11: white (#FFFFFF / #F4F4F4) and g100 (#161616 / #262626 / #393939),
+        // #161616 UI Shell Header, Blue 60/50 (#0F62FE / #4589FF), strict 0px corners, 2px focus frame.
+        kBackground = settings.darkTheme ? color(22, 22, 22) : color(255, 255, 255);
+        kPanel = settings.darkTheme ? color(38, 38, 38) : color(244, 244, 244);
+        kPanelRaised = settings.darkTheme ? color(57, 57, 57) : color(224, 224, 224);
+        kLine = settings.darkTheme ? color(57, 57, 57) : color(198, 198, 198);
+        kText = settings.darkTheme ? color(244, 244, 244) : color(22, 22, 22);
+        kTextDim = settings.darkTheme ? color(198, 198, 198) : color(82, 82, 82);
+        kPink = settings.darkTheme ? color(69, 137, 255) : color(15, 98, 254);
+        kMatAppBar = color(22, 22, 22);
+        kMatAppBarBottom = kMatAppBar;
+        kMatOnAppBar = color(244, 244, 244);
+        kMatAppBarDim = settings.darkTheme ? color(168, 168, 168) : color(198, 198, 198);
+        kMatRailBg = kPanel;
+        kMatSurfaceHigh = kPanelRaised;
+        kMatPrimaryContainer = settings.darkTheme ? color(57, 57, 57) : color(229, 229, 229);
+        kMatOnPrimaryContainer = kText;
+        kMatOnPrimary = color(255, 255, 255);
+        kMatOutline = settings.darkTheme ? color(111, 111, 111) : color(141, 141, 141);
+        kMatFocus = kPanelRaised;
+        kMatFocusRing = settings.darkTheme ? color(255, 255, 255) : color(15, 98, 254);
+        kMatHeaderSubtext = kPink;
+        kMatShadow = color(0, 0, 0, 0);
+        kMatShadowStrong = color(0, 0, 0, 0);
+    } else if (shellTheme == ShellTheme::Material) {
         // Material Design 2 palette: crisp paper #FAFAFA + Pink 600 colored App Bar in light;
         // #121212 baseline + elevated #1E1E1E/#2E2E2E surfaces + Pink 200 accent in dark.
         kBackground = settings.darkTheme ? color(18, 18, 18) : color(250, 250, 250);
@@ -114,8 +204,10 @@ void applyPreferences(const pspapp::Preferences& settings) {
         kTextDim = settings.darkTheme ? color(166, 166, 166) : color(117, 117, 117);
         kPink = settings.darkTheme ? color(244, 143, 177) : color(216, 27, 96);
         kMatAppBar = settings.darkTheme ? color(31, 31, 31) : color(216, 27, 96);
+        kMatAppBarBottom = kMatAppBar;
         kMatOnAppBar = settings.darkTheme ? color(245, 245, 245) : color(255, 255, 255);
         kMatAppBarDim = settings.darkTheme ? color(158, 158, 158) : color(255, 204, 221);
+        kMatRailBg = kPanel;
         kMatSurfaceHigh = settings.darkTheme ? color(46, 46, 46) : color(255, 255, 255);
         kMatPrimaryContainer = settings.darkTheme ? color(58, 34, 43) : color(252, 228, 236);
         // M2 activated items keep the surface text and tint the label with the primary colour.
@@ -124,6 +216,8 @@ void applyPreferences(const pspapp::Preferences& settings) {
         // M2 outlined components use on-surface at 12%; focus is the same layer over the surface.
         kMatOutline = settings.darkTheme ? color(56, 56, 56) : color(224, 224, 224);
         kMatFocus = settings.darkTheme ? color(57, 57, 57) : color(225, 225, 225);
+        kMatFocusRing = kPink;
+        kMatHeaderSubtext = kPink;
         kMatShadow = settings.darkTheme ? color(0, 0, 0, 76) : color(0, 0, 0, 32);
         kMatShadowStrong = settings.darkTheme ? color(0, 0, 0, 118) : color(0, 0, 0, 56);
     } else if (settings.tileHome()) {
@@ -160,8 +254,15 @@ float cubicBezier(float x1, float y1, float x2, float y2, float x) {
     }
     return at(y1, y2, t);
 }
-float mdStandard(float x) { return cubicBezier(0.4f, 0.f, 0.2f, 1.f, x); }
-float mdDecelerate(float x) { return cubicBezier(0.f, 0.f, 0.2f, 1.f, x); }
+float mdStandard(float x) {
+    if (shellTheme == ShellTheme::AppleHig) return cubicBezier(0.22f, 1.f, 0.36f, 1.f, x);
+    if (shellTheme == ShellTheme::Carbon) return cubicBezier(0.2f, 0.f, 0.38f, 0.9f, x);
+    return cubicBezier(0.4f, 0.f, 0.2f, 1.f, x);
+}
+float mdDecelerate(float x) {
+    if (shellTheme == ShellTheme::Carbon) return cubicBezier(0.f, 0.f, 0.38f, 0.9f, x);
+    return cubicBezier(0.f, 0.f, 0.2f, 1.f, x);
+}
 float motionProgress(uint64_t startUs, unsigned durationMs) {
     if (!startUs) return 1.f;
     const float t = static_cast<float>(motionNowUs() - startUs) / (durationMs * 1000.f);
@@ -729,18 +830,83 @@ void drawDisc(int cx, int cy, int r, uint32_t shade) {
     if (ref) drawMask(*ref, cx - r, cy - r, shade);
 }
 
-// Material Design 2 soft downward elevation shadow (3px gradient under App Bars & cards).
+int shellRadius(int r) {
+    if (shellTheme == ShellTheme::Carbon) return 0;
+    if (shellTheme == ShellTheme::Aero) return std::min(r, 3);
+    if (shellTheme == ShellTheme::AppleHig) return std::min(r * 2, 10);
+    return std::min(r, 4);
+}
+
+void drawOutlineClipped(int x, int y, int w, int h, int t, uint32_t shade, int clipTop, int clipBottom) {
+    if (w <= 0 || h <= 0 || t <= 0 || y >= clipBottom || y + h <= clipTop) return;
+    auto band = [&](int bx, int by, int bw, int bh) {
+        const int top = std::max(by, clipTop), bottom = std::min(by + bh, clipBottom);
+        if (bw > 0 && bottom > top) geSprite(TexState{}, bx, top, bw, bottom - top, 0, 0, shade);
+    };
+    band(x, y, w, t);
+    band(x, y + h - t, w, t);
+    band(x, y + t, t, std::max(0, h - 2 * t));
+    band(x + w - t, y + t, t, std::max(0, h - 2 * t));
+}
+
+void drawAeroGlassBar(int x, int y, int w, int h, uint32_t topShade, uint32_t bottomShade,
+                      int clipTop = 0, int clipBottom = kHeight) {
+    if (w <= 0 || h <= 0 || y >= clipBottom || y + h <= clipTop) return;
+    const int half = h / 2;
+    auto band = [&](int by, int bh, uint32_t shade) {
+        const int top = std::max(by, clipTop), bottom = std::min(by + bh, clipBottom);
+        if (bottom > top) geSprite(TexState{}, x, top, w, bottom - top, 0, 0, shade);
+    };
+    band(y, half, topShade);
+    band(y + half, h - half, bottomShade);
+    if (y >= clipTop && y < clipBottom)
+        geSprite(TexState{}, x, y, w, 1, 0, 0, kMatGlassHighlight);
+}
+
+// Soft downward elevation shadow under App Bars & cards (suppressed for Carbon / HIG flat layers).
 void drawMaterialShadowDown(int x, int y, int w) {
+    if (shellTheme == ShellTheme::Carbon || shellTheme == ShellTheme::AppleHig) return;
     geSprite(TexState{}, x, y, w, 1, 0, 0, kMatShadowStrong);
     geSprite(TexState{}, x, y + 1, w, 1, 0, 0, kMatShadow);
     geSprite(TexState{}, x, y + 2, w, 1, 0, 0, (kMatShadow & 0x00ffffffu) | (((kMatShadow >> 24) / 3) << 24));
 }
 
-// Material Design 2 elevated card with 4dp corners. `lift` runs from 0 (resting, 1dp) to 1
-// (focused: 8dp with the 12% primary activated layer); values in between animate the change.
+// Elevated / layered card per active shell theme.
 void drawMaterialCardLift(int x, int y, int w, int h, int r, float lift, int clipTop = 0, int clipBottom = kHeight) {
     if (y >= clipBottom || y + h <= clipTop) return;
-    const int rad = std::min(r, 4);
+    const int rad = shellRadius(r);
+    if (shellTheme == ShellTheme::Carbon) {
+        fillRoundedClipped(x, y, w, h, 0, mixColor(kPanel, kPanelRaised, lift), clipTop, clipBottom);
+        drawOutlineClipped(x, y, w, h, 1, kLine, clipTop, clipBottom);
+        if (lift >= 0.5f) drawOutlineClipped(x, y, w, h, 2, kMatFocusRing, clipTop, clipBottom);
+        return;
+    }
+    if (shellTheme == ShellTheme::AppleHig) {
+        const uint32_t fill = lift > 0.f ? mixColor(kPanel, kMatPrimaryContainer, lift) : kPanel;
+        const uint32_t border = lift > 0.25f ? mixColor(kMatOutline, kMatFocusRing, lift) : kMatOutline;
+        if (lift >= 0.5f)
+            fillRoundedClipped(x, y + 1, w, h + 1, rad, kMatShadow, clipTop, clipBottom);
+        fillRoundedClipped(x, y, w, h, rad, border, clipTop, clipBottom);
+        fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), fill, clipTop, clipBottom);
+        return;
+    }
+    if (shellTheme == ShellTheme::Aero) {
+        if (lift > 0.f) {
+            fillRoundedClipped(x - 1, y + 2, w + 2, h + 2, rad, mixColor(kMatShadow, kMatShadowStrong, lift), clipTop, clipBottom);
+            const uint32_t border = mixColor(kMatOutline, kMatFocusRing, lift);
+            const uint32_t topGlow = mixColor(kPanel, kMatAppBar, lift * 0.85f);
+            const uint32_t botGlow = mixColor(kPanel, kMatPrimaryContainer, lift);
+            fillRoundedClipped(x, y, w, h, rad, border, clipTop, clipBottom);
+            fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), botGlow, clipTop, clipBottom);
+            drawAeroGlassBar(x + 1, y + 1, std::max(0, w - 2), std::max(2, h / 3),
+                             topGlow | 0xff000000u, botGlow | 0xff000000u, clipTop, clipBottom);
+        } else {
+            fillRoundedClipped(x, y + 1, w, h, rad, kMatShadow, clipTop, clipBottom);
+            fillRoundedClipped(x, y, w, h, rad, kLine, clipTop, clipBottom);
+            fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), kPanel, clipTop, clipBottom);
+        }
+        return;
+    }
     if (lift > 0.f && lift < 1.f) {
         const uint32_t clear = kMatShadow & 0x00ffffffu;
         fillRoundedClipped(x - 1, y + 2, w + 2, h + 3, rad + 1, mixColor(clear, kMatShadow, lift), clipTop, clipBottom);
@@ -767,7 +933,12 @@ void drawMaterialCard(int x, int y, int w, int h, int r, bool selected, int clip
 
 void drawMaterialOutlinedRect(int x, int y, int w, int h, int r, uint32_t border, uint32_t fill,
                               int clipTop = 0, int clipBottom = kHeight) {
-    const int rad = std::min(r, 4);
+    const int rad = shellRadius(r);
+    if (rad < 2) {
+        fillRoundedClipped(x, y, w, h, 0, fill, clipTop, clipBottom);
+        drawOutlineClipped(x, y, w, h, 1, border, clipTop, clipBottom);
+        return;
+    }
     fillRoundedClipped(x, y, w, h, rad, border, clipTop, clipBottom);
     fillRoundedClipped(x + 1, y + 1, w - 2, h - 2, std::max(2, rad - 1), fill, clipTop, clipBottom);
 }
@@ -777,7 +948,21 @@ int materialChromeLeft = 0, materialChromeBottom = 0;
 void drawMaterialAppBar(int x, int w, int h, uint32_t shade) {
     materialChromeLeft = std::max(materialChromeLeft, x);
     materialChromeBottom = std::max(materialChromeBottom, h + 3);
+    if (shellTheme == ShellTheme::Aero) {
+        drawAeroGlassBar(x, 0, w, h, kMatAppBar | 0xff000000u, kMatAppBarBottom | 0xff000000u);
+        geSprite(TexState{}, x, h - 1, w, 1, 0, 0, kMatOutline | 0xff000000u);
+        drawMaterialShadowDown(x, h, w);
+        return;
+    }
     geSprite(TexState{}, x, 0, w, h, 0, 0, shade | 0xff000000u);
+    if (shellTheme == ShellTheme::AppleHig) {
+        geSprite(TexState{}, x, h - 1, w, 1, 0, 0, kLine | 0xff000000u);
+        return;
+    }
+    if (shellTheme == ShellTheme::Carbon) {
+        geSprite(TexState{}, x, h - 1, w, 1, 0, 0, color(57, 57, 57) | 0xff000000u);
+        return;
+    }
     drawMaterialShadowDown(x, h, w);
 }
 
@@ -1226,24 +1411,42 @@ void drawTilesHeader(const pspapp::App& app);
 void drawHeader(const pspapp::App& app) {
     static const int iconY[] = {38, 71, 104, 191, 221};
     const bool tile = app.preferences().tileHome();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     const bool navFocus = !tile && app.focusArea() == pspapp::FocusArea::Navigation;
     const int activeNav = app.utilityPage() ? 4 : navFocus ? app.navigationSelection() : app.tab() == pspapp::Tab::Mine ? 2 : 0;
     if (mat) {
         const bool hasTabs = !app.utilityPage() && app.tab() != pspapp::Tab::Mine && app.tab() != pspapp::Tab::Search;
-        // Material Design 2 left navigation drawer/rail on paper surface with right elevation shadow.
-        // M2 navigation rail: surface, divider, the active destination in the primary colour.
-        // Keyboard focus is the circular 12% state layer behind the icon.
-        // The rail runs the full height beside the app bar. There is no drawer, so the app bar
-        // carries no navigation (hamburger) icon.
-        fillRect(0, 0, 42, 258, kPanel);
-        fillRect(42, 0, 1, 258, kLine);
-        if (navFocus) drawDisc(21, iconY[activeNav] + 9, 15, kMatFocus);
+        if (shellTheme == ShellTheme::Aero) {
+            drawAeroGlassBar(0, 0, 42, 258, kMatRailBg | 0xff000000u, kPanelRaised | 0xff000000u);
+            fillRect(42, 0, 1, 258, kMatOutline);
+            drawAeroGlassBar(4, iconY[activeNav] - 3, 34, 25, kMatAppBar | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
+            drawOutlineClipped(4, iconY[activeNav] - 3, 34, 25, 1, navFocus ? kMatFocusRing : kMatOutline, 0, kHeight);
+        } else if (shellTheme == ShellTheme::Carbon) {
+            fillRect(0, 0, 42, 258, kMatRailBg);
+            fillRect(0, 0, 42, 28, kMatAppBar);
+            fillRect(0, 27, 42, 1, color(57, 57, 57));
+            fillRect(16, 9, 10, 10, kPink);
+            fillRect(42, 28, 1, 230, kLine);
+            fillRect(0, iconY[activeNav] - 2, 3, 23, kPink);
+            if (navFocus) {
+                fillRect(4, iconY[activeNav] - 3, 35, 25, kPanelRaised);
+                drawOutlineClipped(4, iconY[activeNav] - 3, 35, 25, 2, kMatFocusRing, 0, kHeight);
+            }
+        } else if (shellTheme == ShellTheme::AppleHig) {
+            fillRect(0, 0, 42, 258, kMatRailBg);
+            fillRect(42, 0, 1, 258, kLine);
+            fillRounded(6, iconY[activeNav] - 3, 30, 25, 6, navFocus ? kPink : kMatPrimaryContainer);
+        } else {
+            fillRect(0, 0, 42, 258, kMatRailBg);
+            fillRect(42, 0, 1, 258, kLine);
+            if (navFocus) drawDisc(21, iconY[activeNav] + 9, 15, kMatFocus);
+        }
         for (int icon = 0; icon < 5; ++icon) {
-            const uint32_t tint = icon == activeNav ? kPink : kTextDim;
+            const uint32_t tint = (shellTheme == ShellTheme::AppleHig && navFocus && icon == activeNav)
+                ? kMatOnPrimary
+                : (icon == activeNav ? kPink : kTextDim);
             drawSidebarIcon(icon, 11, iconY[icon], 19, true, tint);
         }
-        // M2 top app bar to the right of the rail, with the tab bar inside it on the home tabs.
         drawMaterialAppBar(43, kWidth - 43, hasTabs ? 50 : 28, kMatAppBar);
     } else if (!tile) {
         for (int icon = 0; icon < 5; ++icon)
@@ -1296,32 +1499,60 @@ void drawHeader(const pspapp::App& app) {
         if (mat) {
             const bool catFocus = app.focusArea() == pspapp::FocusArea::Categories;
             const bool dark = app.preferences().darkTheme;
-            // M2 tab indicator: slides between tabs over 250 ms on the standard curve.
+            // Tab indicator slides between tabs over 250 ms.
             static float indicatorFrom[2], indicatorTo[2] = {-1.f, 0.f};
             static uint64_t indicatorStartUs = 0;
             int tx = left;
+            int tabXs[4]{}, tabWs[4]{};
             for (int i = 0; i < 4; ++i) {
-                const bool active = static_cast<int>(app.tab()) == i;
-                const int tw = std::max(44, bitmapMeasure(labels[i], 12) + 18);
-                const uint32_t tabInk = active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim;
-                // M2 tabs: 2px indicator; focus adds the on-app-bar state layer behind the tab.
-                if (active && catFocus) geSprite(TexState{}, tx, 29, tw, 21, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
-                drawText(tx, 32, 0.5f, tabInk, labels[i], tw, true);
-                if (active && (indicatorTo[0] != tx || indicatorTo[1] != tw)) {
-                    const float e = mdStandard(motionProgress(indicatorStartUs, 250));
-                    const bool first = indicatorTo[0] < 0.f;
-                    indicatorFrom[0] = first ? tx : indicatorFrom[0] + (indicatorTo[0] - indicatorFrom[0]) * e;
-                    indicatorFrom[1] = first ? tw : indicatorFrom[1] + (indicatorTo[1] - indicatorFrom[1]) * e;
-                    indicatorTo[0] = static_cast<float>(tx);
-                    indicatorTo[1] = static_cast<float>(tw);
-                    indicatorStartUs = first ? 0 : motionNowUs();
-                }
-                tx += tw + 8;
+                tabXs[i] = tx;
+                tabWs[i] = std::max(44, bitmapMeasure(labels[i], 12) + 18);
+                tx += tabWs[i] + (shellTheme == ShellTheme::AppleHig ? 4 : 8);
+            }
+            const int activeTab = std::max(0, std::min(3, static_cast<int>(app.tab())));
+            if (indicatorTo[0] != tabXs[activeTab] || indicatorTo[1] != tabWs[activeTab]) {
+                const float e = mdStandard(motionProgress(indicatorStartUs, 250));
+                const bool first = indicatorTo[0] < 0.f;
+                indicatorFrom[0] = first ? tabXs[activeTab] : indicatorFrom[0] + (tabXs[activeTab] - indicatorFrom[0]) * e;
+                indicatorFrom[1] = first ? tabWs[activeTab] : indicatorFrom[1] + (tabWs[activeTab] - indicatorFrom[1]) * e;
+                indicatorTo[0] = static_cast<float>(tabXs[activeTab]);
+                indicatorTo[1] = static_cast<float>(tabWs[activeTab]);
+                indicatorStartUs = first ? 0 : motionNowUs();
             }
             const float e = mdStandard(motionProgress(indicatorStartUs, 250));
             const int ix = static_cast<int>(indicatorFrom[0] + (indicatorTo[0] - indicatorFrom[0]) * e + 0.5f);
             const int iw = static_cast<int>(indicatorFrom[1] + (indicatorTo[1] - indicatorFrom[1]) * e + 0.5f);
-            fillRect(ix, 48, iw, 2, dark ? kPink : kMatOnAppBar);
+            if (shellTheme == ShellTheme::AppleHig) {
+                // iOS/macOS segmented control track + sliding elevated capsule thumb.
+                const int trackW = (tabXs[3] + tabWs[3]) - left + 4;
+                fillRounded(left - 2, 27, trackW, 20, 6, kPanelRaised);
+                fillRounded(ix, 29, iw, 16, 5, catFocus ? kPink : kMatFocusTabFill);
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t ink = (i == activeTab && catFocus) ? kMatOnPrimary
+                                       : (i == activeTab) ? kText : kTextDim;
+                    drawText(tabXs[i], 30, 0.5f, ink, labels[i], tabWs[i], true);
+                }
+            } else if (shellTheme == ShellTheme::Aero) {
+                fillRounded(ix, 28, iw, 19, 3, kMatFocusRing);
+                drawAeroGlassBar(ix + 1, 29, std::max(0, iw - 2), 17, kPanel | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
+                for (int i = 0; i < 4; ++i) {
+                    const bool active = i == activeTab;
+                    drawText(tabXs[i], 31, 0.5f, active ? kMatOnPrimaryContainer : kMatAppBarDim, labels[i], tabWs[i], true);
+                }
+            } else {
+                for (int i = 0; i < 4; ++i) {
+                    const bool active = i == activeTab;
+                    const uint32_t tabInk = shellTheme == ShellTheme::Carbon
+                        ? (active ? kMatOnAppBar : kMatAppBarDim)
+                        : (active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim);
+                    if (active && catFocus)
+                        geSprite(TexState{}, tabXs[i], 29, tabWs[i], 21, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
+                    drawText(tabXs[i], 32, 0.5f, tabInk, labels[i], tabWs[i], true);
+                }
+                const int barH = shellTheme == ShellTheme::Carbon ? 3 : 2;
+                const uint32_t barColor = shellTheme == ShellTheme::Carbon ? kPink : (dark ? kPink : kMatOnAppBar);
+                fillRect(ix, 50 - barH, iw, barH, barColor);
+            }
         } else {
             for (int i = 0; i < 4; ++i) {
                 drawText(39 + i * 56, 30, 0.5f, static_cast<int>(app.tab()) == i ? kPink : kTextDim,
@@ -1489,7 +1720,7 @@ void drawFooter(const pspapp::App& app) {
         int width = total ? static_cast<int>(static_cast<uint64_t>(now) * 460 / total) : 100;
         if (width > 460) width = 460;
         if (!total) width = static_cast<int>((sceKernelGetSystemTimeLow() / 12000) % 460);
-        if (app.preferences().material()) fillRounded(10, 255, std::max(width, 4), 3, 2, kPink);
+        if (app.preferences().shellLayout()) fillRounded(10, 255, std::max(width, 4), 3, shellRadius(2), kPink);
         else fillRect(10, 256, width, 2, kPink);
     }
 }
@@ -2397,7 +2628,7 @@ void drawBrowseVideosMetro(const pspapp::App& app) {
 enum class CommentStyle { Classic, Tiles, Metro, Material };
 
 CommentStyle commentStyle(const pspapp::App& app) {
-    return app.preferences().material() ? CommentStyle::Material
+    return app.preferences().shellLayout() ? CommentStyle::Material
          : app.preferences().metro() ? CommentStyle::Metro
          : app.preferences().tileHome() ? CommentStyle::Tiles : CommentStyle::Classic;
 }
@@ -2662,7 +2893,7 @@ void drawCommentMenu(const pspapp::App& app, CommentStyle style, const CommentVi
     const int cardX = 40, cardY = 60, cardW = 400, cardH = 132;
     const bool mat = style == CommentStyle::Material;
     if (mat) {
-        fillRounded(cardX + 2, cardY + 4, cardW, cardH, 4, kMatShadowStrong);
+        fillRounded(cardX + 2, cardY + 4, cardW, cardH, shellRadius(4), kMatShadowStrong);
         drawMaterialOutlinedRect(cardX, cardY, cardW, cardH, 4, kLine, kPanel);
         drawDisc(cardX + 27, cardY + 27, 15, avatarShade(view.author));
     } else {
@@ -2699,8 +2930,10 @@ void drawCommentMenu(const pspapp::App& app, CommentStyle style, const CommentVi
         }
         const bool selected = i == app.commentMenuIndex();
         if (mat) {
-            if (selected) fillRounded(x, tileY + 2, tileW, tileH, 4, kMatShadowStrong);
-            fillRounded(x, tileY, tileW, tileH, 4, selected ? kPink : kPanelRaised);
+            if (selected) fillRounded(x, tileY + 2, tileW, tileH, shellRadius(4), kMatShadowStrong);
+            fillRounded(x, tileY, tileW, tileH, shellRadius(4), selected ? kPink : kPanelRaised);
+            if (shellTheme == ShellTheme::Carbon && selected)
+                drawOutlineClipped(x, tileY, tileW, tileH, 2, kMatFocusRing, 0, kHeight);
             const uint32_t ink = selected ? kMatOnPrimary : kText;
             drawLineIcon(icon, x + (tileW - 26) / 2, tileY + 8, 26, ink);
             drawText(x + 2, tileY + 40, 0.5f, ink, label, tileW - 4, true);
@@ -2887,7 +3120,7 @@ void drawEmpty(const std::string& title, const std::string& subtitle) {
 
 void drawCardGrid(const pspapp::App& app) {
     const auto& cards = app.cards();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     if (cards.empty()) {
         if (mat) drawMaterialCard(64, 96, 394, 88, 10, false);
         if (app.tab() == pspapp::Tab::Search) {
@@ -2925,7 +3158,8 @@ void drawCardGrid(const pspapp::App& app) {
             if (cards[index].duration > 0 && y + 90 >= clipTop && y + 104 <= clipBottom) {
                 const std::string duration = formatDuration(cards[index].duration);
                 const int badgeWidth = static_cast<int>(duration.size()) * 6 + 8;
-                fillRoundedClipped(x + 195 - badgeWidth, y + 91, badgeWidth, 14, 3, color(0, 0, 0, 195), clipTop, clipBottom);
+                fillRoundedClipped(x + 195 - badgeWidth, y + 91, badgeWidth, 14, shellRadius(3),
+                                   color(0, 0, 0, 195), clipTop, clipBottom);
                 drawText(x + 195 - badgeWidth + 4, y + 91, 0.42f, color(255, 255, 255), duration, badgeWidth - 5,
                          false, clipTop, clipBottom);
             }
@@ -3440,17 +3674,24 @@ void drawDetailMaterial(const pspapp::App& app) {
     drawWrapped(156, 37, 0.9f, kText, detail.card.title, 304, 2, 19);
     const std::string upLabel = "UP " + detail.card.author;
     const int upW = std::min(220, bitmapMeasure(upLabel, 12) + 12);
-    // M2 chip: fully rounded, on-surface 12% fill.
-    fillRounded(156, 77, upW, 17, 8, kMatFocus);
+    fillRounded(156, 77, upW, 17, shellTheme == ShellTheme::Carbon ? 0 : shellTheme == ShellTheme::Aero ? 3 : 8, kMatFocus);
     drawText(162, 80, 0.5f, kText, upLabel, upW - 12);
     const std::string stats = formatCount(detail.card.views) + " 播放  ·  " + formatCount(detail.danmaku) + " 弹幕";
     drawText(156, 97, 0.5f, kTextDim, stats, 304);
 
-    // Material Design 2 action row: Contained Raised primary button (4dp + shadow) + Outlined buttons.
+    // Action row: raised/pill/glossy/sharp primary button + outlined/secondary actions.
     const std::string playText = std::string(app.preferences().confirmButton()) + (app.detailStartMs() > 0 ? " 继续" : " 播放");
     const int playW = std::max(72, bitmapMeasure(playText, 12) + 20);
-    fillRounded(12, 124, playW, 21, 4, kMatShadowStrong);
-    fillRounded(12, 122, playW, 21, 4, kPink);
+    const int btnR = shellRadius(4);
+    if (shellTheme == ShellTheme::Material || shellTheme == ShellTheme::Aero)
+        fillRounded(12, 124, playW, 21, btnR, kMatShadowStrong);
+    fillRounded(12, 122, playW, 21, btnR, kPink);
+    if (shellTheme == ShellTheme::Aero) {
+        geSprite(TexState{}, 13, 123, playW - 2, 10, 0, 0, color(255, 255, 255, 58));
+        drawOutlineClipped(12, 122, playW, 21, 1, kMatFocusRing, 0, kHeight);
+    } else if (shellTheme == ShellTheme::Carbon) {
+        drawOutlineClipped(12, 122, playW, 21, 1, kMatFocusRing, 0, kHeight);
+    }
     drawText(12, 126, 0.5f, kMatOnPrimary, playText, playW, true);
 
     const int commentX = 12 + playW + 8;
@@ -3487,7 +3728,17 @@ void drawDetailMaterial(const pspapp::App& app) {
             const int y = 194 + static_cast<int>(row) * 26;
             const bool selected = index == app.detailPart();
             if (selected) {
-                fillRect(13, y - 2, 454, 22, kMatPrimaryContainer);
+                if (shellTheme == ShellTheme::Carbon) {
+                    fillRect(13, y - 2, 454, 22, kPanelRaised);
+                    drawOutlineClipped(13, y - 2, 454, 22, 2, kMatFocusRing, 0, kHeight);
+                } else if (shellTheme == ShellTheme::Aero) {
+                    drawAeroGlassBar(14, y - 2, 452, 22, kMatAppBar | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
+                    drawOutlineClipped(14, y - 2, 452, 22, 1, kMatFocusRing, 0, kHeight);
+                } else if (shellTheme == ShellTheme::AppleHig) {
+                    fillRounded(16, y - 2, 448, 22, 6, kMatPrimaryContainer);
+                } else {
+                    fillRect(13, y - 2, 454, 22, kMatPrimaryContainer);
+                }
             }
             drawText(28, y, 0.7f, selected ? kMatOnPrimaryContainer : kText,
                      "P" + std::to_string(index + 1) + "  " + detail.pages[index].title, 370);
@@ -3501,7 +3752,7 @@ void drawDetailMaterial(const pspapp::App& app) {
 
 void drawMine(const pspapp::App& app) {
     const auto &auth = app.auth();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     const bool selected = app.selection() == 0 && app.focusArea() == pspapp::FocusArea::Content;
@@ -3571,7 +3822,7 @@ void drawMine(const pspapp::App& app) {
 void drawLogin(const pspapp::App &app) {
     using pspapp::AuthState;
     const auto &auth = app.auth();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     if (mat) {
         drawMaterialAppBar(0, kWidth, 32, kMatAppBar);
         drawText(20, 7, 0.83f, kMatOnAppBar, "账号登录", 440);
@@ -3619,7 +3870,7 @@ void drawLogin(const pspapp::App &app) {
 void drawSearch(const pspapp::App& app) {
     using pspapp::SearchView;
     const bool contentFocus = app.focusArea() == pspapp::FocusArea::Content;
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     auto mark = [&](size_t index, int y, int height) {
@@ -3662,7 +3913,9 @@ void drawSearch(const pspapp::App& app) {
                      "搜索视频 · 按 " + std::string(app.preferences().confirmButton()) + " 输入关键词", span - 44);
 
             const bool selHist = contentFocus && app.selection() == 1;
-            fillRounded(left, 66, span, 23, 4, selHist ? kMatPrimaryContainer : kPanelRaised);
+            fillRounded(left, 66, span, 23, shellRadius(4), selHist ? kMatPrimaryContainer : kPanelRaised);
+            if (shellTheme == ShellTheme::Carbon && selHist)
+                drawOutlineClipped(left, 66, span, 23, 2, kMatFocusRing, 0, kHeight);
             drawText(left + 10, 71, 0.5f, selHist ? kMatOnPrimaryContainer : kTextDim, "历史", 44);
             drawText(left + 58, 70, 0.7f, selHist ? kMatOnPrimaryContainer : kText,
                      preview.empty() ? "暂无记录 · " + std::string(app.preferences().confirmButton()) + " 查看" : preview,
@@ -3752,11 +4005,12 @@ void drawSearch(const pspapp::App& app) {
 void drawUtility(const pspapp::App& app) {
     using pspapp::Screen;
     const auto locale = app.preferences().locale;
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     if (app.screen() == Screen::Settings) {
-        drawText(left, mat ? 33 : 31, 0.5f, mat ? kPink : kTextDim, pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
+        drawText(left, mat ? 33 : 31, 0.5f, mat ? kMatHeaderSubtext : kTextDim,
+                 pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
         drawText(left + span - 85, mat ? 33 : 31, 0.5f, kTextDim,
                  std::to_string(app.settingSelection() + 1) + " / " +
                      std::to_string(static_cast<size_t>(pspapp::SettingItem::Count)), 85);
@@ -3780,7 +4034,10 @@ void drawUtility(const pspapp::App& app) {
             app.activeMeBackend() != static_cast<int>(preferences.meBackend);
         const std::string values[] = {pspapp::text(preferences.darkTheme ? pspapp::TextId::value_dark
                                                                          : pspapp::TextId::value_light, locale),
-            pspapp::text(preferences.material() ? pspapp::TextId::value_home_material
+            pspapp::text(preferences.appleHig() ? pspapp::TextId::value_home_apple_hig
+                         : preferences.aero() ? pspapp::TextId::value_home_aero
+                         : preferences.carbon() ? pspapp::TextId::value_home_carbon
+                         : preferences.material() ? pspapp::TextId::value_home_material
                          : preferences.metro() ? pspapp::TextId::value_home_metro
                          : preferences.tileHome() ? pspapp::TextId::value_home_tiles
                                                   : pspapp::TextId::value_home_classic, locale),
@@ -3808,14 +4065,33 @@ void drawUtility(const pspapp::App& app) {
             pspapp::text(pspapp::TextId::value_view, locale),
             pspapp::text(pspapp::TextId::value_check, locale),
             pspapp::text(pspapp::TextId::value_view, locale)};
-        if (mat) fillRect(43, 47, 437, 205, kPanel);
+        if (mat) {
+            if (shellTheme == ShellTheme::AppleHig)
+                fillRounded(48, 47, 426, 203, 8, kPanel);
+            else
+                fillRect(43, 47, 437, 205, kPanel);
+        }
         const size_t end = std::min(static_cast<size_t>(pspapp::SettingItem::Count),
                                     app.settingsScroll() + pspapp::settingsVisibleRows);
         for (size_t i = app.settingsScroll(); i < end; ++i) {
             const int y = 49 + static_cast<int>(i - app.settingsScroll()) * 18;
             const bool selected = app.settingSelection() == i;
             if (mat) {
-                if (selected) {
+                if (shellTheme == ShellTheme::Carbon) {
+                    fillRect(43, y + 16, 437, 1, kLine);
+                    if (selected) {
+                        fillRect(43, y - 1, 437, 18, kPanelRaised);
+                        drawOutlineClipped(43, y - 1, 437, 18, 2, kMatFocusRing, 0, kHeight);
+                    }
+                } else if (shellTheme == ShellTheme::Aero) {
+                    if (selected) {
+                        drawAeroGlassBar(44, y - 1, 435, 18, kMatAppBar | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
+                        drawOutlineClipped(44, y - 1, 435, 18, 1, kMatFocusRing, 0, kHeight);
+                    }
+                } else if (shellTheme == ShellTheme::AppleHig) {
+                    if (i + 1 < end) fillRect(58, y + 16, 408, 1, kLine);
+                    if (selected) fillRounded(50, y - 1, 422, 18, 5, kMatPrimaryContainer);
+                } else if (selected) {
                     fillRect(43, y - 1, 437, 18, kMatPrimaryContainer);
                 }
                 drawText(56, y, 0.7f, kText, pspapp::text(labels[i], locale), 240);
@@ -3975,7 +4251,7 @@ const std::vector<std::string>& licenseLines(const pspapp::App& app) {
     static int cachedSize = 0;
     static int cachedWidth = 0;
     static std::vector<std::string> lines;
-    const int width = app.preferences().material() ? 414 : 428;
+    const int width = app.preferences().shellLayout() ? 414 : 428;
     if (cachedText != app.licenseText() || cachedSize != app.preferences().bodySize || cachedWidth != width) {
         cachedText = app.licenseText();
         cachedSize = app.preferences().bodySize;
@@ -3986,7 +4262,7 @@ const std::vector<std::string>& licenseLines(const pspapp::App& app) {
 }
 
 void drawLicenseText(const pspapp::App& app) {
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::settingsLicenses[app.licenseSelection()].title, span);
@@ -4008,11 +4284,11 @@ void drawPgcFilterOverlay(const pspapp::App& app) {
     const std::string activeType = types[static_cast<size_t>(tabIdx)].id;
     const std::string activeName = types[static_cast<size_t>(tabIdx)].name;
     const uint32_t white = color(255, 255, 255);
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
 
     blendRect(0, 0, kWidth, 254, kBlack, 155);
     if (mat) {
-        fillRounded(10, 9, 464, 244, 4, kMatShadowStrong);
+        fillRounded(10, 9, 464, 244, shellRadius(4), kMatShadowStrong);
         drawMaterialOutlinedRect(8, 6, 464, 244, 4, kLine, kPanel);
         fillRect(9, 7, 462, 30, kMatAppBar);
         drawMaterialShadowDown(9, 37, 462);
@@ -4165,11 +4441,16 @@ void drawPgcPosters(const pspapp::App& app) {
 #endif
     const bool followed = page.request.kind == pspapp::BrowseKind::FollowBangumi ||
                           page.request.kind == pspapp::BrowseKind::FollowCinema;
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
 
     // Header bar
     if (mat) drawMaterialAppBar(0, kWidth, 31, kMatAppBar);
 #if BILI_EXTENDED_FEATURES
+    const bool matLight = shellTheme == ShellTheme::Material && !app.preferences().darkTheme;
+    const uint32_t appChipBg = matLight ? color(173, 20, 87)
+        : (shellTheme == ShellTheme::Material ? kMatPrimaryContainer : kPanelRaised);
+    const uint32_t appChipFg = matLight ? kMatOnAppBar
+        : (shellTheme == ShellTheme::Material ? kMatOnPrimaryContainer : kText);
     if (isIndex) {
         const auto labels = app.pgcActiveLabels();
         int cx = 12;
@@ -4180,8 +4461,8 @@ void drawPgcPosters(const pspapp::App& app) {
                 const int mw = bitmapMeasure(more, 12) + 10;
                 if (cx + mw <= 398) {
                     if (mat) {
-                        fillRounded(cx, 6, mw, 19, 4, app.preferences().darkTheme ? kPanelRaised : color(173, 20, 87));
-                        drawText(cx, 9, 0.5f, kMatOnAppBar, more, mw, true);
+                        fillRounded(cx, 6, mw, 19, shellRadius(4), appChipBg);
+                        drawText(cx, 9, 0.5f, appChipFg, more, mw, true);
                     } else {
                         blendRect(cx, 6, mw, 20, kPink, 32);
                         drawText(cx, 10, 0.5f, kPink, more, mw, true);
@@ -4190,14 +4471,9 @@ void drawPgcPosters(const pspapp::App& app) {
                 break;
             }
             if (mat) {
-                const bool dark = app.preferences().darkTheme;
-                const uint32_t chipBg = i == 0
-                    ? (dark ? kPink : color(255, 255, 255))
-                    : (dark ? kMatPrimaryContainer : color(173, 20, 87));
-                const uint32_t chipFg = i == 0
-                    ? (dark ? kMatOnPrimary : kPink)
-                    : (dark ? kMatOnPrimaryContainer : kMatOnAppBar);
-                fillRounded(cx, 6, cw, 19, 4, chipBg);
+                const uint32_t chipBg = i == 0 ? (matLight ? color(255, 255, 255) : kPink) : appChipBg;
+                const uint32_t chipFg = i == 0 ? (matLight ? kPink : kMatOnPrimary) : appChipFg;
+                fillRounded(cx, 6, cw, 19, shellRadius(4), chipBg);
                 drawText(cx, 9, 0.5f, chipFg, labels[i], cw, true);
             } else if (i == 0) {
                 fillRect(cx, 6, cw, 20, kPink);
@@ -4209,9 +4485,8 @@ void drawPgcPosters(const pspapp::App& app) {
             cx += cw + 6;
         }
         if (mat) {
-            const bool dark = app.preferences().darkTheme;
-            fillRounded(404, 6, 64, 19, 4, dark ? kMatPrimaryContainer : color(173, 20, 87));
-            drawText(404, 9, 0.5f, dark ? kMatOnPrimaryContainer : kMatOnAppBar, BTN_SQUARE " 筛选", 64, true);
+            fillRounded(404, 6, 64, 19, shellRadius(4), appChipBg);
+            drawText(404, 9, 0.5f, appChipFg, BTN_SQUARE " 筛选", 64, true);
         } else {
             blendRect(404, 6, 64, 20, kPink, 36);
             drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
@@ -4220,9 +4495,8 @@ void drawPgcPosters(const pspapp::App& app) {
         drawText(12, mat ? 6 : 7, 0.9f, mat ? kMatOnAppBar : kPink, page.title, 360);
         if (isTabFeed) {
             if (mat) {
-                const bool dark = app.preferences().darkTheme;
-                fillRounded(404, 6, 64, 19, 4, dark ? kMatPrimaryContainer : color(173, 20, 87));
-                drawText(404, 9, 0.5f, dark ? kMatOnPrimaryContainer : kMatOnAppBar, BTN_SQUARE " 筛选", 64, true);
+                fillRounded(404, 6, 64, 19, shellRadius(4), appChipBg);
+                drawText(404, 9, 0.5f, appChipFg, BTN_SQUARE " 筛选", 64, true);
             } else {
                 blendRect(404, 6, 64, 20, kPink, 36);
                 drawText(404, 10, 0.5f, kPink, BTN_SQUARE " 筛选", 64, true);
@@ -4331,7 +4605,7 @@ void drawPgcPosters(const pspapp::App& app) {
 
 void drawPgcEpisodes(const pspapp::App& app) {
     const auto& page = app.browsePage();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     std::vector<size_t> episodes;
     for (size_t i = 0; i < page.items.size(); ++i)
         if (page.items[i].next.kind == pspapp::BrowseKind::Episode) episodes.push_back(i);
@@ -4341,13 +4615,13 @@ void drawPgcEpisodes(const pspapp::App& app) {
     if (mat) {
         drawMaterialAppBar(0, kWidth, 44, kMatAppBar);
         drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 370);
-        const bool dark = app.preferences().darkTheme;
-        fillRounded(404, 6, 64, 19, 4, page.followed
-            ? (dark ? kMatPrimaryContainer : color(173, 20, 87))
-            : (dark ? kPink : color(255, 255, 255)));
+        const bool matLight = shellTheme == ShellTheme::Material && !app.preferences().darkTheme;
+        fillRounded(404, 6, 64, 19, shellRadius(4), page.followed
+            ? (matLight ? color(173, 20, 87) : (shellTheme == ShellTheme::Material ? kMatPrimaryContainer : kPanelRaised))
+            : (matLight ? color(255, 255, 255) : kPink));
         drawText(404, 9, 0.5f, page.followed
-            ? (dark ? kMatOnPrimaryContainer : kMatOnAppBar)
-            : (dark ? kMatOnPrimary : kPink),
+            ? (matLight ? kMatOnAppBar : (shellTheme == ShellTheme::Material ? kMatOnPrimaryContainer : kText))
+            : (matLight ? kPink : kMatOnPrimary),
             page.followed ? "已追番" : "+ 追番", 64, true);
         drawText(12, 26, 0.5f, kMatAppBarDim, page.subtitle.empty()
             ? "共" + std::to_string(totalEpisodes) + "集" : page.subtitle, 456);
@@ -4405,7 +4679,7 @@ void drawBrowse(const pspapp::App& app) {
     if (app.commentPage()) { drawCommentList(app); return; }
     const auto& page = app.browsePage();
     if (pspapp::isPgcPosterPage(page.request.kind)) { drawPgcPosters(app); return; }
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     if (!app.browseError() && !page.items.empty()) {
         if (page.request.kind == pspapp::BrowseKind::Season) { drawPgcEpisodes(app); return; }
         if (pspapp::isVideoListPage(page)) {
@@ -4604,10 +4878,10 @@ void ui_dialog_present() {
 void drawUpdateNotice(const pspapp::App& app) {
     const auto locale = app.preferences().locale;
     const bool failed = app.noticeFailed();
-    const bool mat = app.preferences().material();
+    const bool mat = app.preferences().shellLayout();
     fillRect(0, 0, kWidth, kHeight, color(0, 0, 0, 150));
     if (mat) {
-        fillRounded(26, 28, 432, 224, 4, kMatShadowStrong);
+        fillRounded(26, 28, 432, 224, shellRadius(4), kMatShadowStrong);
         drawMaterialOutlinedRect(24, 24, 432, 224, 4, kLine, kPanel);
     } else {
         fillRect(24, 24, 432, 224, kPanel);
@@ -4672,7 +4946,7 @@ void ui_render(const pspapp::App& app) {
     } else if (app.screen() == pspapp::Screen::Login) {
         drawLogin(app);
     } else if (app.screen() == pspapp::Screen::Detail) {
-        if (app.preferences().material()) drawDetailMaterial(app);
+        if (app.preferences().shellLayout()) drawDetailMaterial(app);
         else if (tile) drawDetailTiles(app);
         else drawDetail(app);
     } else if (app.screen() == pspapp::Screen::Comments) {

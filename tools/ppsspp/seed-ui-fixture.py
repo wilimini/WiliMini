@@ -5,7 +5,7 @@ Writes a cached home feed, generated cover images, local history and watch-later
 entries, and optionally settings.json, so UI screens can be inspected in
 PPSSPP without an account or network access. The data is synthetic.
 
-Usage: seed-ui-fixture.py MEMSTICK_DIR [--tiles | --metro | --material] [--dark] [--many]
+Usage: seed-ui-fixture.py MEMSTICK_DIR [--tiles | --metro | --material | --apple-hig | --aero | --carbon] [--dark] [--many]
 
 --many writes 30 history entries so long lists and restored scroll positions can be checked.
 """
@@ -59,7 +59,10 @@ def main():
     (root / "later.json").write_text(json.dumps([dict(local[0], bvid=items[5]["bvid"], title=items[5]["title"])]))
     settings = {"version": 1, "dark_theme": "--dark" in sys.argv, "body_size": 14, "show_covers": True,
                 "slow_repeat": False,
-                "home_style": "material" if "--material" in sys.argv
+                "home_style": "carbon" if "--carbon" in sys.argv
+                else "aero" if "--aero" in sys.argv
+                else "apple_hig" if "--apple-hig" in sys.argv
+                else "material" if "--material" in sys.argv
                 else "metro" if "--metro" in sys.argv
                 else "tiles" if "--tiles" in sys.argv else "classic"}
     (root / "settings.json").write_text(json.dumps(settings))
