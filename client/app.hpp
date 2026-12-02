@@ -77,7 +77,7 @@ public:
     void tileFinishLaunch();
     bool tileLive(TileId tile, std::string& big, std::string& small) const;
     std::string tileSubtitle(TileId tile) const;
-    void changeSetting();
+    void changeSetting(int direction = 1);
     void updateStorage();
     bool utilityPage() const { return screen() >= Screen::Settings && screen() <= Screen::Update; }
     const Preferences& preferences() const { return preferences_; }

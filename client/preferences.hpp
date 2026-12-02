@@ -82,6 +82,9 @@ struct Preferences {
     }
 };
 
+// Steps a toggle/cycle setting in `direction` (-1 left/previous, +1 right/next).
+// Returns false if the item does not cycle (e.g. action rows or locked 2-frame buffer).
+bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction = 1);
 // Missing files use defaults; malformed files are reported without overwriting them.
 bool loadPreferences(const char* path, Preferences& preferences);
 bool savePreferences(const char* path, const Preferences& preferences);

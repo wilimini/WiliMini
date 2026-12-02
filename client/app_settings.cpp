@@ -62,58 +62,25 @@ void App::openSettings() {
                          {{"confirm", preferences_.confirmButton()}});
 }
 
-void App::changeSetting() {
-    if (screen() != Screen::Settings || navigation_.get<SettingsRoute>().selection >=
-            static_cast<size_t>(SettingItem::Wifi)) return;
-    if (defaultPlaybackBufferFrames() == 2 &&
-        navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::PlaybackBufferFrames)) return;
+void App::changeSetting(int direction) {
+    const size_t raw = navigation_.get<SettingsRoute>().selection;
+    if (screen() != Screen::Settings || raw >= static_cast<size_t>(SettingItem::Wifi)) return;
+    const auto item = static_cast<SettingItem>(raw);
     Preferences next = preferences_;
-    switch (static_cast<SettingItem>(navigation_.get<SettingsRoute>().selection)) {
-        case SettingItem::DarkTheme: next.darkTheme = !next.darkTheme; break;
-        case SettingItem::HomeStyle:
-            next.homeStyle = next.homeStyle == HomeStyle::Classic ? HomeStyle::Tiles
-                           : next.homeStyle == HomeStyle::Tiles ? HomeStyle::Metro
-                           : next.homeStyle == HomeStyle::Metro ? HomeStyle::Material
-                                                                : HomeStyle::Classic;
-            break;
-        case SettingItem::BodySize: next.bodySize = next.bodySize == 14 ? 16 : 14; break;
-        case SettingItem::ShowCovers: next.showCovers = !next.showCovers; break;
-        case SettingItem::SlowRepeat: next.slowRepeat = !next.slowRepeat; break;
-        case SettingItem::PlaybackBufferFrames: next.playbackBufferFrames = next.playbackBufferFrames == 2 ? 4 :
-                    next.playbackBufferFrames == 4 ? 8 : 2; break;
-        case SettingItem::MeBackend:
-            next.meBackend = next.meBackend == MeBackend::Mist ? MeBackend::CustomCore : MeBackend::Mist;
-            break;
-        case SettingItem::InputMethod:
-            next.inputMethod = next.inputMethod == InputMethod::Pinyin ? InputMethod::System : InputMethod::Pinyin;
-            break;
-        case SettingItem::LogLevel:
-            next.logLevel = next.logLevel == LogVerbosity::Error ? LogVerbosity::Warn
-                          : next.logLevel == LogVerbosity::Warn ? LogVerbosity::Info
-                          : next.logLevel == LogVerbosity::Info ? LogVerbosity::Debug : LogVerbosity::Error;
-            break;
-        case SettingItem::LogFiles: next.saveLogFiles = !next.saveLogFiles; break;
-        case SettingItem::ConfirmWithCircle: next.confirmWithCircle = !next.confirmWithCircle; break;
-        case SettingItem::Language:
-            next.locale = next.locale == Locale::ZhHans ? Locale::EnUs : Locale::ZhHans;
-            break;
-        default: return;
-    }
+    if (!stepSettingPreference(next, item, direction)) return;
     if (!savePreferences(CLIENT_PATH("/settings.json"), next)) {
         status_ = text(TextId::settings_save_failed, preferences_.locale);
         return;
     }
     preferences_ = next;
-    const auto changed = static_cast<SettingItem>(navigation_.get<SettingsRoute>().selection);
-    if (changed == SettingItem::HomeStyle) {
+    if (item == SettingItem::HomeStyle) {
         // Settings sits above the root, so the hub shows once this page is popped.
         hubOpen_ = preferences_.tileHome();
         hubSelection_ = 0;
     }
-    if (changed == SettingItem::LogLevel || changed == SettingItem::LogFiles) applyLogPreferences(preferences_);
-    const auto selected = static_cast<SettingItem>(navigation_.get<SettingsRoute>().selection);
-    status_ = selected == SettingItem::PlaybackBufferFrames ? text(TextId::settings_saved_buffer, preferences_.locale)
-            : selected == SettingItem::MeBackend && activeMeBackend_ != static_cast<int>(preferences_.meBackend)
+    if (item == SettingItem::LogLevel || item == SettingItem::LogFiles) applyLogPreferences(preferences_);
+    status_ = item == SettingItem::PlaybackBufferFrames ? text(TextId::settings_saved_buffer, preferences_.locale)
+            : item == SettingItem::MeBackend && activeMeBackend_ != static_cast<int>(preferences_.meBackend)
                 ? text(TextId::settings_saved_me_backend, preferences_.locale)
             : text(TextId::settings_saved, preferences_.locale);
 }

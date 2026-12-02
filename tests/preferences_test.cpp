@@ -149,6 +149,36 @@ int main(int argc, char** argv) {
     }
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"music_repeat":9})";
     assert(pspapp::loadPreferences(path, value) && value.musicRepeat == 0);
+    // Bidirectional stepping moves forward and backward across multi-value settings.
+    value = pspapp::Preferences{};
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, 1) &&
+           value.homeStyle == pspapp::HomeStyle::Tiles);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, 1) &&
+           value.homeStyle == pspapp::HomeStyle::Metro);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Tiles);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Classic);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::HomeStyle, -1) &&
+           value.homeStyle == pspapp::HomeStyle::Material);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, -1) &&
+           value.logLevel == pspapp::LogVerbosity::Warn);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, -1) &&
+           value.logLevel == pspapp::LogVerbosity::Error);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, -1) &&
+           value.logLevel == pspapp::LogVerbosity::Debug);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, 1) &&
+           value.logLevel == pspapp::LogVerbosity::Error);
+    if (defaultFrames == 2) {
+        assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1));
+    } else {
+        value.playbackBufferFrames = 2;
+        assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, -1) &&
+               value.playbackBufferFrames == 8);
+        assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1) &&
+               value.playbackBufferFrames == 2);
+    }
+    assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::Wifi, 1));
     std::remove(path);
     std::puts("Preference migration, round trips, invalid buffers and log settings: passed");
 }

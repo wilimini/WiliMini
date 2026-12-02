@@ -41,7 +41,68 @@ bool validLogChannels(const std::string& spec) {
             return false;
     return true;
 }
+
+template <typename T, std::size_t N>
+T cycleOption(const T (&options)[N], T current, int direction) {
+    const int count = static_cast<int>(N);
+    const int step = direction < 0 ? -1 : 1;
+    int index = 0;
+    for (int i = 0; i < count; ++i) {
+        if (options[i] == current) {
+            index = i;
+            break;
+        }
+    }
+    return options[(index + step + count) % count];
+}
 } // namespace
+
+bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction) {
+    if (defaultPlaybackBufferFrames() == 2 && item == SettingItem::PlaybackBufferFrames) return false;
+    switch (item) {
+        case SettingItem::DarkTheme: preferences.darkTheme = !preferences.darkTheme; return true;
+        case SettingItem::HomeStyle: {
+            static constexpr HomeStyle kStyles[] = {
+                HomeStyle::Classic, HomeStyle::Tiles, HomeStyle::Metro, HomeStyle::Material};
+            preferences.homeStyle = cycleOption(kStyles, preferences.homeStyle, direction);
+            return true;
+        }
+        case SettingItem::BodySize:
+            preferences.bodySize = preferences.bodySize == 14 ? 16 : 14;
+            return true;
+        case SettingItem::ShowCovers: preferences.showCovers = !preferences.showCovers; return true;
+        case SettingItem::SlowRepeat: preferences.slowRepeat = !preferences.slowRepeat; return true;
+        case SettingItem::PlaybackBufferFrames: {
+            static constexpr int kBuffers[] = {2, 4, 8};
+            preferences.playbackBufferFrames =
+                cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
+            return true;
+        }
+        case SettingItem::MeBackend:
+            preferences.meBackend = preferences.meBackend == MeBackend::Mist
+                                      ? MeBackend::CustomCore : MeBackend::Mist;
+            return true;
+        case SettingItem::InputMethod:
+            preferences.inputMethod = preferences.inputMethod == InputMethod::Pinyin
+                                        ? InputMethod::System : InputMethod::Pinyin;
+            return true;
+        case SettingItem::LogLevel: {
+            static constexpr LogVerbosity kLevels[] = {
+                LogVerbosity::Error, LogVerbosity::Warn, LogVerbosity::Info, LogVerbosity::Debug};
+            preferences.logLevel = cycleOption(kLevels, preferences.logLevel, direction);
+            return true;
+        }
+        case SettingItem::LogFiles: preferences.saveLogFiles = !preferences.saveLogFiles; return true;
+        case SettingItem::ConfirmWithCircle:
+            preferences.confirmWithCircle = !preferences.confirmWithCircle;
+            return true;
+        case SettingItem::Language:
+            preferences.locale = preferences.locale == Locale::ZhHans ? Locale::EnUs : Locale::ZhHans;
+            return true;
+        default:
+            return false;
+    }
+}
 
 bool loadPreferences(const char* path, Preferences& preferences) {
     preferences = {};

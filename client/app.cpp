@@ -595,7 +595,7 @@ void App::moveSelection(int dx, int dy) {
                 else if (settings.selection >= settings.scroll + settingsVisibleRows)
                     settings.scroll = settings.selection - settingsVisibleRows + 1;
             }
-            else if (dx && settings.selection < static_cast<size_t>(SettingItem::Wifi)) changeSetting();
+            else if (dx && settings.selection < static_cast<size_t>(SettingItem::Wifi)) changeSetting(dx);
         } else if (screen() == Screen::Update && dx) {
             changeUpdateChannel();
         } else if (screen() == Screen::Licenses && dy) {
