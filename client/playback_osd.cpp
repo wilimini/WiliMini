@@ -500,6 +500,11 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         }
     }
     lastHasOverlay_ = hasOverlay;
+    // Wait until the previous NEXTFRAME swap has latched on VBlank before
+    // drawing into the other display page, so the GE never overwrites the
+    // live front buffer while the LCD is scanning it out.
+    if (hasFlipped_ && sceDisplayGetVcount() == lastFlipVcount_)
+        sceDisplayWaitVblankStart();
     sceGuStart(GU_DIRECT, commands_);
     sceGuOffset(2048 - 240, 2048 - 136);
     sceGuViewport(2048, 2048, 480, 272);
@@ -524,7 +529,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             cleanPage_ = 2;
         }
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(page_ * frameBytes), 512);
-        if (cleanPage_ != page_) {
+        if (!yuvFrame && hasOverlay && cleanPage_ == page_) {
+            // Preserve the clean video frame in page 2 before drawing overlays
+            // onto page_; page_ already holds the clean frame, so no copy back.
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 512, vram(cleanPage_ * frameBytes),
+                           0, 0, 512, vram(2 * frameBytes));
+            sceGuTexSync();
+            cleanPage_ = 2;
+        } else if (cleanPage_ != page_) {
             sceGuCopyImage(GU_PSM_8888, 0, 0, 480, 272, 512, vram(cleanPage_ * frameBytes),
                            0, 0, 512, vram(page_ * frameBytes));
             sceGuTexSync();
@@ -671,15 +683,10 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     } // hasOverlay
     sceGuFinish();
     sceGuSync(0, 0);
-    // Avoid blocking up to 16.7 ms on VBlank when the previous NEXTFRAME swap
-    // has already completed (>17 ms ago); wait only if flipping faster than 60 Hz.
-    static uint64_t lastFlipUs = 0;
-    const uint64_t flipNow = sceKernelGetSystemTimeWide();
-    if (lastFlipUs && flipNow - lastFlipUs < 17000)
-        sceDisplayWaitVblankStart();
     sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-    lastFlipUs = sceKernelGetSystemTimeWide();
-    lastDraw_ = lastFlipUs;
+    lastFlipVcount_ = sceDisplayGetVcount();
+    hasFlipped_ = true;
+    lastDraw_ = sceKernelGetSystemTimeWide();
     page_ ^= 1;
     return 0;
 }

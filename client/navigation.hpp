@@ -40,10 +40,29 @@ struct VideoPart {
     int duration = 0;
 };
 
+struct VideoCollectionEpisode {
+    uint64_t aid = 0;
+    uint64_t cid = 0;
+    std::string bvid;
+    std::string title;
+    std::string section;
+    int duration = 0;
+};
+
+struct VideoCollection {
+    uint64_t id = 0;
+    std::string title;
+    size_t windowOffset = 0; // 0-based global index of episodes[0]
+    int totalCount = 0;
+    int currentIndex = -1;   // index into episodes (-1 if not present)
+    std::vector<VideoCollectionEpisode> episodes;
+};
+
 struct VideoDetailView {
     VideoCard card;
     std::string description;
     std::vector<VideoPart> pages;
+    VideoCollection collection;
     uint64_t danmaku = 0;
     uint64_t like = 0;
     uint64_t coin = 0;
@@ -90,6 +109,7 @@ struct DetailRoute {
     static constexpr Screen kind = Screen::Detail;
     VideoDetailView detail;
     size_t part = 0;
+    int collectionCursor = -1; // pre-selected episode when opening L collection (-1 = current)
     bool loaded = false;
 };
 struct CommentsRoute {
@@ -215,6 +235,7 @@ public:
     template<class T> T &get() { auto *page = find<T>(); assert(page); return *page; }
     template<class T> const T &get() const { const auto *page = find<T>(); assert(page); return *page; }
     std::vector<RouteEntry> &entries() { return entries_; }
+    const std::vector<RouteEntry> &entries() const { return entries_; }
 private:
     std::vector<RouteEntry> entries_;
     uint64_t nextId_ = 1;

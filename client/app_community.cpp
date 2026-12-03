@@ -44,7 +44,8 @@ void App::browseRefresh() {
 #endif
   if (frame.page.request.kind == BrowseKind::Text ||
       frame.page.request.kind == BrowseKind::Image ||
-      frame.page.request.kind == BrowseKind::CommentActions)
+      frame.page.request.kind == BrowseKind::CommentActions ||
+      frame.page.request.kind == BrowseKind::VideoCollection)
     return;
   jobBrowse_ = frame.page.request;
   if (jobBrowse_.kind != BrowseKind::Season || frame.page.items.empty())
@@ -261,6 +262,33 @@ void App::browseActivate() {
     w.oid = frame.page.request.id;
     w.undo = item.duration != 0;
     communityWrite(w);
+    return;
+  }
+  if (frame.page.request.kind == BrowseKind::VideoCollection) {
+    VideoCard card;
+    card.bvid = item.bvid;
+    card.aid = item.aid;
+    card.cid = item.cid;
+    card.title = item.next.title.empty() ? item.title : item.next.title;
+    card.duration = item.duration;
+    navigation_.pop();
+    coverDirty_ = true;
+    if (screen() == Screen::Detail) {
+      auto &detail = detailState();
+      if ((card.aid && detail.detail.card.aid == card.aid) ||
+          (!card.bvid.empty() && detail.detail.card.bvid == card.bvid)) {
+        status_ = "已返回当前视频详情";
+        return;
+      }
+      card.author = detail.detail.card.author;
+      card.mid = detail.detail.card.mid;
+      detail = DetailRoute{};
+      detail.detail.card = card;
+      jobCard_ = card;
+      startJob(Job::Detail);
+      return;
+    }
+    startDetail(card);
     return;
   }
   if (frame.page.request.kind == BrowseKind::VideoActions) {
@@ -506,6 +534,64 @@ void App::openVideoActions() {
   if (screen() == Screen::Detail && detailState().detail.card.aid)
     openBrowse({BrowseKind::VideoActions, std::to_string(detailState().detail.card.aid)});
 }
+void App::openVideoCollection() {
+  if (screen() != Screen::Detail)
+    return;
+  const auto &state = detailState();
+  const auto &col = state.detail.collection;
+  if (col.episodes.empty())
+    return;
+  BrowseRoute frame;
+  frame.page.request = {BrowseKind::VideoCollection,
+                        std::to_string(state.detail.card.aid),
+                        {},
+                        {},
+                        col.title.empty() ? "合集" : ("合集 · " + col.title)};
+  frame.page.title = frame.page.request.title;
+  const int total = col.totalCount > 0 ? col.totalCount : static_cast<int>(col.episodes.size());
+  frame.page.items.reserve(col.episodes.size());
+  for (size_t i = 0; i < col.episodes.size(); ++i) {
+    const auto &ep = col.episodes[i];
+    BrowseItem item;
+    const size_t num = col.windowOffset + i + 1;
+    item.title = std::to_string(num) + ". " + ep.title;
+    std::string note;
+    if (static_cast<int>(i) == col.currentIndex)
+      note = "当前播放";
+    if (!ep.section.empty()) {
+      if (!note.empty()) note += " · ";
+      note += ep.section;
+    }
+    if (ep.duration > 0) {
+      char dur[24];
+      const int h = ep.duration / 3600;
+      const int m = (ep.duration % 3600) / 60;
+      const int s = ep.duration % 60;
+      if (h > 0) std::snprintf(dur, sizeof(dur), "%d:%02d:%02d", h, m, s);
+      else std::snprintf(dur, sizeof(dur), "%d:%02d", m, s);
+      if (!note.empty()) note += " · ";
+      note += dur;
+    }
+    if (note.empty()) note = "共 " + std::to_string(total) + " 集";
+    item.subtitle = std::move(note);
+    item.bvid = ep.bvid;
+    item.aid = ep.aid;
+    item.cid = ep.cid;
+    item.duration = ep.duration;
+    item.next = {BrowseKind::Video, ep.bvid, {}, {}, ep.title};
+    frame.page.items.push_back(std::move(item));
+  }
+  if (state.collectionCursor >= 0 &&
+      static_cast<size_t>(state.collectionCursor) < frame.page.items.size()) {
+    frame.selection = static_cast<size_t>(state.collectionCursor);
+  } else if (col.currentIndex >= 0 &&
+             static_cast<size_t>(col.currentIndex) < frame.page.items.size()) {
+    frame.selection = static_cast<size_t>(col.currentIndex);
+  }
+  pushBrowse(std::move(frame));
+  status_ = "合集 · 共 " + std::to_string(total) + " 集 · " +
+            std::string(preferences_.confirmButton()) + " 切换视频";
+}
 void App::communityShortcut() {
   if (screen() == Screen::Mine) {
     openBrowse({BrowseKind::Personal});
@@ -539,6 +625,10 @@ void App::communityShortcut() {
       else
         pgcFilterOpenOverlay();
 #endif
+    } else if (kind == BrowseKind::VideoCollection &&
+               !browseState().page.request.id.empty() &&
+               browseState().page.request.id != "0") {
+      openBrowse({BrowseKind::VideoActions, browseState().page.request.id});
     } else if (kind == BrowseKind::WatchLater &&
                browseState().selection <
                    browseState().page.items.size()) {

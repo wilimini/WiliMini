@@ -159,6 +159,7 @@ public:
     void setBrowseScrollLimit(int limit) { browseState().scrollLimit = limit; }
     void communityShortcut();
     void openVideoActions();
+    void openVideoCollection();
 #if BILI_EXTENDED_FEATURES
     size_t pgcModule() const { return hasBrowse() ? browseState().pgcModule : 0; }
     void pgcSwitchModule(int direction);
@@ -232,6 +233,7 @@ public:
     BiliPlayback &playback() { return playback_; }
     const BiliPlayback &playback() const { return playback_; }
     const VideoDetailView &detail() const { return detailState().detail; }
+    const VideoDetailView *parentDetail() const;
     const std::vector<VideoCard> &cards() const;
     const std::vector<CommentItem> &comments() const { return commentsState().items; }
     const std::vector<LocalVideo> &history() const { return history_; }
