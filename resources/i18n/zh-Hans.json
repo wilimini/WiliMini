@@ -87,6 +87,8 @@
   "hint_categories": "{icon_left_right} 切换分类   {icon_down} 返回内容",
   "hint_detail_loading": "{icon_triangle} 重试详情  {back} 返回",
   "hint_detail": "{confirm} {action}  {icon_r} 评论  {icon_l} 收藏/云端  {icon_square} 本地稍后  {icon_select} 听音乐  {back} 返回",
+  "hint_detail_collection": "{confirm} {action}  {icon_l} 合集  {icon_r} 评论  {icon_square} 本地稍后  {icon_select} 听音乐  {back} 返回",
+  "hint_browse_collection": "{confirm} 打开视频  {icon_r} 详情  {icon_square} 收藏/云端  {back} 返回",
   "hint_music": "{confirm} 播放/暂停  {icon_l}{icon_r} 分P  {icon_left_right} 快进退  {icon_triangle} 循环  {icon_square} 列表  {icon_select} 歌词",
   "hint_music_lyrics": "{icon_up_down} 字幕轨  {confirm} 播放/暂停  {icon_left_right} 快进退  {icon_select} 控制  {back} 返回",
   "hint_music_queue": "{icon_up_down} 移动  {confirm} 播放  {icon_square} 返回  {back} 退出",

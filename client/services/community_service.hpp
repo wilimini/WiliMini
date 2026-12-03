@@ -42,6 +42,7 @@ enum class BrowseKind {
   LiveStream,
   Image,
   VideoActions,
+  VideoCollection,
   ChooseCollection
 };
 struct BrowseRequest {

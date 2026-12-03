@@ -87,6 +87,8 @@
   "hint_categories": "{icon_left_right} Change category   {icon_down} Back to content",
   "hint_detail_loading": "{icon_triangle} Retry details  {back} Back",
   "hint_detail": "{confirm} {action}  {icon_r} Comments  {icon_l} Fav/cloud  {icon_square} Later  {icon_select} Music  {back} Back",
+  "hint_detail_collection": "{confirm} {action}  {icon_l} Collection  {icon_r} Comments  {icon_square} Later  {icon_select} Music  {back} Back",
+  "hint_browse_collection": "{confirm} Open video  {icon_r} Details  {icon_square} Fav/cloud  {back} Back",
   "hint_music": "{confirm} Play/Pause  {icon_l}{icon_r} Part  {icon_left_right} Seek  {icon_triangle} Repeat  {icon_square} Queue  {icon_select} Lyrics",
   "hint_music_lyrics": "{icon_up_down} Track  {confirm} Play/Pause  {icon_left_right} Seek  {icon_select} Controls  {back} Back",
   "hint_music_queue": "{icon_up_down} Move  {confirm} Play  {icon_square} Back  {back} Exit",

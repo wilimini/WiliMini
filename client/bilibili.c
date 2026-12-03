@@ -488,11 +488,8 @@ static int request(const char *url,Sink *sink) {
     if(!sink->response)curl_easy_reset(c);
     http_share_apply(c);
     transfer_kb=transfer_total_kb=0;
-    /* Video detail embeds the whole uploader collection (data.ugc_season, up to
-     * MBs) that nothing reads; drop it while receiving. See json_drop.h. */
-    if(sink->spill_on && strstr(url,"/x/web-interface/view?")){
-        sink->drop_on=1;memset(&sink->drop,0,sizeof(sink->drop));
-    }
+    /* Large /x/web-interface/view? responses (with ugc_season) spill to disk via
+     * http_spill and are pull-parsed with SAX (parseVideoDetailStream) in O(1) RAM. */
     curl_easy_setopt(c,CURLOPT_URL,url);
     if(sink->form){
         curl_easy_setopt(c,CURLOPT_POST,1L);

@@ -292,7 +292,8 @@ bool isPgcPosterPage(BrowseKind kind) {
          kind == BrowseKind::FollowCinema;
 }
 bool isVideoListPage(const BrowsePage &page) {
-  if (page.items.empty()) return false;
+  if (page.items.empty() || page.request.kind == BrowseKind::VideoCollection)
+    return false;
   for (const auto &item : page.items)
     if (item.next.kind != BrowseKind::Video || item.bvid.empty()) return false;
   return true;
@@ -316,6 +317,8 @@ const char *browseTitle(BrowseKind kind) {
   switch (kind) {
   case BrowseKind::VideoActions:
     return "视频操作";
+  case BrowseKind::VideoCollection:
+    return "合集";
   case BrowseKind::ChooseCollection:
     return "选择收藏夹";
   case BrowseKind::Discover:

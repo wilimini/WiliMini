@@ -1619,7 +1619,9 @@ void drawFooter(const pspapp::App& app) {
     } else if (app.screen() == pspapp::Screen::Detail && !app.detailReady()) {
         hint = uiText(app, pspapp::TextId::hint_detail_loading, {{"back", back}});
     } else if (app.screen() == pspapp::Screen::Detail) {
-        hint = uiText(app, pspapp::TextId::hint_detail,
+        const auto id = app.detail().collection.episodes.empty()
+            ? pspapp::TextId::hint_detail : pspapp::TextId::hint_detail_collection;
+        hint = uiText(app, id,
                       {{"confirm", confirm}, {"action", app.detailStartMs() > 0
                           ? pspapp::text(pspapp::TextId::value_resume, app.preferences().locale)
                           : pspapp::text(pspapp::TextId::value_play, app.preferences().locale)},
@@ -1650,6 +1652,9 @@ void drawFooter(const pspapp::App& app) {
                           {{"confirm", confirm}, {"back", back}});
         } else if (page.request.kind == pspapp::BrowseKind::Season) {
             hint = uiText(app, pspapp::TextId::hint_browse_season,
+                          {{"confirm", confirm}, {"back", back}});
+        } else if (page.request.kind == pspapp::BrowseKind::VideoCollection) {
+            hint = uiText(app, pspapp::TextId::hint_browse_collection,
                           {{"confirm", confirm}, {"back", back}});
         } else if (page.request.kind == pspapp::BrowseKind::Space) {
             hint = uiText(app, page.followed ? pspapp::TextId::hint_browse_space_follow
@@ -2843,39 +2848,89 @@ uint32_t avatarShade(const std::string& name) {
     return kTilePalette[hash % 8];
 }
 
+void drawDetailTabs(const pspapp::App& app, int activeTab) {
+    using namespace pspapp;
+    const VideoDetailView* detail = app.parentDetail();
+    const bool hasCol = detail && !detail->collection.episodes.empty();
+    std::string leftLabel = "操作";
+    if (hasCol) {
+        const auto& col = detail->collection;
+        const int total = col.totalCount > 0 ? col.totalCount : static_cast<int>(col.episodes.size());
+        leftLabel = "合集 ";
+        if (col.currentIndex >= 0)
+            leftLabel += std::to_string(col.windowOffset + static_cast<size_t>(col.currentIndex) + 1) + "/";
+        leftLabel += std::to_string(total);
+    }
+    const std::string tabs[3] = {leftLabel, "详情", "评论"};
+    const bool mat = app.preferences().shellLayout();
+    const uint32_t activeCol = mat ? kMatOnAppBar : kText;
+    const uint32_t dimCol = mat ? ((kMatOnAppBar & 0x00ffffffu) | 0x99000000u) : kTextDim;
+    const uint32_t indicatorCol = mat ? kMatOnAppBar : kPink;
+
+    if (mat) {
+        drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+    } else {
+        fillRect(12, 26, 456, 1, kLine);
+    }
+
+    int x = 12;
+    const int labelY = mat ? 5 : 4;
+    const int iconY = mat ? 8 : 7;
+    drawText(x, iconY, 0.5f, activeTab > 0 ? activeCol : dimCol, BTN_L, 20);
+    x += bitmapMeasure(BTN_L, 12) + 8;
+
+    for (int i = 0; i < 3; ++i) {
+        const bool active = i == activeTab;
+        const int w = bitmapMeasure(tabs[i], 16);
+        drawText(x, labelY, 0.9f, active ? activeCol : dimCol, tabs[i], w + 8);
+        if (active) {
+            fillRect(x, mat ? 25 : 24, w, mat ? 3 : 2, indicatorCol);
+        }
+        x += w + 16;
+    }
+
+    drawText(x - 6, iconY, 0.5f, activeTab < 2 ? activeCol : dimCol, BTN_R, 20);
+    x += bitmapMeasure(BTN_R, 12) + 4;
+
+    if (activeTab == 0 && hasCol && !detail->collection.title.empty() && x + 20 < 468) {
+        drawText(x, iconY, 0.5f, dimCol, detail->collection.title, 468 - x);
+    }
+}
+
 void drawCommentHeader(const pspapp::App& app, CommentStyle style) {
     using namespace pspapp;
     const bool thread = app.screen() == Screen::Browse;
     const Locale locale = app.preferences().locale;
     const std::string title = thread && app.browsePage().request.kind == BrowseKind::Replies
         ? text(TextId::comments_replies_title, locale) : text(TextId::comments_title, locale);
-    if (style == CommentStyle::Metro) {
-        drawStatusBar();
-        drawTitleText(10, 5, kText, lowered(title), 400);
-        if (!thread) {
+    if (!thread) {
+        drawDetailTabs(app, 2);
+        if (style == CommentStyle::Metro) {
             drawText(12, 46, 0.9f, kText, "热门", 80);
             fillRect(12, 63, bitmapMeasure("热门", 16), 1, kPink);
             drawText(64, 50, 0.5f, kTextDim, app.detail().card.title, 400);
-        }
-    } else if (style == CommentStyle::Tiles) {
-        drawText(12, 4, 0.9f, kText, title, 200);
-        fillRect(12, 24, bitmapMeasure(title, 16), 1, kPink);
-        if (!thread) drawText(24 + bitmapMeasure(title, 16), 8, 0.5f, kTextDim, app.detail().card.title, 380);
-    } else if (style == CommentStyle::Material) {
-        drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
-        drawText(12, 5, 0.9f, kMatOnAppBar, thread ? app.browsePage().title : "视频 / 评论", 350);
-        if (!thread) {
+        } else if (style == CommentStyle::Material) {
             fillRounded(12, 32, 42, 17, 4, kMatPrimaryContainer);
             drawText(12, 35, 0.5f, kMatOnPrimaryContainer, "热门", 42, true);
             drawText(62, 34, 0.5f, kTextDim, app.detail().card.title, 404);
-        }
-    } else {
-        drawText(12, 3, 0.9f, kText, thread ? app.browsePage().title : "视频 / 评论", 350);
-        fillRect(12, 26, 456, 1, kLine);
-        if (!thread) {
+        } else if (style == CommentStyle::Classic) {
             drawText(12, 30, 0.5f, kPink, "热门", 48);
             drawText(75, 30, 0.5f, kTextDim, app.detail().card.title, 390);
         }
+        return;
+    }
+    if (style == CommentStyle::Metro) {
+        drawStatusBar();
+        drawTitleText(10, 5, kText, lowered(title), 400);
+    } else if (style == CommentStyle::Tiles) {
+        drawText(12, 4, 0.9f, kText, title, 200);
+        fillRect(12, 24, bitmapMeasure(title, 16), 1, kPink);
+    } else if (style == CommentStyle::Material) {
+        drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
+        drawText(12, 5, 0.9f, kMatOnAppBar, app.browsePage().title, 350);
+    } else {
+        drawText(12, 3, 0.9f, kText, app.browsePage().title, 350);
+        fillRect(12, 26, 456, 1, kLine);
     }
 }
 
@@ -3066,7 +3121,7 @@ void drawDetailTiles(const pspapp::App& app) {
     using namespace pspapp;
     const auto& detail = app.detail();
     const uint32_t white = color(255, 255, 255), softWhite = color(228, 232, 240);
-    drawText(12, 4, 0.9f, kText, "详情", 200);
+    drawDetailTabs(app, 1);
 
     drawCover(detail.card.bvid, 12, 32, 224, 126, true, 0, kHeight, kTilePalette[4]);
     drawWrapped(244, 30, 0.7f, kText, detail.card.title, 224, 3, 18);
@@ -3703,8 +3758,7 @@ void drawMusic(const pspapp::App& app, int64_t now) {
 
 void drawDetail(const pspapp::App& app) {
     const auto& detail = app.detail();
-    drawText(12, 3, 0.9f, kText, "视频 / 详情", 350);
-    fillRect(12, 26, 456, 1, kLine);
+    drawDetailTabs(app, 1);
 
     drawCover(detail.card.bvid, 12, 35, 128, 72, true);
     drawWrapped(151, 32, 0.9f, kText, detail.card.title, 317, 2, 20);
@@ -3742,8 +3796,7 @@ void drawDetail(const pspapp::App& app) {
 
 void drawDetailMaterial(const pspapp::App& app) {
     const auto& detail = app.detail();
-    drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
-    drawText(12, 5, 0.9f, kMatOnAppBar, "视频 / 详情", 350);
+    drawDetailTabs(app, 1);
 
     drawMaterialCard(12, 34, 456, 82, 4, false);
     drawCover(detail.card.bvid, 18, 39, 128, 72, true);
@@ -5108,7 +5161,10 @@ void drawBrowse(const pspapp::App& app) {
             return;
         }
     }
-    if (mat) {
+    if (page.request.kind == pspapp::BrowseKind::VideoCollection ||
+        page.request.kind == pspapp::BrowseKind::VideoActions) {
+        drawDetailTabs(app, 0);
+    } else if (mat) {
         drawMaterialAppBar(0, kWidth, 28, kMatAppBar);
         drawText(12, 5, 0.9f, kMatOnAppBar, page.title, 456);
     } else {

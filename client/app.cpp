@@ -4,6 +4,7 @@
 #include "settings_pages.hpp"
 #include "button_icons.hpp"
 #include "services/playback_error.hpp"
+#include "services/stream_json.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -536,6 +537,12 @@ void App::shoulder(int direction) {
     if (atTabRoot()) switchTab(direction);
     else if (screen() == Screen::Browse) {
         if (busy()) return;
+        const auto kind = browseState().page.request.kind;
+        if ((kind == BrowseKind::VideoCollection || kind == BrowseKind::VideoActions) &&
+            direction > 0) {
+            back();
+            return;
+        }
 #if BILI_EXTENDED_FEATURES
         auto &frame = browseState();
         if (frame.pgcFilter.open) {
@@ -549,9 +556,14 @@ void App::shoulder(int direction) {
             return;
         }
 #endif
+    } else if (screen() == Screen::Comments) {
+        if (!busy() && !commentMenuOpen() && direction < 0) back();
     } else if (screen() == Screen::Detail) {
         if (direction > 0) requestComments();
-        else if (!busy()) openVideoActions();
+        else if (!busy()) {
+            if (!detailState().detail.collection.episodes.empty()) openVideoCollection();
+            else openVideoActions();
+        }
     }
 }
 
@@ -1101,6 +1113,14 @@ bool App::currentIsLater() const {
     return std::any_of(later_.begin(), later_.end(), [this](const LocalVideo& item) {
         return item.bvid == detailState().detail.card.bvid;
     });
+}
+
+const VideoDetailView* App::parentDetail() const {
+    const auto& entries = navigation_.entries();
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        if (const auto* page = std::get_if<DetailRoute>(&it->state)) return &page->detail;
+    }
+    return nullptr;
 }
 
 VideoCard App::selectedDetailCard() const {
@@ -2045,9 +2065,12 @@ void App::commitJob(bool isPrefetch, bool promoted) {
         detailState().detail = std::move(stagedDetail_);
         detailState().loaded = true;
         detailState().part = 0;
+        detailState().collectionCursor = -1;
         for (size_t i = 0; i < detailState().detail.pages.size(); ++i)
             if (detailState().detail.pages[i].cid == detailState().detail.card.cid) detailState().part = i;
-        status_ = "视频详情 · " + std::string(preferences_.confirmButton()) + " 播放 · " BTN_R " 评论 · " BTN_SQUARE " 稍后观看";
+        const bool hasCol = !detailState().detail.collection.episodes.empty();
+        status_ = "视频详情 · " + std::string(preferences_.confirmButton()) + " 播放" +
+                  (hasCol ? " · " BTN_L " 合集" : "") + " · " BTN_R " 评论 · " BTN_SQUARE " 稍后观看";
     } else if (job_ == Job::Comments) {
         auto& state = commentsState();
         if (dir == PageDirection::Replace || state.window.activePages() == 0) {
@@ -2327,38 +2350,38 @@ void App::runJob() {
             stagedCards_.push_back(fromSearch(video));
         jobResult_ = transfer_cancel ? -1 : 0;
     } else if (job_ == Job::Detail) {
-        bool ok = false;
-        bilibili::BilibiliClient::get_video_detail(
-            jobCard_.bvid,
-            [&](bilibili::VideoDetailResult result) {
-                stagedDetail_.card.bvid = result.bvid.empty() ? jobCard_.bvid : result.bvid;
-                stagedDetail_.card.aid = result.aid;
-                stagedDetail_.card.mid = std::to_string(result.owner.mid);
-                stagedDetail_.card.cid = result.pages.empty() ? jobCard_.cid : result.pages[0].cid;
-                stagedDetail_.card.title = cleanTitle(result.title.empty() ? jobCard_.title : result.title);
-                stagedDetail_.card.author = result.owner.name.empty() ? jobCard_.author : result.owner.name;
-                stagedDetail_.card.picture = normalizePicture(result.pic.empty() ? jobCard_.picture : result.pic, true);
-                stagedDetail_.card.duration = result.duration ? result.duration : jobCard_.duration;
-                stagedDetail_.card.views = static_cast<uint64_t>(result.stat.view);
-                stagedDetail_.danmaku = static_cast<uint64_t>(std::max(0, result.stat.danmaku));
-                stagedDetail_.like = static_cast<uint64_t>(std::max(0, result.stat.like));
-                stagedDetail_.coin = static_cast<uint64_t>(std::max(0, result.stat.coin));
-                stagedDetail_.favorite = static_cast<uint64_t>(std::max(0, result.stat.favorite));
-                stagedDetail_.description = result.desc;
-                for (const auto& page : result.pages) {
-                    stagedDetail_.pages.push_back({page.cid, page.part, page.duration});
-                }
-                if (stagedDetail_.pages.empty() && jobCard_.cid) {
-                    stagedDetail_.pages.push_back({jobCard_.cid, jobCard_.title, jobCard_.duration});
-                }
-                ok = true;
-            },
-            [&](const std::string& message, int code) {
-                jobError_ = message + " (" + std::to_string(code) + ")";
+        ApiParams params;
+        if (jobCard_.bvid.size() > 2 && jobCard_.bvid.compare(0, 2, "av") == 0 &&
+            jobCard_.bvid.find_first_not_of("0123456789", 2) == std::string::npos) {
+            params.emplace_back("aid", jobCard_.bvid.substr(2));
+        } else if (!jobCard_.bvid.empty()) {
+            params.emplace_back("bvid", jobCard_.bvid);
+        } else if (jobCard_.aid) {
+            params.emplace_back("aid", std::to_string(jobCard_.aid));
+        }
+        AppError detailErr = BilibiliApi{}.getStream(
+            bilibili::Api::Detail, params, false, ErrorOperation::Request,
+            [&](const HttpResponse &resp, StreamApiMeta &meta) {
+                parseVideoDetailStream(resp, stagedDetail_, meta);
             });
-        if (!ok) {
+        if (detailErr) {
+            jobTypedError_ = detailErr;
+            jobError_ = errorMessage(detailErr);
             jobResult_ = -1;
             return;
+        }
+        if (stagedDetail_.card.bvid.empty()) stagedDetail_.card.bvid = jobCard_.bvid;
+        if (!stagedDetail_.card.aid) stagedDetail_.card.aid = jobCard_.aid;
+        if (stagedDetail_.card.mid.empty()) stagedDetail_.card.mid = jobCard_.mid;
+        stagedDetail_.card.cid = stagedDetail_.pages.empty() ? jobCard_.cid : stagedDetail_.pages[0].cid;
+        stagedDetail_.card.title = cleanTitle(stagedDetail_.card.title.empty() ? jobCard_.title : stagedDetail_.card.title);
+        if (stagedDetail_.card.author.empty()) stagedDetail_.card.author = jobCard_.author;
+        stagedDetail_.card.picture = normalizePicture(
+            stagedDetail_.card.picture.empty() ? jobCard_.picture : stagedDetail_.card.picture, true);
+        if (!stagedDetail_.card.duration) stagedDetail_.card.duration = jobCard_.duration;
+        for (auto &ep : stagedDetail_.collection.episodes) ep.title = cleanTitle(ep.title);
+        if (stagedDetail_.pages.empty() && jobCard_.cid) {
+            stagedDetail_.pages.push_back({jobCard_.cid, stagedDetail_.card.title, stagedDetail_.card.duration});
         }
         for (const auto &part : stagedDetail_.pages) {
             if (part.cid == jobCard_.cid) {
@@ -2488,6 +2511,13 @@ void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, Psp
     } else {
         status_ = std::string(cancelled ? "播放已取消" : "播放完成") + " · " + std::to_string(frames) + " 帧" +
                   (eof ? " · EOF" : "");
+        if (eof && !cancelled && screen() == Screen::Detail) {
+            const auto &col = detailState().detail.collection;
+            if (col.currentIndex >= 0 && static_cast<size_t>(col.currentIndex + 1) < col.episodes.size()) {
+                detailState().collectionCursor = col.currentIndex + 1;
+                status_ += " · " BTN_L " 合集下一集";
+            }
+        }
     }
     if (frames && playbackCard_.aid && playbackCard_.cid) {
         playbackCard_.startMs = eof ? 0 : std::max<int64_t>(0, positionMs);
