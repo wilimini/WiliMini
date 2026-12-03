@@ -3,6 +3,7 @@
 /* newlib/POSIX binding for wili_update_swap.h. Used by the loader, the client
  * (commit) and host tests, so the same code path runs everywhere. */
 #include "wili_update_swap.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -93,9 +94,8 @@ static int wili_swap_px_rename(void *ctx, const char *a, const char *b) { (void)
 #endif
 static int wili_swap_px_remove(void *ctx, const char *p) {
     (void)ctx;
-    struct stat st;
-    if (stat(p, &st) != 0) return 0; /* missing is fine */
-    return remove(p);
+    if (remove(p) == 0 || errno == ENOENT) return 0;
+    return -1;
 }
 static int wili_swap_px_read(void *ctx, const char *p, char *buf, size_t cap) {
     (void)ctx;
@@ -114,18 +114,28 @@ static int wili_swap_px_write(void *ctx, const char *p, const char *d, size_t n)
     ok = fflush(f) == 0 && ok;
     return (fclose(f) == 0 && ok) ? 0 : -1;
 }
+static int wili_swap_px_mkdir_one(const char *dir) {
+    if (mkdir(dir, 0777) == 0 || errno == EEXIST) return 0;
+    return -1;
+}
 static int wili_swap_px_mkdirs(void *ctx, const char *file_path) {
     (void)ctx;
     char tmp[320];
     size_t n = strlen(file_path);
     if (n >= sizeof tmp) return -1;
     memcpy(tmp, file_path, n + 1);
-    for (size_t i = 1; i < n; ++i) {
+    char *slash = strrchr(tmp, '/');
+    if (!slash || slash == tmp || slash[-1] == ':') return 0;
+    /* Fast path: try creating/checking the immediate parent directory directly (1 syscall). */
+    *slash = '\0';
+    if (wili_swap_px_mkdir_one(tmp) == 0) return 0;
+    *slash = '/';
+    /* Slow path: create missing ancestor directories top-down. */
+    for (size_t i = 1; i <= (size_t)(slash - tmp); ++i) {
         if (tmp[i] != '/') continue;
-        if (i > 0 && tmp[i - 1] == ':') continue; /* "ms0:/" */
-        tmp[i] = 0;
-        struct stat st;
-        if (stat(tmp, &st) != 0 && mkdir(tmp, 0777) != 0) return -1;
+        if (tmp[i - 1] == ':') continue; /* "ms0:/" */
+        tmp[i] = '\0';
+        if (wili_swap_px_mkdir_one(tmp) < 0) return -1;
         tmp[i] = '/';
     }
     return 0;

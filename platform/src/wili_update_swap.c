@@ -8,16 +8,19 @@
 #define MAX_REL 100
 #define MAX_PATH 320
 #define MANIFEST_CAP 16384
+#define MAX_CACHED_DIRS 16
 
-/* The working buffers (about 45 KB). Only wili_swap_run() needs them, so it takes
+/* The working buffers (about 50 KB). Only wili_swap_run() needs them, so it takes
  * them from the loader's heap and frees them before the client starts: as static
  * data they would stay allocated for the whole session. */
 typedef struct {
     char names[MAX_ENTRIES][MAX_REL + 1];
     char manifest[MANIFEST_CAP + 1];
     char log[3072];
+    char dirs[MAX_CACHED_DIRS][MAX_PATH];
     size_t log_len;
     int log_loaded;
+    int dir_count;
 } swap_bufs;
 
 typedef struct {
@@ -195,13 +198,32 @@ static state_t read_state(const swap_ctx *c) {
 }
 
 /* ---- phases ---- */
+static int ensure_parent(const swap_ctx *c, const char *file_path) {
+    const char *slash = strrchr(file_path, '/');
+    size_t len;
+    int i;
+    if (!slash || slash == file_path || slash[-1] == ':') return 0;
+    len = (size_t)(slash - file_path);
+    if (c->b && len < MAX_PATH) {
+        for (i = 0; i < c->b->dir_count; ++i)
+            if (strlen(c->b->dirs[i]) == len && strncmp(c->b->dirs[i], file_path, len) == 0)
+                return 0;
+    }
+    if (c->fs->mkdirs(c->fs->ctx, file_path) < 0) return -1;
+    if (c->b && len < MAX_PATH && c->b->dir_count < MAX_CACHED_DIRS) {
+        memcpy(c->b->dirs[c->b->dir_count], file_path, len);
+        c->b->dirs[c->b->dir_count][len] = '\0';
+        c->b->dir_count++;
+    }
+    return 0;
+}
 static int do_backup(const swap_ctx *c) {
     int i;
     char l[MAX_PATH], b[MAX_PATH];
     for (i = 0; i < c->count; ++i) {
         live(c, l, c->b->names[i]); bak(c, b, c->b->names[i]);
         if (c->fs->exists(c->fs->ctx, l) && !c->fs->exists(c->fs->ctx, b)) {
-            if (c->fs->mkdirs(c->fs->ctx, b) < 0) { slog(c, "backup mkdir failed: %s", c->b->names[i]); return -1; }
+            if (ensure_parent(c, b) < 0) { slog(c, "backup mkdir failed: %s", c->b->names[i]); return -1; }
             if (c->fs->rename(c->fs->ctx, l, b) < 0) { slog(c, "backup failed: %s", c->b->names[i]); return -1; }
         }
     }
@@ -217,7 +239,7 @@ static int do_install(const swap_ctx *c) {
             slog(c, "staged file missing: %s", c->b->names[i]);
             return -1;
         }
-        if (c->fs->mkdirs(c->fs->ctx, l) < 0) { slog(c, "mkdir failed: %s", c->b->names[i]); return -1; }
+        if (ensure_parent(c, l) < 0) { slog(c, "mkdir failed: %s", c->b->names[i]); return -1; }
         if (c->fs->exists(c->fs->ctx, l) && c->fs->remove(c->fs->ctx, l) < 0) { slog(c, "remove failed: %s", c->b->names[i]); return -1; }
         if (c->fs->rename(c->fs->ctx, p, l) < 0) { slog(c, "install rename failed: %s", c->b->names[i]); return -1; }
     }
@@ -241,7 +263,7 @@ static void rollback_restore(const swap_ctx *c) {
     for (i = 0; i < c->count; ++i) {
         live(c, l, c->b->names[i]); bak(c, b, c->b->names[i]); pend(c, p, c->b->names[i]);
         if (c->fs->exists(c->fs->ctx, b)) {
-            c->fs->mkdirs(c->fs->ctx, l);
+            ensure_parent(c, l);
             if (c->fs->exists(c->fs->ctx, l)) c->fs->remove(c->fs->ctx, l);
             c->fs->rename(c->fs->ctx, b, l);
         }
@@ -287,7 +309,7 @@ wili_swap_status wili_swap_run(const wili_swap_fs *fs, const char *root) {
     c->b = (swap_bufs *)malloc(sizeof *c->b);
     if (!c->b) return WILI_SWAP_ERROR;
     c->fs = fs; c->root = root; c->count = 0;
-    c->b->log_loaded = 0; c->b->log_len = 0;
+    c->b->log_loaded = 0; c->b->log_len = 0; c->b->dir_count = 0;
     s = read_state(c);
     root_path(root, m, "pending/MANIFEST", NULL, NULL);
     if (s.phase != S_NONE || fs->exists(fs->ctx, m)) slog(c, "swap: state=%d trial=%d manifest=%d", (int)s.phase, s.trial, fs->exists(fs->ctx, m));
