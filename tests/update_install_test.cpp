@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     assert(slurp(root + "/pending/MANIFEST").find("EBOOT.PBP") != std::string::npos);
     assert(wili_swap_run(&wili_swap_posix_fs, root.c_str()) == WILI_SWAP_APPLIED);
     assert(slurp(root + "/EBOOT.PBP") == "new-eboot" && slurp(root + "/wili_mini.prx") == "new-prx");
-    assert(slurp(root + "/settings.json") == "user" && slurp(root + "/EBOOT.PBP.bak") == "old");
+    assert(slurp(root + "/settings.json") == "user" && slurp(root + "/backup/EBOOT.PBP") == "old");
     assert(wili_swap_commit(&wili_swap_posix_fs, root.c_str()) == 0);
     std::string cmd = "rm -rf '" + dir + "'"; assert(system(cmd.c_str()) == 0);
     std::cout << "update_install: PASS\n";

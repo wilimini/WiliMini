@@ -36,12 +36,12 @@ transport test) or `sh tools/test-update-package.sh` for the updater alone.
    (API digest or `SHA256SUMS`); delete on mismatch.
 3. Stage: verify again, extract to `<root>/pending/`, write `pending/MANIFEST` last.
    Packages without `EBOOT.PBP` and `wili_mini.prx`, or containing `settings.json`,
-   unsafe paths or `.bak` names, are refused.
-4. Next launch, the loader runs the swap: back up old files as `*.bak`, move new
-   files in (`EBOOT.PBP` last), then 3 trial boots. The client calls
-   `wili_swap_commit()` once its UI is up; if it never does, the 4th launch
-   restores the `.bak` files and writes `update.failed`. Files not in the
-   manifest (settings, themes) are never touched.
+   `pending/`, `backup/`, unsafe paths or `.bak` names, are refused.
+4. Next launch, the loader runs the swap: move old files to `<root>/backup/<path>`,
+   move new files in (`EBOOT.PBP` last) using cross-directory FAT rename on `ms0:`/`ef0:`,
+   then 3 trial boots. The client calls `wili_swap_commit()` once its UI is up; if it never
+   does, the 4th launch restores the files from `<root>/backup/` and writes `update.failed`.
+   Files not in the manifest (settings, themes) are never touched.
 
 Decisions taken for the open questions in the issue: manifest-based (not
 whole-folder) replacement; `SHA256SUMS` from the release is enough for a first

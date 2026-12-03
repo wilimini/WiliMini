@@ -5,8 +5,8 @@ Stages a fake update in <memstick>/PSP/GAME/WiliMini/pending/ the way the client
 does (files + MANIFEST last), starts the production package through EBOOT's
 loader, then checks the memstick. Two scenarios:
 
-  apply     new files are swapped in, old ones kept as .bak, the client reaches its
-            UI and commits (update.state and pending/MANIFEST disappear)
+  apply     new files are swapped in, old ones kept under backup/, the client reaches
+            its UI and commits (update.state and pending/MANIFEST disappear)
   rollback  a staged update whose trial boots are used up is rolled back
 
 PPSSPP is not a PSP: this checks the PSP file API calls through the emulator,
@@ -81,10 +81,10 @@ old_build = read(game / 'build.json')
 old_eboot = read(game / 'EBOOT.PBP')
 stage(game, {'EBOOT.PBP': old_eboot, 'build.json': MARK_NEW, 'extra/new-file.txt': b'hello\n'})
 launch(memstick, 'apply')
-check(not (game / 'pending/build.json').exists(), 'apply: staged files removed after the copy')
+check(not (game / 'pending/build.json').exists(), 'apply: staged files removed after the swap')
 check(read(game / 'build.json') == MARK_NEW, 'apply: build.json replaced by the staged file')
-check(read(game / 'build.json.bak') == old_build, 'apply: old build.json kept as build.json.bak')
-check(read(game / 'EBOOT.PBP.bak') is not None, 'apply: EBOOT.PBP was swapped (EBOOT.PBP.bak exists)')
+check(read(game / 'backup/build.json') == old_build, 'apply: old build.json kept under backup/build.json')
+check(read(game / 'backup/EBOOT.PBP') is not None, 'apply: EBOOT.PBP was swapped (backup/EBOOT.PBP exists)')
 check(read(game / 'extra/new-file.txt') == b'hello\n', 'apply: new file in a new directory installed')
 check(read(game / 'settings.json') is not None, 'apply: settings.json untouched')
 check(not (game / 'pending/MANIFEST').exists(), 'apply: pending/MANIFEST removed after commit')
@@ -99,11 +99,12 @@ shutil.rmtree(memstick, ignore_errors=True)
 memstick, game = prepare('rollback')
 old_build = read(game / 'build.json')
 stage(game, {'build.json': MARK_NEW})
-# State after an install whose client never committed: new file live, old one in .bak.
-shutil.move(game / 'build.json', game / 'build.json.bak')
+# State after an install whose client never committed: new file live, old one under backup/.
+(game / 'backup').mkdir(parents=True, exist_ok=True)
+shutil.move(game / 'build.json', game / 'backup/build.json')
 (game / 'pending/build.json').rename(game / 'build.json')
 (game / 'build.json').write_bytes(MARK_NEW)
-(game / 'build.json.bak').write_bytes(old_build)
+(game / 'backup/build.json').write_bytes(old_build)
 (game / 'update.state').write_text('TRIAL 3\n')
 launch(memstick, 'rollback')
 check(read(game / 'build.json') == old_build, 'rollback: previous build.json restored')

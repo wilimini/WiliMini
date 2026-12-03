@@ -6,7 +6,7 @@
 
 #define MAX_ENTRIES 256
 #define MAX_REL 100
-#define MAX_PATH 224
+#define MAX_PATH 320
 #define MANIFEST_CAP 16384
 
 /* The working buffers (about 45 KB). Only wili_swap_run() needs them, so it takes
@@ -27,6 +27,14 @@ typedef struct {
     int count;
 } swap_ctx;
 
+static void root_path(const char *root, char *out, const char *a, const char *b, const char *suffix) {
+    if (!root || !root[0] || (root[0] == '.' && root[1] == '\0')) {
+        snprintf(out, MAX_PATH, "%s%s%s", a, b ? b : "", suffix ? suffix : "");
+        return;
+    }
+    snprintf(out, MAX_PATH, "%s/%s%s%s", root, a, b ? b : "", suffix ? suffix : "");
+}
+
 /* <root>/update.log: what the loader did, rewritten after every line so the
  * last line survives a crash. Best effort; never affects the swap. */
 static void log_load(const swap_ctx *c) {
@@ -34,7 +42,7 @@ static void log_load(const swap_ctx *c) {
     int n;
     if (c->b->log_loaded) return;
     c->b->log_loaded = 1;
-    snprintf(p, sizeof p, "%s/update.log", c->root);
+    root_path(c->root, p, "update.log", NULL, NULL);
     n = c->fs->exists(c->fs->ctx, p) ? c->fs->read(c->fs->ctx, p, c->b->log, sizeof c->b->log - 1) : 0;
     c->b->log_len = n > 0 ? (size_t)n : 0;
 }
@@ -57,7 +65,7 @@ static void slog(const swap_ctx *c, const char *fmt, ...) {
     memcpy(c->b->log + c->b->log_len, line, (size_t)n);
     c->b->log_len += (size_t)n;
     c->b->log[c->b->log_len++] = '\n';
-    snprintf(p, sizeof p, "%s/update.log", c->root);
+    root_path(c->root, p, "update.log", NULL, NULL);
     c->fs->write(c->fs->ctx, p, c->b->log, c->b->log_len);
 }
 /* <root>/update.notice: first line "applied" or "failed", then the last log lines.
@@ -76,7 +84,7 @@ static void write_notice(const swap_ctx *c, const char *kind) {
     n = (size_t)snprintf(out, sizeof out, "%s\n", kind);
     memcpy(out + n, c->b->log + start, c->b->log_len - start);
     n += c->b->log_len - start;
-    snprintf(p, sizeof p, "%s/update.notice", c->root);
+    root_path(c->root, p, "update.notice", NULL, NULL);
     c->fs->write(c->fs->ctx, p, out, n);
 }
 
@@ -94,23 +102,23 @@ int wili_swap_path_ok(const char *rel) {
         p = e + 1;
     }
     if (strcmp(rel, "settings.json") == 0) return 0; /* user data */
-    if (strncmp(rel, "pending/", 8) == 0 || strncmp(rel, "update.", 7) == 0) return 0;
+    if (strcmp(rel, "pending") == 0 || strncmp(rel, "pending/", 8) == 0) return 0;
+    if (strcmp(rel, "backup") == 0 || strncmp(rel, "backup/", 7) == 0) return 0;
+    if (strncmp(rel, "update.", 7) == 0) return 0;
     if (n >= 4 && strcmp(rel + n - 4, ".bak") == 0) return 0;
     return 1;
 }
 
-static void path(const swap_ctx *c, char *out, const char *a, const char *b, const char *suffix) {
-    snprintf(out, MAX_PATH, "%s/%s%s%s", c->root, a, b ? b : "", suffix ? suffix : "");
-}
-static void live(const swap_ctx *c, char *o, const char *rel) { path(c, o, rel, NULL, NULL); }
-static void bak(const swap_ctx *c, char *o, const char *rel) { path(c, o, rel, NULL, ".bak"); }
-static void pend(const swap_ctx *c, char *o, const char *rel) { path(c, o, "pending/", rel, NULL); }
+static void live(const swap_ctx *c, char *o, const char *rel) { root_path(c->root, o, rel, NULL, NULL); }
+static void bak(const swap_ctx *c, char *o, const char *rel) { root_path(c->root, o, "backup/", rel, NULL); }
+static void legacy_bak(const swap_ctx *c, char *o, const char *rel) { root_path(c->root, o, rel, ".bak", NULL); }
+static void pend(const swap_ctx *c, char *o, const char *rel) { root_path(c->root, o, "pending/", rel, NULL); }
 
 static int load_manifest(swap_ctx *c) {
     char p[MAX_PATH];
     int n, i, eboot = -1;
     char *line, *end;
-    snprintf(p, sizeof p, "%s/pending/MANIFEST", c->root);
+    root_path(c->root, p, "pending/MANIFEST", NULL, NULL);
     n = c->fs->read(c->fs->ctx, p, c->b->manifest, MANIFEST_CAP);
     if (n <= 0) return -1;
     c->b->manifest[n] = 0;
@@ -149,8 +157,8 @@ static int write_state(const swap_ctx *c, phase_t ph, int trial) {
     static const char *names[] = {"", "BACKUP", "INSTALL", "TRIAL", "ROLLBACK", "ROLLBACK_B", "DONE", "ROLLBACK2"};
     char text[40], st[MAX_PATH], tmp[MAX_PATH];
     int len = snprintf(text, sizeof text, "%s %d\n", names[ph], trial);
-    snprintf(st, sizeof st, "%s/update.state", c->root);
-    snprintf(tmp, sizeof tmp, "%s/update.state.tmp", c->root);
+    root_path(c->root, st, "update.state", NULL, NULL);
+    root_path(c->root, tmp, "update.state.tmp", NULL, NULL);
     /* Complete tmp first; a crash between remove and rename leaves a valid tmp. */
     if (c->fs->write(c->fs->ctx, tmp, text, (size_t)len) < 0) return -1;
     if (c->fs->remove(c->fs->ctx, st) < 0) return -1;
@@ -169,8 +177,8 @@ static state_t read_state(const swap_ctx *c) {
     state_t s = {S_NONE, 0};
     char st[MAX_PATH], tmp[MAX_PATH], buf[48];
     int n;
-    snprintf(st, sizeof st, "%s/update.state", c->root);
-    snprintf(tmp, sizeof tmp, "%s/update.state.tmp", c->root);
+    root_path(c->root, st, "update.state", NULL, NULL);
+    root_path(c->root, tmp, "update.state.tmp", NULL, NULL);
     if (c->fs->exists(c->fs->ctx, st)) {
         n = c->fs->read(c->fs->ctx, st, buf, sizeof buf - 1);
         if (n > 0 && parse_state(buf, n, &s)) return s;
@@ -192,8 +200,10 @@ static int do_backup(const swap_ctx *c) {
     char l[MAX_PATH], b[MAX_PATH];
     for (i = 0; i < c->count; ++i) {
         live(c, l, c->b->names[i]); bak(c, b, c->b->names[i]);
-        if (c->fs->exists(c->fs->ctx, l) && !c->fs->exists(c->fs->ctx, b))
+        if (c->fs->exists(c->fs->ctx, l) && !c->fs->exists(c->fs->ctx, b)) {
+            if (c->fs->mkdirs(c->fs->ctx, b) < 0) { slog(c, "backup mkdir failed: %s", c->b->names[i]); return -1; }
             if (c->fs->rename(c->fs->ctx, l, b) < 0) { slog(c, "backup failed: %s", c->b->names[i]); return -1; }
+        }
     }
     return 0;
 }
@@ -208,19 +218,13 @@ static int do_install(const swap_ctx *c) {
             return -1;
         }
         if (c->fs->mkdirs(c->fs->ctx, l) < 0) { slog(c, "mkdir failed: %s", c->b->names[i]); return -1; }
-        /* A partial copy from an earlier power loss may be there: start from nothing. */
         if (c->fs->exists(c->fs->ctx, l) && c->fs->remove(c->fs->ctx, l) < 0) { slog(c, "remove failed: %s", c->b->names[i]); return -1; }
-        if (c->fs->copy(c->fs->ctx, p, l) < 0) {
-            slog(c, "install copy failed: %s", c->b->names[i]);
-            c->fs->remove(c->fs->ctx, l);
-            return -1;
-        }
-        if (c->fs->remove(c->fs->ctx, p) < 0) { slog(c, "remove staged failed: %s", c->b->names[i]); return -1; }
+        if (c->fs->rename(c->fs->ctx, p, l) < 0) { slog(c, "install rename failed: %s", c->b->names[i]); return -1; }
     }
     return 0;
 }
 /* Pass 1 (full rollback only): remove files that did not exist before. After a
- * complete backup phase "no .bak" means exactly that. This must finish before
+ * complete backup phase "no backup" means exactly that. This must finish before
  * pass 2 starts restoring, or a restored file would look like a new one. */
 static void rollback_remove_new(const swap_ctx *c) {
     int i;
@@ -237,6 +241,7 @@ static void rollback_restore(const swap_ctx *c) {
     for (i = 0; i < c->count; ++i) {
         live(c, l, c->b->names[i]); bak(c, b, c->b->names[i]); pend(c, p, c->b->names[i]);
         if (c->fs->exists(c->fs->ctx, b)) {
+            c->fs->mkdirs(c->fs->ctx, l);
             if (c->fs->exists(c->fs->ctx, l)) c->fs->remove(c->fs->ctx, l);
             c->fs->rename(c->fs->ctx, b, l);
         }
@@ -245,9 +250,9 @@ static void rollback_restore(const swap_ctx *c) {
 }
 static void finish_files(const swap_ctx *c) {
     char m[MAX_PATH], st[MAX_PATH], tmp[MAX_PATH];
-    snprintf(m, sizeof m, "%s/pending/MANIFEST", c->root);
-    snprintf(st, sizeof st, "%s/update.state", c->root);
-    snprintf(tmp, sizeof tmp, "%s/update.state.tmp", c->root);
+    root_path(c->root, m, "pending/MANIFEST", NULL, NULL);
+    root_path(c->root, st, "update.state", NULL, NULL);
+    root_path(c->root, tmp, "update.state.tmp", NULL, NULL);
     c->fs->remove(c->fs->ctx, m);   /* manifest first: a leftover state alone is harmless */
     c->fs->remove(c->fs->ctx, tmp);
     c->fs->remove(c->fs->ctx, st);
@@ -264,7 +269,7 @@ static wili_swap_status fail_rollback(swap_ctx *c, phase_t from) {
         }
     }
     rollback_restore(c);
-    snprintf(f, sizeof f, "%s/update.failed", c->root);
+    root_path(c->root, f, "update.failed", NULL, NULL);
     slog(c, "rolled back");
     c->fs->write(c->fs->ctx, f, "rolled back\n", 12);
     write_notice(c, "failed");
@@ -284,7 +289,7 @@ wili_swap_status wili_swap_run(const wili_swap_fs *fs, const char *root) {
     c->fs = fs; c->root = root; c->count = 0;
     c->b->log_loaded = 0; c->b->log_len = 0;
     s = read_state(c);
-    snprintf(m, sizeof m, "%s/pending/MANIFEST", root);
+    root_path(root, m, "pending/MANIFEST", NULL, NULL);
     if (s.phase != S_NONE || fs->exists(fs->ctx, m)) slog(c, "swap: state=%d trial=%d manifest=%d", (int)s.phase, s.trial, fs->exists(fs->ctx, m));
     if (s.phase == S_NONE) {
         if (!fs->exists(fs->ctx, m)) { r = WILI_SWAP_NONE; goto out; }
@@ -293,9 +298,12 @@ wili_swap_status wili_swap_run(const wili_swap_fs *fs, const char *root) {
             fs->remove(fs->ctx, m);
             r = WILI_SWAP_NONE; goto out;
         }
-        /* Drop backups of the previous update before this one begins. */
-        for (i = 0; i < c->count; ++i) { bak(c, b, c->b->names[i]); fs->remove(fs->ctx, b); }
-        { char f[MAX_PATH]; snprintf(f, sizeof f, "%s/update.failed", root); fs->remove(fs->ctx, f); }
+        /* Drop backups of the previous update (and any legacy .bak files) before this one begins. */
+        for (i = 0; i < c->count; ++i) {
+            bak(c, b, c->b->names[i]); fs->remove(fs->ctx, b);
+            legacy_bak(c, b, c->b->names[i]); fs->remove(fs->ctx, b);
+        }
+        { char f[MAX_PATH]; root_path(root, f, "update.failed", NULL, NULL); fs->remove(fs->ctx, f); }
         if (write_state(c, S_BACKUP, 0) < 0) goto out;
         s.phase = S_BACKUP; s.trial = 0;
     } else if (s.phase == S_DONE) {

@@ -8,9 +8,9 @@
  *
  * Every step is idempotent and the current phase is stored in
  * <root>/update.state, so a power loss at any point is resumed or rolled
- * back on the next launch. Old files are kept as "<name>.bak" until the next
- * update. Files not listed in the manifest (settings, themes) are never
- * touched. EBOOT.PBP is always swapped last.
+ * back on the next launch. Old files are kept under "<root>/backup/<path>"
+ * until the next update. Files not listed in the manifest (settings, themes)
+ * are never touched. EBOOT.PBP is always swapped last.
  *
  * After the swap the new version has WILI_SWAP_TRIAL_BOOTS launches to call
  * wili_swap_commit(); if it never does, the next launch rolls back.
@@ -28,16 +28,13 @@ extern "C" {
 typedef struct wili_swap_fs {
     void *ctx;
     int (*exists)(void *ctx, const char *path);                      /* regular file: 1/0 */
-    /* Only ever called with both paths in the SAME directory and a missing target:
-     * the PSP firmware (and PPSSPP) fail renames across directories and onto
-     * existing files. Moving between directories is copy + remove. */
+    /* Moves from -> to within or across directories when to does not exist.
+     * Parent directory of to must already exist (mkdirs). Returns 0 on success. */
     int (*rename)(void *ctx, const char *from, const char *to);      /* 0 on success */
     int (*remove)(void *ctx, const char *path);                      /* 0 on success or if missing */
     int (*read)(void *ctx, const char *path, char *buf, size_t cap); /* bytes read, <0 on error */
     int (*write)(void *ctx, const char *path, const char *data, size_t len); /* create/truncate, 0 ok */
     int (*mkdirs)(void *ctx, const char *file_path);                 /* create parent dirs, 0 ok */
-    /* Copy to a new or truncated file, 0 only if every byte was written and closed. */
-    int (*copy)(void *ctx, const char *from, const char *to);
 } wili_swap_fs;
 
 typedef enum {
