@@ -18,7 +18,7 @@ int bilibiliBenchmark(FILE* configFile) {
         const int repeats = config.value("repeat", 3);
         const auto& cases = config.at("cases");
         if (repeats < 1 || repeats > 8 || cases.empty() || cases.size() > 20) return -1;
-        const std::string root = std::string(CLIENT_ROOT) + "/benchmark-results";
+        const std::string root = "benchmark-results";
         // Never mix a new run with old results. Stage to a fresh game directory.
         if (sceIoMkdir(root.c_str(), 0777) < 0) return -1;
         index = std::fopen((root + "/index.jsonl").c_str(), "wb");
@@ -37,7 +37,7 @@ int bilibiliBenchmark(FILE* configFile) {
                 char pass[16];
                 std::snprintf(pass, sizeof(pass), "/r%02d", repeat);
                 const std::string relative = "benchmark-results/" + id + pass;
-                const std::string logRoot = std::string(CLIENT_ROOT) + "/" + relative;
+                const std::string logRoot = relative;
                 if (logRoot.size() > 110 || sceIoMkdir(logRoot.c_str(), 0777) < 0)
                     throw std::runtime_error("Cannot create pass directory");
                 PlaybackTestSource video, audio;
@@ -48,8 +48,8 @@ int bilibiliBenchmark(FILE* configFile) {
                         path->compare(0, 10, "benchmark/") != 0)
                         throw std::runtime_error("Invalid benchmark path");
                 }
-                if (!video.open(std::string(CLIENT_ROOT) + "/" + videoPath) ||
-                    !audio.open(std::string(CLIENT_ROOT) + "/" + audioPath))
+                if (!video.open(videoPath) ||
+                    !audio.open(audioPath))
                     throw std::runtime_error("Cannot open benchmark media");
                 PspVideoOptions options{};
                 options.source = &video.source;
