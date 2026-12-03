@@ -121,7 +121,7 @@ std::string cachePath(const std::string& bvid) {
         if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') safe.push_back(c);
     }
     if (safe.empty()) safe = "cover";
-    return std::string(CLIENT_ROOT) + "/cache/" + safe + ".jpg";
+    return "cache/" + safe + ".jpg";
 }
 
 VideoCard fromRecommend(const bilibili::RecommendVideoResult& item) {
@@ -264,12 +264,12 @@ void saveLocal(const char* path, const std::vector<LocalVideo>& entries) {
 void saveSearchHistory(const std::vector<std::string>& entries) {
     nlohmann::json root = nlohmann::json::array();
     for (const auto& entry : entries) root.push_back(entry);
-    writeFile(CLIENT_PATH("/search-history.json"), root.dump());
+    writeFile("search-history.json", root.dump());
 }
 
 std::vector<std::string> loadSearchHistory() {
     std::vector<std::string> entries;
-    const std::string text = readFile(CLIENT_PATH("/search-history.json"), 16 * 1024);
+    const std::string text = readFile("search-history.json", 16 * 1024);
     try {
         const auto root = nlohmann::json::parse(text.empty() ? "[]" : text);
         if (root.is_array()) {
@@ -354,24 +354,24 @@ int App::workerEntry(SceSize, void*) {
 }
 
 void App::init() {
-    const bool preferencesLoaded = loadPreferences(CLIENT_PATH("/settings.json"), preferences_);
+    const bool preferencesLoaded = loadPreferences("settings.json", preferences_);
     applyLogPreferences(preferences_);
     hubOpen_ = preferences_.tileHome();
-    std::remove((std::string(CLIENT_ROOT) + "/history.json.part").c_str());
-    if (const SceUID dir = sceIoDopen(CLIENT_PATH("/cache")); dir >= 0) {
+    std::remove("history.json.part");
+    if (const SceUID dir = sceIoDopen("cache"); dir >= 0) {
         SceIoDirent entry{};
         const size_t prefixLen = std::strlen(BILI_HTTP_SPILL_PREFIX);
         while (sceIoDread(dir, &entry) > 0) {
             if (FIO_S_ISREG(entry.d_stat.st_mode) &&
                 std::strncmp(entry.d_name, BILI_HTTP_SPILL_PREFIX, prefixLen) == 0) {
-                std::remove((std::string(CLIENT_ROOT) + "/cache/" + entry.d_name).c_str());
+                std::remove((std::string("cache/") + entry.d_name).c_str());
             }
             std::memset(&entry, 0, sizeof(entry));
         }
         sceIoDclose(dir);
     }
-    history_ = loadLocal(CLIENT_PATH("/history.json"));
-    later_ = loadLocal(CLIENT_PATH("/later.json"));
+    history_ = loadLocal("history.json");
+    later_ = loadLocal("later.json");
     searchHistory_ = loadSearchHistory();
     auto restored = authService_.restore();
     if (restored) {
@@ -379,7 +379,7 @@ void App::init() {
         sessionCheckPending_ = authView_.state == AuthState::Restored;
     } else {
         authError_ = restored.error;
-        logError(CLIENT_PATH("/last-error.txt"), authError_);
+        logError("last-error.txt", authError_);
     }
     loadCachedCards();
     status_ = recommend_.empty() ? "推荐 · 按 " BTN_SQUARE " 搜索，" BTN_TRIANGLE " 刷新" : "缓存首页 · 联网后自动刷新";
@@ -410,7 +410,7 @@ void App::shutdown() {
 
 void App::loadCachedCards() {
     BiliHome cached{};
-    const std::string text = readFile(CLIENT_PATH("/cache/home.json"), 128 * 1024);
+    const std::string text = readFile("cache/home.json", 128 * 1024);
     if (text.empty() || bili_parse_home(text.c_str(), &cached) < 0) return;
     recommend_.clear();
     for (int i = 0; i < cached.count; ++i) {
@@ -1157,7 +1157,7 @@ void App::stopMusic() {
     next.musicRepeat = static_cast<int>(music_->view().repeat);
     music_.reset();  // joins the worker; the audio engine and both sources are closed
     if (next.musicRepeat != preferences_.musicRepeat &&
-        savePreferences(CLIENT_PATH("/settings.json"), next))
+        savePreferences("settings.json", next))
         preferences_ = next;
 }
 
@@ -1226,8 +1226,8 @@ void App::rememberHistory(const VideoCard& card) {
     saveHistory();
 }
 
-void App::saveHistory() { saveLocal(CLIENT_PATH("/history.json"), history_); }
-void App::saveLater() { saveLocal(CLIENT_PATH("/later.json"), later_); }
+void App::saveHistory() { saveLocal("history.json", history_); }
+void App::saveLater() { saveLocal("later.json", later_); }
 void App::saveSearchHistory() { pspapp::saveSearchHistory(searchHistory_); }
 
 void App::startRecommend() {
@@ -1617,7 +1617,7 @@ void App::poll() {
     }
     if (job_ == Job::HistoryReport) {
         if (jobResult_ != 0 && !transfer_cancel && jobTypedError_)
-            logError(CLIENT_PATH("/last-error.txt"), jobTypedError_);
+            logError("last-error.txt", jobTypedError_);
         job_ = Job::None;
         transfer_cancel = 0;
         const Job next = queuedJob_;
@@ -1652,7 +1652,7 @@ void App::poll() {
                                        : jobError_));
         if (navigation_.current().playbackFailed && !transfer_cancel) status_ += " · " BTN_TRIANGLE " 重试";
         if (navigation_.current().error)
-            logError(CLIENT_PATH("/last-error.txt"), navigation_.current().error);
+            logError("last-error.txt", navigation_.current().error);
         if (job_ == Job::Search)
             root().searchError = transfer_cancel ? "" : status_;
         if (job_ == Job::AuthGenerate || job_ == Job::AuthPoll || job_ == Job::AuthCheck ||
@@ -2479,8 +2479,8 @@ void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, Psp
     if (navigation_.current().playbackFailed) {
         navigation_.current().error = pspapp::playbackError(error, stage);
         status_ = errorMessage(navigation_.current().error);
-        logError(CLIENT_PATH("/last-error.txt"), navigation_.current().error);
-        if (FILE *out = std::fopen(CLIENT_PATH("/last-playback-error.txt"), "w")) {
+        logError("last-error.txt", navigation_.current().error);
+        if (FILE *out = std::fopen("last-playback-error.txt", "w")) {
             std::fprintf(out, "stage=%s\nerror=%d\ncleanup_error=%d\nframes=%u\nmessage=%s\n",
                          psp_video_stage_name(stage), error, cacheResult, frames, status_.c_str());
             std::fclose(out);

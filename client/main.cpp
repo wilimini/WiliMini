@@ -31,10 +31,11 @@ PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 // The loader selects the profile before libc initializes this heap.
 PSP_HEAP_SIZE_KB(BILI_CLIENT_HEAP_KB);
 
-int client_storage_index = 0;
-const char *client_storage_device = nullptr;
+const char *client_storage_device = "ms0:";
 
 namespace {
+char storage_root[256];
+char storage_device[16] = "ms0:";
 
 volatile int exiting = 0;
 // Set while psp_video_play owns the main thread. Its cleanup can wait on a
@@ -136,17 +137,17 @@ void networkDialog() {
 
 int main(int argc, char** argv) {
     wili_log_init();
-    const char* root = wili_storage_from_client(argc > 0 && argv ? argv[0] : nullptr);
-    if (!root || chdir(root) < 0) {
+    if (!wili_client_root(argc > 0 && argv ? argv[0] : nullptr,
+                          storage_root, sizeof(storage_root),
+                          storage_device, sizeof(storage_device)) ||
+        chdir(storage_root) < 0) {
         WLOG_E(WLC_CLIENT, "cannot open package root; start through EBOOT.PBP");
         sceKernelDelayThread(5000000);
         sceKernelExitGame();
         return 1;
     }
-    client_storage_index = std::strcmp(root, WILI_STORAGE_MS0) == 0 ? 0
-                         : std::strcmp(root, WILI_STORAGE_EF0) == 0 ? 1 : 2;
-    client_storage_device = std::strncmp(root, "ms0:", 4) == 0 ? "ms0:"
-                          : std::strncmp(root, "ef0:", 4) == 0 ? "ef0:" : "host0:";
+    const char* root = storage_root;
+    client_storage_device = storage_device;
     WLOG_I(WLC_CLIENT, "root=%s", root);
     WLOG_I(WLC_CLIENT, "heap_kib=%d default_buffer_frames=%d",
            BILI_CLIENT_HEAP_KB, pspapp::defaultPlaybackBufferFrames());
@@ -157,7 +158,7 @@ int main(int argc, char** argv) {
     scePowerSetClockFrequency(333, 333, 166);
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
-    sceIoMkdir(CLIENT_PATH("/cache"), 0777);
+    sceIoMkdir("cache", 0777);
 
     ui_init();
     logMemory("ui_init");
@@ -192,7 +193,7 @@ int main(int argc, char** argv) {
     app.setTab(pspapp::Tab::Search);
     ui_render(app);
     const std::string osk_text = ui_input_text("PSP OSK 测试", "");
-    FILE* osk_result = std::fopen(CLIENT_PATH("/osk-result.txt"), "w");
+    FILE* osk_result = std::fopen("osk-result.txt", "w");
     if (osk_result) {
         std::fprintf(osk_result, "%s\n", osk_text.c_str());
         std::fclose(osk_result);
@@ -207,7 +208,7 @@ int main(int argc, char** argv) {
     logMemory("network_init");
     if (net < 0) {
         app.setStatus(pspapp::errorMessage(initError));
-        pspapp::logError(CLIENT_PATH("/last-error.txt"), initError);
+        pspapp::logError("last-error.txt", initError);
     }
     if (net >= 0 && !network_ready() && !network_has_profile()) {
         app.setStatus("请选择 Wi-Fi 连接 · " + std::string(app.preferences().backButton()) + " 返回离线首页");
@@ -252,7 +253,7 @@ int main(int argc, char** argv) {
             logMemory("before_playback");
             PspVideoOptions options{};
             options.path = app.playback().path;
-            options.log_root = CLIENT_ROOT;
+            options.log_root = ".";
             options.source = bili_playback_source(&app.playback());
             options.audio_source = bili_playback_audio_source(&app.playback());
             options.start_ms = app.playbackStartMs();

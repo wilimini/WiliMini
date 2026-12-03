@@ -1242,7 +1242,7 @@ int coverDecoderMain(SceSize, void*) {
                 }
             }
             char path[256]{};
-            std::snprintf(path, sizeof(path), "%s/cache/%s.jpg", CLIENT_ROOT, request.key.c_str());
+            std::snprintf(path, sizeof(path), "cache/%s.jpg", request.key.c_str());
             CoverTexture texture;
             bool ok = false;
             const uint64_t start = sceKernelGetSystemTimeWide();
@@ -5122,7 +5122,7 @@ void drawBrowse(const pspapp::App& app) {
             imageTexture = CoverTexture{};
             imageWidth = imageHeight = 0;
             CoverTexture decoded;
-            if (decodeCoverTexture(std::string(CLIENT_ROOT) + "/cache/" + imageKey + ".jpg", 0, 0, decoded, &imageWidth,
+            if (decodeCoverTexture("cache/" + imageKey + ".jpg", 0, 0, decoded, &imageWidth,
                                    &imageHeight)) {
                 sceKernelDcacheWritebackRange(decoded.buffer.data, static_cast<unsigned>(decoded.buffer.bytes));
                 imageTexture = std::move(decoded);
@@ -5231,9 +5231,9 @@ void ui_init() {
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
     draw_buffer = nullptr;
-    bitmapFontInit(CLIENT_PATH("/wqy.bmf"));
-    titleFontInit(CLIENT_PATH("/title.bmf"));
-    lyricFontInit(CLIENT_PATH("/lyrics.bmf"));
+    bitmapFontInit("wqy.bmf");
+    titleFontInit("title.bmf");
+    lyricFontInit("lyrics.bmf");
 }
 
 void ui_startup_status(const char *message) {
@@ -5784,7 +5784,7 @@ std::string ui_input_text(const std::string& title, const std::string& initial, 
     if (confirmed) *confirmed = false;
     if (builtInKeyboardWanted()) {
         pspapp::PinyinDictionary dictionary;
-        if (dictionary.open(CLIENT_PATH("/pinyin.dat"))) {
+        if (dictionary.open("pinyin.dat")) {
             constexpr size_t kLimit = 96;
             std::string text = initial;
             while (pspapp::utf8Length(text) > kLimit) pspapp::utf8PopBack(text);
@@ -5853,7 +5853,7 @@ std::string ui_input_text(const std::string& title, const std::string& initial, 
     params.data = &data;
 
 #ifdef BILI_DEVICE_OSK_TEST
-    FILE* log = std::fopen(CLIENT_PATH("/osk.log"), "w");
+    FILE* log = std::fopen("osk.log", "w");
 #else
     FILE* log = nullptr;
 #endif

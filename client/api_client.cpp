@@ -97,7 +97,7 @@ bool wbiFresh(std::time_t stamp) {
 // across launches saves the nav round trip before the first signed request.
 // Any unreadable, malformed or expired file is ignored and the key refetched.
 bool loadWbiCache() {
-    std::FILE *file = std::fopen(CLIENT_PATH("/wbi-key.txt"), "r");
+    std::FILE *file = std::fopen("wbi-key.txt", "r");
     if (!file)
         return false;
     long long stamp = 0;
@@ -117,23 +117,23 @@ bool loadWbiCache() {
 
 void saveWbiCache(const std::string &mixin, std::time_t stamp) {
     // Publish through a temporary file so a power loss never leaves a torn key.
-    std::FILE *file = std::fopen(CLIENT_PATH("/wbi-key.txt.part"), "w");
+    std::FILE *file = std::fopen("wbi-key.txt.part", "w");
     if (!file)
         return;
     const bool wrote = std::fprintf(file, "%lld %s\n", static_cast<long long>(stamp), mixin.c_str()) > 0;
     const bool closed = std::fclose(file) == 0;
     if (wrote && closed) {
         // PSP filesystems may refuse to rename over an existing file.
-        std::remove(CLIENT_PATH("/wbi-key.txt"));
-        if (std::rename(CLIENT_PATH("/wbi-key.txt.part"), CLIENT_PATH("/wbi-key.txt")) != 0)
-            std::remove(CLIENT_PATH("/wbi-key.txt.part"));
+        std::remove("wbi-key.txt");
+        if (std::rename("wbi-key.txt.part", "wbi-key.txt") != 0)
+            std::remove("wbi-key.txt.part");
     } else {
-        std::remove(CLIENT_PATH("/wbi-key.txt.part"));
+        std::remove("wbi-key.txt.part");
     }
 }
 
 void clearWbiCache() {
-    std::remove(CLIENT_PATH("/wbi-key.txt"));
+    std::remove("wbi-key.txt");
 }
 
 pspapp::Result<pspapp::ApiResponse> fetchJson(pspapp::HttpClient &http, const std::string &url,

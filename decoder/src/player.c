@@ -93,7 +93,7 @@ static void playback_metadata(int64_t duration_ms, int seekable) {
 
 #include "psp_video.h"
 #include "source_io.h"
-static const char *video_source = "file:./cache/video.mp4";
+static const char *video_source = "file:cache/video.mp4";
 static const char *video_log_root = ".";
 static const PspVideoSource *video_io_source;
 static const PspVideoSource *audio_io_source;
@@ -372,6 +372,12 @@ static void stop_run_log(void)
     current_run_path[0] = 0;
 }
 
+static void format_results_path(char *out, size_t cap, const char *suffix)
+{
+    if (!ROOT || !ROOT[0] || strcmp(ROOT, ".") == 0) snprintf(out, cap, "%s", suffix);
+    else snprintf(out, cap, "%s/%s", ROOT, suffix);
+}
+
 static int select_run_dir(char *path, size_t length)
 {
     static int scan[1024];
@@ -381,7 +387,7 @@ static int select_run_dir(char *path, size_t length)
         path[0] = 0; /* callers treat an empty folder as "do not write results" */
         return 0;
     }
-    snprintf(path, length, "%s/results", ROOT);
+    format_results_path(path, length, "results");
     sceIoMkdir(path, 0777);
     SceUID dir = sceIoDopen(path);
     if (dir >= 0) {
@@ -399,14 +405,17 @@ static int select_run_dir(char *path, size_t length)
                                     WILI_RESULTS_PRUNE_STEP);
     WLOG_D(WLC_IO, "results scan folders=%d next=%d prune=%d", count, next, drops);
     for (int attempt = 0; drops >= 0 && attempt < 8; ++attempt) {
-        snprintf(path, length, "%s/results/run-%03d", ROOT, next + attempt);
+        char rel[32];
+        snprintf(rel, sizeof(rel), "results/run-%03d", next + attempt);
+        format_results_path(path, length, rel);
         /* Some filesystems (PPSSPP's among them) accept mkdir on an existing folder, which
          * would mix two runs; check first, as the original numbering did. */
         SceIoStat existing;
         if (sceIoGetstat(path, &existing) >= 0 || sceIoMkdir(path, 0777) < 0) continue;
         for (int i = 0; i < drops; ++i) {
-            char old[192];
-            snprintf(old, sizeof(old), "%s/results/run-%03d", ROOT, drop[i]);
+            char old[192], old_rel[32];
+            snprintf(old_rel, sizeof(old_rel), "results/run-%03d", drop[i]);
+            format_results_path(old, sizeof(old), old_rel);
             remove_run_dir(old);
         }
         if (drops) WLOG_I(WLC_IO, "results pruned=%d kept_newest=%d", drops, WILI_RESULTS_KEEP);
@@ -415,7 +424,7 @@ static int select_run_dir(char *path, size_t length)
         return 0;
     }
     WLOG_W(WLC_IO, "results run folder unavailable; reusing results/latest");
-    snprintf(path, length, "%s/results/latest", ROOT);
+    format_results_path(path, length, "results/latest");
     sceIoMkdir(path, 0777);
     snprintf(current_run_path, sizeof(current_run_path), "%s", path);
     start_run_log();

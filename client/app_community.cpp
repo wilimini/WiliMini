@@ -1107,7 +1107,7 @@ void App::commentQuickReplies() {
 // ui-fixture.txt in the package directory selects "comments" or "replies".
 void App::loadUiFixture() {
   char mode[16]{};
-  if (FILE *file = std::fopen(CLIENT_PATH("/ui-fixture.txt"), "rb")) {
+  if (FILE *file = std::fopen("ui-fixture.txt", "rb")) {
     std::fread(mode, 1, sizeof(mode) - 1, file);
     std::fclose(file);
   }

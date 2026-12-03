@@ -10,8 +10,10 @@ Connect with `pspsh -p 11000` from a second host terminal.
 
 Before each experiment, save `thlist` and `meminfo` output from `pspsh`.
 In `pspsh`, run `cd host0:/`, then `./build/client/loader/bootstrap.prx`.
-The loader selects a complete package from `ms0:`, then `ef0:`, then
-`host0:/dist/PSP/GAME/WiliMini`.
+The loader resolves the package root from an explicit path argument (`argv[1]`),
+from its own executable path (`argv[0]`, supporting Game Categories such as `CAT_*`
+or renamed folders), or from the fallback roots `ms0:/PSP/GAME/WiliMini`,
+`ef0:/PSP/GAME/WiliMini`, then `host0:/dist/PSP/GAME/WiliMini`.
 Save the `LOADER` and `CLIENT` startup lines.
 
 ## Log format

@@ -88,20 +88,20 @@ static bool playbackTestAutoExit = false;
 
 int controlledPlaybackTest() {
     playbackTestAutoExit = false;
-    if (FILE* benchmark = std::fopen(CLIENT_PATH("/benchmark.json"), "rb"))
+    if (FILE* benchmark = std::fopen("benchmark.json", "rb"))
         return bilibiliBenchmark(benchmark);
     using nlohmann::json;
     json output;
     int code = -1;
     try {
-        FILE* file = std::fopen(CLIENT_PATH("/playback-test.json"), "rb");
+        FILE* file = std::fopen("playback-test.json", "rb");
         if (!file) return -1;
         char text[4096]{};
         const size_t size = std::fread(text, 1, sizeof(text) - 1, file);
         std::fclose(file);
         const auto config = json::parse(text, text + size);
         playbackTestAutoExit = config.value("auto_exit", false);
-        const std::string video = std::string(CLIENT_ROOT) + "/" + config.at("video").get<std::string>();
+        const std::string video = config.at("video").get<std::string>();
         const std::string mode = config.value("mode", "file");
         const int repeats = config.value("repeat", 1);
         if (repeats < 1 || repeats > 8) return -1;
@@ -114,7 +114,7 @@ int controlledPlaybackTest() {
             BiliPlayback networkPlayback{};
             PspVideoOptions options{};
             options.path = video.c_str();
-            options.log_root = CLIENT_ROOT;
+            options.log_root = ".";
             wili_log_set_files(config.value("log_files", false)); // off unless a test asks
             // Match main.cpp: PPSSPP builds with the sceMpeg backend must not fall back to native ME.
             options.backend = BILI_PPSSPP_SCE_MPEG && psp_runtime_detect() == PSP_RUNTIME_PPSSPP
@@ -143,7 +143,7 @@ int controlledPlaybackTest() {
                 options.source = &videoInput.source;
             }
             if (mode == "split") {
-                if (!audioInput.open(std::string(CLIENT_ROOT) + "/" + config.at("audio").get<std::string>(), false, config.value("preload", false))) break;
+                if (!audioInput.open(config.at("audio").get<std::string>(), false, config.value("preload", false))) break;
                 options.audio_source = &audioInput.source;
             }
             PspVideoSettings settings{16, 3, {16, 32, 64}, 1, 1, 75, 0, 0, 100};
@@ -255,7 +255,7 @@ int controlledPlaybackTest() {
             if (code < 0 || result.cancelled) break;
         }
     } catch (...) { output["error"] = "Invalid playback test configuration"; }
-    FILE* file = std::fopen(CLIENT_PATH("/playback-test-result.json"), "wb");
+    FILE* file = std::fopen("playback-test-result.json", "wb");
     if (file) {
         const std::string text = output.dump(2);
         std::fwrite(text.data(), 1, text.size(), file);

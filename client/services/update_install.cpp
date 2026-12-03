@@ -22,6 +22,11 @@ const char* updateResultName(UpdateResult r) {
 uint64_t requiredFreeSpace(uint64_t zipSize) { return zipSize * 2 + (1u << 20); }
 
 namespace {
+std::string joinRoot(const std::string& root, const std::string& rel) {
+    if (root.empty() || root == ".") return rel;
+    if (root.back() == '/') return root + rel;
+    return root + "/" + rel;
+}
 struct FileSource : ByteSource {
     FILE* f;
     uint64_t n = 0;
@@ -75,7 +80,7 @@ struct FileWrite : FileSink {
         if (path.compare(0, 9, "WiliMini/") != 0 || path.size() == 9) return false;
         std::string rel = path.substr(9);
         if (!wili_ok(rel)) return false;
-        cur = root + "/pending/" + rel;
+        cur = joinRoot(root, "pending/" + rel);
         if (!mkdirs(cur)) return false;
         f = std::fopen(cur.c_str(), "wb");
         if (!f) return false;
@@ -93,8 +98,8 @@ struct FileWrite : FileSink {
     }
 };
 void removeTree(const std::string& root, const std::vector<std::string>& names) {
-    for (auto& n : names) std::remove((root + "/pending/" + n).c_str());
-    std::remove((root + "/pending/MANIFEST").c_str());
+    for (auto& n : names) std::remove(joinRoot(root, "pending/" + n).c_str());
+    std::remove(joinRoot(root, "pending/MANIFEST").c_str());
 }
 } // namespace
 
@@ -194,7 +199,7 @@ UpdateResult stageRelease(const std::string& zipPath, const std::string& expecte
     if (!hasEboot || !hasPrx) return UpdateResult::Package; // not a full package: never stage it
     FileWrite w;
     w.root = root;
-    std::remove((root + "/pending/MANIFEST").c_str());
+    std::remove(joinRoot(root, "pending/MANIFEST").c_str());
     for (auto& e : entries) {
         if (e.isDir) continue;
         ZipError z = extractEntry(src, e, w);
@@ -202,7 +207,7 @@ UpdateResult stageRelease(const std::string& zipPath, const std::string& expecte
     }
     std::string manifest;
     for (auto& n : w.names) manifest += n + "\n";
-    std::string mp = root + "/pending/MANIFEST";
+    std::string mp = joinRoot(root, "pending/MANIFEST");
     FILE* m = std::fopen(mp.c_str(), "wb");
     if (!m) { removeTree(root, w.names); return UpdateResult::Storage; }
     bool ok = std::fwrite(manifest.data(), 1, manifest.size(), m) == manifest.size();

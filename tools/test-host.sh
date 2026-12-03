@@ -66,6 +66,9 @@ ${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/playback_controls_test.c -o "$out
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/audio_speed_test.c -lm -o "$out/audio-speed-test"
 "$out/audio-speed-test"
 sh tools/test-update-package.sh
+${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    tests/storage_paths_test.c -o "$out/storage-paths-test"
+"$out/storage-paths-test"
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iplatform/include \
     tests/update_swap_test.c -o "$out/update-swap-test" # includes the library source itself
 "$out/update-swap-test"

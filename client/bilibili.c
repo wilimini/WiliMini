@@ -231,7 +231,7 @@ static int buvid3_valid(const char *value) {
  * sessions. Keep it across launches so Bilibili sees a stable client. */
 static void network_ensure_buvid3(void) {
     if(buvid3[0])return;
-    SceUID fd=sceIoOpen(CLIENT_PATH("/buvid3.txt"),PSP_O_RDONLY,0);
+    SceUID fd=sceIoOpen("buvid3.txt",PSP_O_RDONLY,0);
     if(fd>=0){
         char stored[34]={0};
         const int read=sceIoRead(fd,stored,32);
@@ -245,7 +245,7 @@ static void network_ensure_buvid3(void) {
     buvid_seed=(unsigned)sceKernelGetSystemTimeWide() ^ (unsigned)sceKernelGetSystemTimeLow() ^ 0xA5C31E27u;
     for(int i=0;i<32;++i)buvid3[i]=hex[buvid_random()&15u];
     buvid3[32]=0;
-    fd=sceIoOpen(CLIENT_PATH("/buvid3.txt"),PSP_O_WRONLY|PSP_O_CREAT|PSP_O_TRUNC,0777);
+    fd=sceIoOpen("buvid3.txt",PSP_O_WRONLY|PSP_O_CREAT|PSP_O_TRUNC,0777);
     if(fd>=0){
         sceIoWrite(fd,buvid3,32);
         sceIoClose(fd);
@@ -288,7 +288,7 @@ static void network_report(void) {
 }
 #endif
 int network_has_profile(void) {
-    FILE *f=fopen(CLIENT_PATH("/wifi-profile.txt"),"r");if(!f)return 0;
+    FILE *f=fopen("wifi-profile.txt","r");if(!f)return 0;
     int profile=0;int n=fscanf(f,"%d",&profile);fclose(f);
     return n==1 && profile>0 && profile<100 ? profile : 0;
 }
@@ -299,7 +299,7 @@ void network_remember_profile(void) {
     for(int id=1;id<100;++id){
         netData data;memset(&data,0,sizeof(data));
         if(sceUtilityCheckNetParam(id)>=0 && sceUtilityGetNetParam(id,PSP_NETPARAM_NAME,&data)>=0 && !strcmp(data.asString,current.name)){
-            FILE *f=fopen(CLIENT_PATH("/wifi-profile.txt"),"w");if(f){fprintf(f,"%d\n",id);fclose(f);}return;
+            FILE *f=fopen("wifi-profile.txt","w");if(f){fprintf(f,"%d\n",id);fclose(f);}return;
         }
     }
 }
@@ -526,7 +526,7 @@ static int request(const char *url,Sink *sink) {
         curl_easy_setopt(c,CURLOPT_HEADERDATA,sink->response);
     }
     if(headers)curl_easy_setopt(c,CURLOPT_HTTPHEADER,headers);
-    curl_easy_setopt(c,CURLOPT_CAINFO,CLIENT_PATH("/cacert.pem"));
+    curl_easy_setopt(c,CURLOPT_CAINFO,"cacert.pem");
     curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,authenticated?0L:1L);
     if(sink->response && bili_http_login_host(url))curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
@@ -611,8 +611,8 @@ int bili_http_get_response_spill(const char *url,BiliHttpResponse *out,size_t ra
     if(!cancel && network_connect()<0){out->failure=transfer_cancel?BILI_HTTP_CANCELLED:BILI_HTTP_DISCONNECTED;return -1;}
     const char *spill_dir=NULL;
     if(max_spill_bytes){
-        sceIoMkdir(CLIENT_PATH("/cache"),0777);
-        spill_dir=CLIENT_PATH("/cache");
+        sceIoMkdir("cache",0777);
+        spill_dir="cache";
     }
     Sink sink={.response=out,.cancel=cancel,.spill_on=1};
     if(bili_http_spill_init(&sink.spill,ram_threshold,max_spill_bytes,spill_dir)<0){
@@ -698,13 +698,13 @@ int bili_home(int page,BiliHome *out) {
     if(r==0){
         out->page=page;
         for(int i=0;i<out->count&&!transfer_cancel;++i){
-            char path[192];snprintf(path,sizeof(path),CLIENT_PATH("/cache/%s.jpg"),out->videos[i].bvid);
+            char path[192];snprintf(path,sizeof(path),"cache/%s.jpg",out->videos[i].bvid);
             snprintf(url,sizeof(url),"%s@288w_162h_1c.jpg",out->videos[i].picture);
             get_file(url,path,256*1024,0);
         }
         if(transfer_cancel){free(json);return -1;}
-        FILE *f=fopen(CLIENT_PATH("/cache/home.json.part"),"wb");
-        if(f){size_t len=strlen(json);int ok=fwrite(json,1,len,f)==len;if(fclose(f))ok=0;if(ok)rename(CLIENT_PATH("/cache/home.json.part"),CLIENT_PATH("/cache/home.json"));}
+        FILE *f=fopen("cache/home.json.part","wb");
+        if(f){size_t len=strlen(json);int ok=fwrite(json,1,len,f)==len;if(fclose(f))ok=0;if(ok)rename("cache/home.json.part","cache/home.json");}
     }free(json);return r;
 }
 /* Small videos stay in a RAM window. Large videos are spooled to a temporary
@@ -939,7 +939,7 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "wiliwili");
     curl_easy_setopt(curl, CURLOPT_REFERER, "https://www.bilibili.com");
-    curl_easy_setopt(curl, CURLOPT_CAINFO, CLIENT_PATH("/cacert.pem"));
+    curl_easy_setopt(curl, CURLOPT_CAINFO, "cacert.pem");
     curl_easy_setopt(curl, CURLOPT_CAPATH, (char *)NULL);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
@@ -1644,13 +1644,13 @@ fail:
 int bili_prepare_stream_playback(const BiliStream *stream,const char *cache_key,BiliPlayback *out) {
     if(!stream||!cache_key||!out)return -1;
     memset(out,0,sizeof(*out));
-    snprintf(out->path,sizeof(out->path),CLIENT_PATH("/cache/%s.mp4"),cache_key);
+    snprintf(out->path,sizeof(out->path),"cache/%s.mp4",cache_key);
     return stream_begin(stream,out);
 }
 int bili_prepare_playback(const BiliVideo *v,BiliPlayback *out) {
     if(!v || !out)return -1;
     memset(out,0,sizeof(*out));
-    snprintf(out->path,sizeof(out->path),CLIENT_PATH("/cache/%s_%lld.mp4"),v->bvid,v->cid);
+    snprintf(out->path,sizeof(out->path),"cache/%s_%lld.mp4",v->bvid,v->cid);
     SceUID cached=sceIoOpen(out->path,PSP_O_RDONLY,0);
     if(cached>=0){
         const SceOff end=sceIoLseek(cached,0,SEEK_END);
