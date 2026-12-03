@@ -12,7 +12,6 @@
 /* Stub C symbols normally provided by bilibili.c / app_error.cpp for host tests. */
 extern "C" {
 volatile int transfer_cancel = 0;
-int client_storage_index = 2;
 int network_init(void) { return 0; }
 int network_connect(void) { return 0; }
 int network_ready(void) { return 1; }

@@ -399,7 +399,7 @@ private:
     BilibiliApi api_;
     CommunityService communityService_{api_};
     SearchService searchService_{api_};
-    SessionStore sessions_{CLIENT_PATH("/session.json")};
+    SessionStore sessions_{"session.json"};
     AuthService authService_{api_, sessions_};
     AuthView authView_, stagedAuth_;
     AppError jobTypedError_, authError_;

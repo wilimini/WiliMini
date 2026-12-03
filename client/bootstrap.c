@@ -27,7 +27,7 @@ static int file_exists(const char *path){
 /* settings.json is written by the client; see client/preferences.cpp. */
 static int saved_me_backend(const char *root){
     static char text[4097];
-    char path[128];
+    char path[320];
     snprintf(path,sizeof(path),"%s/settings.json",root);
     SceUID file=sceIoOpen(path,PSP_O_RDONLY,0);
     if(file<0)return WILI_ME_BACKEND_CUSTOM_CORE;
@@ -37,7 +37,7 @@ static int saved_me_backend(const char *root){
 }
 /* A bridge that fails to start is unloaded so the fallback can export me_lab. */
 static int start_bridge(const char *root,int backend){
-    char path[128];
+    char path[320];
     snprintf(path,sizeof(path),"%s/%s",root,wili_me_bridge_file(backend));
     SceUID m=sceKernelLoadModule(path,0,0);if(m<0)return m;
     int status=0;
@@ -46,11 +46,11 @@ static int start_bridge(const char *root,int backend){
     return r;
 }
 int main(int argc,char **argv){
-    (void)argc;(void)argv;
     const int sce_mpeg=BILI_PPSSPP_SCE_MPEG &&
                       psp_runtime_detect() == PSP_RUNTIME_PPSSPP;
-    const char *root=wili_select_storage(file_exists,!sce_mpeg);
-    char path[128];
+    char root_buf[256];
+    const char *root=wili_resolve_package_root(argc,argv,file_exists,!sce_mpeg,root_buf,sizeof(root_buf));
+    char path[320];
     int r=-1;
     if(!root)goto failed;
     /* Finish or roll back a staged update before any module of this package loads (issue #26). */
@@ -60,7 +60,7 @@ int main(int argc,char **argv){
     case WILI_SWAP_ERROR:WLOG_E(WLC_LOADER,"update swap error; starting existing files");break;
     default:break;
     }
-    if(!wili_select_storage(file_exists,!sce_mpeg))goto failed; /* a swap must leave a complete package */
+    if(!wili_package_complete(root,file_exists,!sce_mpeg))goto failed; /* a swap must leave a complete package */
     r=sceUtilityLoadModule(PSP_MODULE_NET_COMMON);
     if(r>=0 || (unsigned)r==SCE_ERROR_MODULE_ALREADY_LOADED)r=sceUtilityLoadModule(PSP_MODULE_NET_INET);
     if(r<0 && (unsigned)r!=SCE_ERROR_MODULE_ALREADY_LOADED)goto failed;
@@ -90,6 +90,6 @@ int main(int argc,char **argv){
     sceKernelExitDeleteThread(0);return 0;
 failed:
     printf("LOADER startup failed: 0x%08x root=%s\n", r, root ? root : "none");
-    pspDebugScreenInit();pspDebugScreenPrintf("WiliMini startup failed: 0x%08x\nRoot: %s\nCheck PRXs, cacert.pem and wqy.bmf.\nSearch order: ms0, ef0, host0.\n",r,root?root:"no complete package");
+    pspDebugScreenInit();pspDebugScreenPrintf("WiliMini startup failed: 0x%08x\nRoot: %s\nCheck PRXs, cacert.pem and wqy.bmf.\n",r,root?root:"no complete package");
     sceKernelDelayThread(5000000);sceKernelExitGame();return 0;
 }

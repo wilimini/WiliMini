@@ -1,6 +1,13 @@
 #include "update_controller.hpp"
 #include <cstdio>
 namespace pspapp {
+namespace {
+std::string joinRoot(const std::string& root, const std::string& rel) {
+    if (root.empty() || root == ".") return rel;
+    if (root.back() == '/') return root + rel;
+    return root + "/" + rel;
+}
+} // namespace
 
 UpdateController::UpdateController(std::string root, std::string running, TransportFactory factory, UpdatePolicy policy)
     : root_(std::move(root)), running_(std::move(running)), factory_(std::move(factory)), policy_(std::move(policy)) {}
@@ -76,7 +83,7 @@ void UpdateController::runInstall() {
     }
     set(UpdateState::Downloading);
     auto transport = factory_(&cancel_);
-    const std::string part = root_ + "/update.part", zip = root_ + "/update.zip";
+    const std::string part = joinRoot(root_, "update.part"), zip = joinRoot(root_, "update.zip");
     UpdateResult r = downloadRelease(*transport, info, part, zip, [this](const UpdateProgress& p) {
         std::lock_guard<std::mutex> lock(mutex_);
         snap_.done = p.done;

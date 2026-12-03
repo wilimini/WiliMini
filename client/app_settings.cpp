@@ -41,8 +41,8 @@ void applyLogPreferences(const Preferences& preferences) {
     wili_log_set_files(preferences.saveLogFiles);
     if (preferences.saveLogFiles) {
         // Whole-session log, kept as wili.log and wili.log.1 (about 256 KiB each at most).
-        sceIoMkdir(CLIENT_PATH("/logs"), 0777);
-        wili_log_sink_start(WILI_LOG_SINK_SESSION, CLIENT_PATH("/logs/wili.log"), 0, 256 * 1024);
+        sceIoMkdir("logs", 0777);
+        wili_log_sink_start(WILI_LOG_SINK_SESSION, "logs/wili.log", 0, 256 * 1024);
     } else {
         wili_log_sink_stop(WILI_LOG_SINK_SESSION);
         wili_log_sink_stop(WILI_LOG_SINK_RUN);
@@ -68,7 +68,7 @@ void App::changeSetting(int direction) {
     const auto item = static_cast<SettingItem>(raw);
     Preferences next = preferences_;
     if (!stepSettingPreference(next, item, direction)) return;
-    if (!savePreferences(CLIENT_PATH("/settings.json"), next)) {
+    if (!savePreferences("settings.json", next)) {
         status_ = text(TextId::settings_save_failed, preferences_.locale);
         return;
     }
@@ -90,7 +90,7 @@ namespace {
 uint64_t packageFreeBytes() {
     struct DevInfo { unsigned maxClusters, freeClusters; int maxSectors, sectorSize, sectorCount; } info{};
     DevInfo* p = &info;
-    const char* dev = std::strncmp(CLIENT_ROOT, "ef0:", 4) == 0 ? "ef0:" : "ms0:";
+    const char* dev = client_storage_device ? client_storage_device : "ms0:";
     if (sceIoDevctl(dev, 0x02425818, &p, sizeof(p), nullptr, 0) < 0) return 0; // unknown: not enforced
     return static_cast<uint64_t>(info.freeClusters) * info.sectorCount * info.sectorSize;
 }
@@ -110,8 +110,8 @@ void App::openUpdate() {
             return true;
         };
         policy.freeSpace = packageFreeBytes;
-        update_.reset(new UpdateController(CLIENT_ROOT, updateVersion_, [](const volatile bool* cancel) {
-            return std::unique_ptr<UpdateTransport>(new CurlUpdateTransport(CLIENT_PATH("/cacert.pem"), cancel));
+        update_.reset(new UpdateController(".", updateVersion_, [](const volatile bool* cancel) {
+            return std::unique_ptr<UpdateTransport>(new CurlUpdateTransport("cacert.pem", cancel));
         }, policy));
     }
     update_->setSource(preferences_.updateChannel == 1 ? 1 : 0);
@@ -154,7 +154,7 @@ void App::startUpdateJob(bool install) {
 }
 
 void App::loadUpdateNotice() {
-    const std::string text = readSettingsText(CLIENT_PATH("/update.notice"), 1024);
+    const std::string text = readSettingsText("update.notice", 1024);
     noticeKind_.clear();
     noticeLog_.clear();
     if (text.empty()) return;
@@ -171,7 +171,7 @@ void App::loadUpdateNotice() {
     if (noticeKind_ != "applied" && noticeKind_ != "failed") { // unknown or damaged: drop it
         noticeKind_.clear();
         noticeLog_.clear();
-        std::remove(CLIENT_PATH("/update.notice"));
+        std::remove("update.notice");
     } else {
         WLOG_I(WLC_CLIENT, "update notice: %s", noticeKind_.c_str());
     }
@@ -180,14 +180,14 @@ void App::loadUpdateNotice() {
 void App::dismissUpdateNotice() {
     noticeKind_.clear();
     noticeLog_.clear();
-    std::remove(CLIENT_PATH("/update.notice"));
+    std::remove("update.notice");
 }
 
 void App::changeUpdateChannel() {
     if (!update_ || updateBusy()) return;
     Preferences next = preferences_;
     next.updateChannel = next.updateChannel == 1 ? 0 : 1;
-    if (!savePreferences(CLIENT_PATH("/settings.json"), next)) {
+    if (!savePreferences("settings.json", next)) {
         status_ = text(TextId::settings_save_failed, preferences_.locale);
         return;
     }
@@ -198,7 +198,7 @@ void App::changeUpdateChannel() {
 void App::updateStorage() {
     coverFiles_ = 0;
     coverBytes_ = 0;
-    const SceUID directory = sceIoDopen(CLIENT_PATH("/cache"));
+    const SceUID directory = sceIoDopen("cache");
     if (directory < 0) {
         status_ = "无法读取封面缓存";
         return;
@@ -242,7 +242,7 @@ void App::activateUtility() {
     } else if (screen() == Screen::About) {
         navigation_.push<LicensesRoute>();
     } else if (screen() == Screen::Licenses) {
-        const std::string path = std::string(CLIENT_ROOT) + "/licenses/" + settingsLicenses[navigation_.get<LicensesRoute>().selection].file;
+        const std::string path = std::string("licenses/") + settingsLicenses[navigation_.get<LicensesRoute>().selection].file;
         auto text = readSettingsText(path.c_str(), 256 * 1024);
         if (text.empty()) {
             status_ = "许可文件缺失或无法读取";
@@ -259,14 +259,14 @@ void App::activateUtility() {
             return;
         }
         navigation_.get<StorageRoute>().clearing = false;
-        const SceUID directory = sceIoDopen(CLIENT_PATH("/cache"));
+        const SceUID directory = sceIoDopen("cache");
         if (directory < 0) { status_ = "无法读取封面缓存"; return; }
         bool failed = false;
         SceIoDirent entry{};
         int result;
         while ((result = sceIoDread(directory, &entry)) > 0) {
             if (coverEntry(entry)) {
-                const std::string path = std::string(CLIENT_ROOT) + "/cache/" + entry.d_name;
+                const std::string path = std::string("cache/") + entry.d_name;
                 if (sceIoRemove(path.c_str()) < 0) failed = true;
             }
             std::memset(&entry, 0, sizeof(entry));
