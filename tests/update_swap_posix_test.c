@@ -23,7 +23,8 @@ int main(void) {
     put(root, "pending/MANIFEST", "EBOOT.PBP\nlib/a.prx\nlib/sub/n.bin\n");
     assert(wili_swap_run(&wili_swap_posix_fs, root) == WILI_SWAP_APPLIED);
     expect(root, "EBOOT.PBP", "new"); expect(root, "lib/a.prx", "new-a"); expect(root, "lib/sub/n.bin", "new-n");
-    expect(root, "settings.json", "user"); expect(root, "lib/a.prx.bak", "old-a");
+    expect(root, "settings.json", "user");
+    expect(root, "backup/EBOOT.PBP", "old"); expect(root, "backup/lib/a.prx", "old-a");
     assert(wili_swap_commit(&wili_swap_posix_fs, root) == 0);
     assert(wili_swap_run(&wili_swap_posix_fs, root) == WILI_SWAP_NONE);
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); assert(system(cmd) == 0);
