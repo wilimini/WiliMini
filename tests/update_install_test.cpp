@@ -81,6 +81,14 @@ int main(int argc, char** argv) {
       assert(downloadRelease(f, s2, part, zip, nullptr) == UpdateResult::ChecksumMismatch);
       f.sums = "garbage"; assert(downloadRelease(f, s2, part, zip, nullptr) == UpdateResult::BadRelease); }
 
+    // Stale/corrupt .part matching zipSize must be deleted on mismatch so the next retry succeeds.
+    { std::ofstream(part, std::ios::binary) << std::string(f.zip.size(), 'X');
+      assert(downloadRelease(f, info, part, zip, nullptr) == UpdateResult::ChecksumMismatch);
+      assert(slurp(part).empty());
+      assert(downloadRelease(f, info, part, zip, nullptr) == UpdateResult::Ok);
+      assert(slurp(zip) == f.zip);
+      std::remove(zip.c_str()); }
+
     // Stage the real zip, then let the loader swap it in.
     std::string root = dir + "/root";
     mkdir(root.c_str(), 0777);

@@ -175,8 +175,12 @@ UpdateResult downloadRelease(UpdateTransport& t, const ReleaseInfo& info, const 
             if (info.zipSize && size > info.zipSize) std::remove(partPath.c_str());
             return UpdateResult::Network; // short: keep for resume
         }
-        FileSource src(partPath);
-        std::string got = sha256Hex(src);
+        std::string got;
+        {
+            // Close the handle before remove/rename: PSP FAT refuses both on an open file.
+            FileSource src(partPath);
+            got = sha256Hex(src);
+        }
         if (got != expected) { std::remove(partPath.c_str()); return UpdateResult::ChecksumMismatch; }
         std::remove(zipPath.c_str());
         if (std::rename(partPath.c_str(), zipPath.c_str()) != 0) return UpdateResult::Storage;
