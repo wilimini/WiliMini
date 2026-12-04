@@ -179,12 +179,17 @@ add_custom_command(
     DEPENDS "${ROOT}/decoder/me/exports.exp" "${ROOT}/cmake/BuildExports.cmake"
     COMMENT "Generating ME bridge exports")
 
-# Each bridge exports the same me_lab ABI plus meLabBackend(); only one is loaded.
+# Each bridge exports me_lab (plus meLabBackend()) and wili_sys; only one is loaded.
 function(add_me_bridge target output_name)
-    add_executable(${target} "${ME_EXPORTS_C}" "${ME_CORE_ROOT}/me-core-mapping.c" ${ARGN})
+    add_executable(${target}
+        "${ME_EXPORTS_C}"
+        "${ME_CORE_ROOT}/me-core-mapping.c"
+        platform/src/wili_sys_kernel.c
+        ${ARGN})
     target_compile_options(${target} PRIVATE -ffunction-sections -fdata-sections)
     target_include_directories(${target} PRIVATE
         "${CMAKE_BINARY_DIR}/generated"
+        "${ROOT}/platform/include"
         "${ROOT}/decoder/me"
         "${ME_MIST_ROOT}"
         "${ME_CORE_ROOT}"
@@ -216,6 +221,7 @@ target_link_libraries(me_bridge_custom_core PRIVATE psppower)
 # Shared client objects that are identical across PSP-1000 and extended profiles.
 add_library(wili_client_objects OBJECT
     platform/src/psp_device.c
+    platform/src/wili_sys.S
     platform/src/wili_log.c
     platform/src/wili_log_sink.c
     platform/src/wili_update_swap.c

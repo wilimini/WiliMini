@@ -64,6 +64,10 @@ private:
     unsigned count_ = 0, page_ = 1, cleanPage_ = 2;
     unsigned int lastFlipVcount_ = 0;
     uint64_t lastDraw_ = 0;
+    uint64_t lastVolPoll_ = 0;
+    uint64_t volumeUntil_ = 0;
+    int lastVolume_ = -1;
+    int lastMuted_ = -1;
     bool haveFrame_ = false;
     bool hasFlipped_ = false;
     bool lastHasOverlay_ = false;

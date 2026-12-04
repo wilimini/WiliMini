@@ -2,6 +2,7 @@
 #include "bitmap_font.hpp"
 #include "services/network.hpp"
 #include "bilibili.h"
+#include "wili_sys.h"
 #include "assets/player_icons.generated.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -478,8 +479,20 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     const uint64_t now = sceKernelGetSystemTimeWide();
     receiveOverlays();
     if (!pixels && now - lastDraw_ < 14000) return 0;
+    if (now - lastVolPoll_ >= 50000) {
+        lastVolPoll_ = now;
+        int muted = 0;
+        const int vol = wiliSysGetVolume(&muted);
+        if (vol >= 0 && vol <= 30) {
+            if (lastVolume_ >= 0 && (vol != lastVolume_ || muted != lastMuted_))
+                volumeUntil_ = now + 2000000;
+            lastVolume_ = vol;
+            lastMuted_ = muted;
+        }
+    }
+    const bool volumeVisible = lastVolume_ >= 0 && volumeUntil_ && now < volumeUntil_;
     const bool visible = status.controls_visible || status.seeking || status.buffering || !haveFrame_;
-    const bool hasOverlay = visible || status.menu_open || status.paused ||
+    const bool hasOverlay = visible || volumeVisible || status.menu_open || status.paused ||
                             (shownMessage_ && now < messageUntil_) ||
                             (status.settings.danmaku_enabled && !comments_.empty()) ||
                             (status.settings.subtitle_track > 0 && !subtitles_.empty());
@@ -643,6 +656,35 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     }
     if (!haveFrame_) text(16, 191, startupLabels_[status.startup_stage == PSP_VIDEO_STAGE_AUDIO_INIT ? 1 :
         status.startup_stage == PSP_VIDEO_STAGE_PLAY ? 2 : 0], white, 464, 14);
+    if (volumeVisible) {
+        // Minimalist monochrome speaker + bar pill (top-center, below title when controls are visible).
+        const int pillX = 172, pillY = visible ? 44 : 16, pillW = 136, pillH = 22;
+        rectangle(pillX, pillY, pillW, pillH, 0x99000000u);
+        const bool isMuted = lastMuted_ > 0 || lastVolume_ == 0;
+        const unsigned iconCol = isMuted ? muted : white;
+        // Speaker body + cone
+        rectangle(pillX + 10, pillY + 9, 3, 4, iconCol);
+        rectangle(pillX + 13, pillY + 7, 2, 8, iconCol);
+        rectangle(pillX + 15, pillY + 6, 2, 10, iconCol);
+        if (isMuted) {
+            // Small mute cross next to speaker
+            rectangle(pillX + 19, pillY + 8, 2, 2, muted);
+            rectangle(pillX + 23, pillY + 8, 2, 2, muted);
+            rectangle(pillX + 21, pillY + 10, 2, 2, muted);
+            rectangle(pillX + 19, pillY + 12, 2, 2, muted);
+            rectangle(pillX + 23, pillY + 12, 2, 2, muted);
+        } else {
+            // Sound wave bars
+            rectangle(pillX + 19, pillY + 9, 1, 4, white);
+            if (lastVolume_ > 10) rectangle(pillX + 21, pillY + 7, 1, 8, white);
+        }
+        const int barX = pillX + 30, barY = pillY + 9, barW = 94, barH = 4;
+        rectangle(barX, barY, barW, barH, 0x55ffffffu);
+        if (!isMuted) {
+            const int fillW = std::clamp((lastVolume_ * barW + 15) / 30, 1, barW);
+            rectangle(barX, barY, fillW, barH, white);
+        }
+    }
     if (shownMessage_ && now < messageUntil_) text(16, 39, overlayMessages_[shownMessage_], muted, 464, 12);
     drawSubtitles(status);
     if (status.menu_open >= 2) {
