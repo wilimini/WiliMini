@@ -1,14 +1,31 @@
 {
-  "family": "WenQuanYi Micro Hei",
+  "family": "WenQuanYi Micro Hei + Google Noto fallback",
   "source": "wqy-microhei-0.2.0-beta.ttc",
   "source_sha256": "e4bca8df123ce01b104780f576ea1a58b9a5ff1662a91124b6d3180cb6c88212",
+  "fallbacks": [
+    {
+      "source": "NotoEmoji-Regular.ttf",
+      "source_sha256": "de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551",
+      "glyphs_added": 3804
+    },
+    {
+      "source": "NotoSansSymbols2-Regular.ttf",
+      "source_sha256": "7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21",
+      "glyphs_added": 2070
+    },
+    {
+      "source": "NotoSans-Regular.ttf",
+      "source_sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
+      "glyphs_added": 1635
+    }
+  ],
   "sizes": [
     12,
     14,
     16
   ],
-  "glyphs": 91053,
-  "coverage": "Latin, symbols, punctuation, kana, BMP CJK and fullwidth",
+  "glyphs": 98562,
+  "coverage": "Latin, Greek, Cyrillic, symbols, punctuation, kana, BMP CJK, fullwidth, Dingbats and monochrome Emoji",
   "format": "4-bit coverage; sorted index; glyphs loaded through a bounded cache",
-  "bytes": 10750484
+  "bytes": 11924096
 }

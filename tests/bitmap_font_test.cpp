@@ -47,6 +47,14 @@ int main(int argc, char** argv) {
         checkGlyph(file, pixels, record, 0x007f);  // Between the ASCII and Latin ranges.
         checkGlyph(file, pixels, record, 0x10ffff);
     }
+    // Zero-width variation selectors and emoji modifiers take zero advance and no glyph.
+    assert(bitmapAdvance(0xFE0Fu, 14) == 0 && !bitmapGlyph(0xFE0Fu, 14));
+    assert(bitmapAdvance(0xFEFFu, 14) == 0 && !bitmapGlyph(0xFEFFu, 14));
+    assert(bitmapAdvance(0x1F3FBu, 14) == 0 && !bitmapGlyph(0x1F3FBu, 14));
+    // Stylized math Latin/digit codepoints fold cleanly to ASCII.
+    assert(bitmapAdvance(0x1D400u, 14) == bitmapAdvance('A', 14));
+    assert(bitmapAdvance(0x1D7CEu, 14) == bitmapAdvance('0', 14));
+    assert(bitmapGlyph(0x1F525u, 14) && bitmapGlyph(0x2728u, 14));
     assert(bitmapAdvance('A', 99) == 99 && !bitmapGlyph('A', 99));
     bitmapFontShutdown();
     assert(bitmapAdvance('A', 14) == 14 && !bitmapGlyph('A', 14));

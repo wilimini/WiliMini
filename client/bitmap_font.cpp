@@ -129,8 +129,52 @@ bool FontIndex::pixels(const Record& record, unsigned char* out, size_t capacity
     return false;
 }
 
+bool isZeroWidth(uint32_t cp) {
+    return (cp >= 0xFE00u && cp <= 0xFE0Fu) ||
+           cp == 0xFEFFu ||
+           (cp >= 0x1F3FBu && cp <= 0x1F3FFu);
+}
+
+// Fold Unicode mathematical/stylized Latin & digit alphabets (frequently used
+// in Bilibili titles and nicknames) to plain ASCII so they render crisply at
+// 12-16 px on PSP instead of falling back to '?'.
+uint32_t normalizeCodepoint(uint32_t cp) {
+    if (cp >= 0x1D400u && cp <= 0x1D6A3u) {
+        const uint32_t offset = (cp - 0x1D400u) % 52u;
+        return offset < 26u ? ('A' + offset) : ('a' + offset - 26u);
+    }
+    if (cp >= 0x1D7CEu && cp <= 0x1D7FFu) {
+        return '0' + ((cp - 0x1D7CEu) % 10u);
+    }
+    switch (cp) {
+        case 0x2102u: return 'C';
+        case 0x210Au: return 'g';
+        case 0x210Bu: case 0x210Cu: case 0x210Du: return 'H';
+        case 0x210Eu: return 'h';
+        case 0x2110u: case 0x2111u: return 'I';
+        case 0x2112u: return 'L';
+        case 0x2115u: return 'N';
+        case 0x2119u: return 'P';
+        case 0x211Au: return 'Q';
+        case 0x211Bu: case 0x211Cu: case 0x211Du: return 'R';
+        case 0x2124u: case 0x2128u: return 'Z';
+        case 0x212Cu: return 'B';
+        case 0x212Du: return 'C';
+        case 0x212Fu: return 'e';
+        case 0x2130u: return 'E';
+        case 0x2131u: return 'F';
+        case 0x2133u: return 'M';
+        case 0x2134u: return 'o';
+        default: break;
+    }
+    return cp;
+}
+
 bool bodyRecord(uint32_t cp, int size, Record& record) {
-    return bodyFont.find(cp, size, record) || (cp != '?' && bodyFont.find('?', size, record));
+    if (bodyFont.find(cp, size, record)) return true;
+    const uint32_t folded = normalizeCodepoint(cp);
+    if (folded != cp && bodyFont.find(folded, size, record)) return true;
+    return cp != '?' && bodyFont.find('?', size, record);
 }
 }
 
@@ -147,7 +191,7 @@ void bitmapFontShutdown() {
 }
 
 const BitmapGlyph* bitmapGlyph(uint32_t cp, int size) {
-    if (bodyFont.offsets.empty()) return nullptr;
+    if (bodyFont.offsets.empty() || isZeroWidth(cp)) return nullptr;
     const size_t slotHash = frontIndex(cp, size);
     if (const BitmapGlyph* hit = front[slotHash]; hit && hit->codepoint == cp && hit->size == size) return hit;
     for (const auto& glyph : cache)
@@ -164,6 +208,7 @@ const BitmapGlyph* bitmapGlyph(uint32_t cp, int size) {
 }
 
 int bitmapAdvance(uint32_t cp, int size) {
+    if (isZeroWidth(cp)) return 0;
     if (pspapp::isButtonIcon(cp)) return bitmapIconWidth(cp, size) + 2;
     Record record;
     return bodyRecord(cp, size, record) ? record.advance : size;
