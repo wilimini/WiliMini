@@ -12,6 +12,8 @@
 #include <pspdmac.h>
 #include <pspgu.h>
 #include <pspkernel.h>
+#include <psppower.h>
+#include <psprtc.h>
 
 namespace pspapp {
 namespace {
@@ -557,7 +559,27 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     if (visible) {
         gradient(0, 62, 175, 0);
         gradient(166, 106, 0, 225);
-        text(16, 12, title_, white, 464, 14);
+        text(16, 12, title_, white, 396, 14);
+        {
+            ScePspDateTime localTime{};
+            if (sceRtcGetCurrentClockLocalTime(&localTime) >= 0) {
+                char clockText[16];
+                std::snprintf(clockText, sizeof(clockText), "%02d:%02d", localTime.hour, localTime.minute);
+                text(404, 14, clockText, white, 444, 12);
+            }
+            int percent = scePowerGetBatteryLifePercent();
+            if (percent < 0 || percent > 100) percent = 100;
+            const bool charging = scePowerIsBatteryCharging() > 0;
+            const unsigned fillCol = charging ? 0xff7be888u : (percent <= 20 ? 0xff5252ffu : white);
+            // Hollow 18x9 battery outline + 2x5 terminal nub, proportional fill bar inside.
+            rectangle(446, 16, 18, 1, white);
+            rectangle(446, 24, 18, 1, white);
+            rectangle(446, 17, 1, 7, white);
+            rectangle(463, 17, 1, 7, white);
+            rectangle(464, 18, 2, 5, white);
+            const int fillW = std::clamp((percent * 14 + 50) / 100, 1, 14);
+            rectangle(448, 18, fillW, 5, fillCol);
+        }
         const int64_t position = status.seeking ? status.preview_ms : status.position_ms;
         char elapsed[32], duration[32], times[72];
         timestamp(elapsed, sizeof(elapsed), position);

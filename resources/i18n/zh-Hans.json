@@ -111,7 +111,7 @@
   "hint_browse_pgc_tabs": "{icon_dpad} 选择  {confirm} 详情  {icon_l}{icon_r} 分区  {icon_square} 筛选  {back} 返回",
   "hint_browse_pgc_index": "{icon_dpad} 选择  {confirm} 详情  {icon_square} 筛选  {icon_triangle} 刷新  {back} 返回",
   "hint_browse_pgc_filter": "{icon_l}{icon_r} 分类  {icon_up_down} 行  {icon_left_right} 选项  {confirm} 应用  {icon_triangle} 重置  {back} 取消",
-  "hint_browse_season": "{icon_up_down} 选择  {icon_left} 分集 {icon_right} 简介  {confirm} 打开  {icon_square} 追番  {back} 返回",
+  "hint_browse_season": "{icon_up_down} 选择  {icon_l} 分集 {icon_r} 简介  {confirm} 打开  {icon_square} 追番  {back} 返回",
   "hint_browse_space_follow": "{icon_up_down} 选择  {confirm} 打开  {icon_square} 取消关注  {back} 返回",
   "hint_browse_space_unfollow": "{icon_up_down} 选择  {confirm} 打开  {icon_square} 关注  {back} 返回",
   "hint_browse_dynamic_unlike": "{icon_up_down} 选择  {confirm} 打开  {icon_square} 取消点赞  {back} 返回",

@@ -111,7 +111,7 @@
   "hint_browse_pgc_tabs": "{icon_dpad} Select  {confirm} Details  {icon_l}{icon_r} Section  {icon_square} Filter  {back} Back",
   "hint_browse_pgc_index": "{icon_dpad} Select  {confirm} Details  {icon_square} Filter  {icon_triangle} Refresh  {back} Back",
   "hint_browse_pgc_filter": "{icon_l}{icon_r} Type  {icon_up_down} Row  {icon_left_right} Value  {confirm} Apply  {icon_triangle} Reset  {back} Cancel",
-  "hint_browse_season": "{icon_up_down} Select  {icon_left} Episodes {icon_right} Intro  {confirm} Open  {icon_square} Follow  {back} Back",
+  "hint_browse_season": "{icon_up_down} Select  {icon_l} Episodes {icon_r} Intro  {confirm} Open  {icon_square} Follow  {back} Back",
   "hint_browse_space_follow": "{icon_up_down} Select  {confirm} Open  {icon_square} Unfollow  {back} Back",
   "hint_browse_space_unfollow": "{icon_up_down} Select  {confirm} Open  {icon_square} Follow  {back} Back",
   "hint_browse_dynamic_unlike": "{icon_up_down} Select  {confirm} Open  {icon_square} Unlike  {back} Back",

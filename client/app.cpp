@@ -543,6 +543,16 @@ void App::shoulder(int direction) {
             back();
             return;
         }
+        if (kind == BrowseKind::Season) {
+            auto &frame = browseState();
+            for (size_t i = 0; i < frame.page.items.size(); ++i)
+                if ((direction > 0 && frame.page.items[i].next.kind == BrowseKind::Text) ||
+                    (direction < 0 && frame.page.items[i].next.kind == BrowseKind::Episode)) {
+                    frame.selection = i;
+                    return;
+                }
+            return;
+        }
 #if BILI_EXTENDED_FEATURES
         auto &frame = browseState();
         if (frame.pgcFilter.open) {

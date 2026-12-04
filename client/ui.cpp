@@ -4674,9 +4674,9 @@ void drawPgcEpisodes(const pspapp::App& app) {
             ? "共" + std::to_string(totalEpisodes) + "集" : page.subtitle, 456);
         fillRect(12, 43, 456, 1, kLine);
     }
-    drawText(12, 48, 0.5f, synopsis ? kTextDim : kPink, "分集", 36);
-    drawText(60, 48, 0.5f, synopsis ? kPink : kTextDim, "简介", 36);
-    fillRect(synopsis ? 60 : 12, 62, 24, mat ? 2 : 1, kPink);
+    drawText(12, 48, 0.5f, synopsis ? kTextDim : kPink, BTN_L " 分集", 52);
+    drawText(72, 48, 0.5f, synopsis ? kPink : kTextDim, "简介 " BTN_R, 52);
+    fillRect(synopsis ? 72 : 12, 62, 42, mat ? 2 : 1, kPink);
     if (synopsis) {
         if (mat) drawMaterialCard(12, 70, 456, 173, 4, false);
         drawWrapped(mat ? 22 : 12, 76, 0.7f, kText, page.description, mat ? 436 : 456, 8, bodySize + 4);
