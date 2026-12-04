@@ -75,6 +75,9 @@ void network_trim_idle_http(void);
 /* Resolver result storage lock; network_init()/network_close() own the lifetime. */
 void psp_dns_init(void);
 void psp_dns_shutdown(void);
+/* Syncs process UTC clock offset once via SNTP (UDP 123) after Wi-Fi connects.
+ * Returns 0 if synced, -1 otherwise. */
+int psp_clock_sync_sntp(void);
 extern volatile int transfer_cancel;
 extern volatile unsigned transfer_kb, transfer_total_kb;
 extern char network_error[160];

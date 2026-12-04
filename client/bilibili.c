@@ -310,6 +310,7 @@ int network_connect(void) {
         return -1;
     }
     if(network_ready()){
+        psp_clock_sync_sntp();
 #ifdef BILI_DEVICE_LIVE
         network_report();
 #endif
@@ -320,6 +321,7 @@ int network_connect(void) {
     if(profile && sceNetApctlConnect(profile)>=0){
         for(int n=0;n<200&&!transfer_cancel&&!network_interrupted(generation);++n){
             if(network_ready()){
+                psp_clock_sync_sntp();
 #ifdef BILI_DEVICE_LIVE
                 network_report();
 #endif
