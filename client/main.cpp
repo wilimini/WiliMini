@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
     if (callbackStart < 0) WLOG_E(WLC_CLIENT, "callback thread failed: %08x", callbackStart);
     scePowerSetClockFrequency(333, 333, 166);
     sceCtrlSetSamplingCycle(0);
-    sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     sceIoMkdir("cache", 0777);
 
     ui_init();

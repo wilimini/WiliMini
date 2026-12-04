@@ -66,7 +66,7 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -Wno-null-pointer-subtraction -fsan
     client/services/pgc_index.cpp client/services/community_service.cpp client/services/stream_json.cpp \
     -o "$out/pgc-index-test"
 "$out/pgc-index-test"
-${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/playback_controls_test.c -o "$out/playback-controls-test"
+${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/playback_controls_test.c -lm -o "$out/playback-controls-test"
 "$out/playback-controls-test"
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/audio_speed_test.c -lm -o "$out/audio-speed-test"
 "$out/audio-speed-test"

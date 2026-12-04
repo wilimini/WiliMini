@@ -112,5 +112,78 @@ int main(void) {
     pc_input(&s, PC_CONFIRM, 2400000);
     assert(s.settings.speed_pct == 150 && s.menu_open == PC_FOOTER);
 
+    /* Analog jog-wheel scrubbing: push to rim, rotate CW to seek forward,
+     * CCW to seek backward, hold on rim without premature commit, release to commit. */
+    init(&s);
+    s.position_ms = 60000;
+    s.duration_ms = 300000;
+    int64_t t = 1100000;
+    /* Pushing straight to rim without rotating must not trigger seeking. */
+    pc_analog(&s, 128, 10, t);
+    assert(s.jog_engaged && !s.seeking);
+    assert(pc_input(&s, 0, t) == PC_NONE);
+    /* Rotate clockwise 180 degrees in 18 steps of 10 deg (slow: 50ms/step). */
+    for (int i = 1; i <= 18; ++i) {
+        t += 50000;
+        const double a = -1.5707963 + i * (3.14159265 / 18.0);
+        const int lx = 128 + (int)(110.0 * cos(a));
+        const int ly = 128 + (int)(110.0 * sin(a));
+        pc_analog(&s, lx, ly, t);
+        assert(pc_input(&s, 0, t) == PC_NONE);
+    }
+    assert(s.seeking && s.visible && s.preview_ms > 60000);
+    const int64_t cw_ms = s.preview_ms;
+    /* Holding at rim does not prematurely commit even after 1 second. */
+    t += 1000000;
+    pc_analog(&s, 128, 238, t);
+    assert(pc_input(&s, 0, t) == PC_NONE && s.seeking);
+    /* Rotate counter-clockwise 180 degrees back -> preview decreases. */
+    for (int i = 1; i <= 18; ++i) {
+        t += 50000;
+        const double a = 1.5707963 - i * (3.14159265 / 18.0);
+        const int lx = 128 + (int)(110.0 * cos(a));
+        const int ly = 128 + (int)(110.0 * sin(a));
+        pc_analog(&s, lx, ly, t);
+        assert(pc_input(&s, 0, t) == PC_NONE);
+    }
+    assert(s.preview_ms < cw_ms);
+    /* Releasing stick to center arms commit and fires PC_SEEK after 400ms. */
+    t += 20000;
+    pc_analog(&s, 128, 128, t);
+    assert(!s.jog_engaged && pc_input(&s, 0, t) == PC_NONE);
+    t += 400000;
+    assert(pc_input(&s, 0, t) == PC_SEEK);
+
+    /* Pressing PC_BACK while holding on rim cancels scrub cleanly. */
+    init(&s);
+    s.position_ms = 60000;
+    s.duration_ms = 300000;
+    t = 1100000;
+    pc_analog(&s, 128, 10, t);
+    for (int i = 1; i <= 6; ++i) {
+        t += 50000;
+        const double a = -1.5707963 + i * (3.14159265 / 18.0);
+        pc_analog(&s, 128 + (int)(110.0 * cos(a)), 128 + (int)(110.0 * sin(a)), t);
+        pc_input(&s, 0, t);
+    }
+    assert(s.seeking);
+    t += 20000;
+    assert(pc_input(&s, PC_BACK, t) == PC_NONE);
+    assert(!s.seeking && !s.jog_active);
+
+    /* Long video (2 hours): fast spin scales with duration (~5 turns across video). */
+    init(&s);
+    s.position_ms = 0;
+    s.duration_ms = 7200000; /* 2 hours */
+    t = 1100000;
+    pc_analog(&s, 128, 10, t);
+    for (int i = 1; i <= 36; ++i) {
+        t += 10000; /* 10 deg per 10ms = ~17.5 rad/s fast spin */
+        const double a = -1.5707963 + i * (3.14159265 / 18.0);
+        pc_analog(&s, 128 + (int)(110.0 * cos(a)), 128 + (int)(110.0 * sin(a)), t);
+        pc_input(&s, 0, t);
+    }
+    assert(s.seeking && s.preview_ms >= 600000); /* > 10 minutes in 1 fast turn */
+
     puts("playback controls: PASS");
 }

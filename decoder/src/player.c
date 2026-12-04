@@ -151,13 +151,17 @@ static int video_cancel_thread(SceSize size, void *arg) {
             if (pad.Buttons & PSP_CTRL_RTRIGGER) keys |= PC_FORWARD;
             /* Seek keys stay live while a native seek is in flight so repeated
              * presses accumulate; only the pre-play stages ignore them. */
-            if (video_stage != PSP_VIDEO_STAGE_PLAY ||
-                (playback_seeking && !native_seek_enabled))
+            const int seek_allowed = video_stage == PSP_VIDEO_STAGE_PLAY &&
+                                     !(playback_seeking && !native_seek_enabled);
+            if (!seek_allowed)
                 keys &= ~(PC_LEFT | PC_RIGHT | PC_REWIND | PC_FORWARD);
             int chained = 0;
             sceKernelWaitSema(controls_lock, 1, NULL);
             if (presenter && presenter->update_settings) presenter->update_settings(presenter->opaque, &controls.settings);
-            int action = pc_input(&controls, keys, sceKernelGetSystemTimeWide());
+            const int64_t input_now = sceKernelGetSystemTimeWide();
+            if (seek_allowed) pc_analog(&controls, pad.Lx, pad.Ly, input_now);
+            else pc_analog(&controls, 128, 128, input_now);
+            int action = pc_input(&controls, keys, input_now);
 #if BILI_EXTENDED_FEATURES
             __atomic_store_n(&playback_speed_pct,
                              controls.speed_enabled ? pc_speed_normalize(controls.settings.speed_pct) : 100,

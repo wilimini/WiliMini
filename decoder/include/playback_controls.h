@@ -1,6 +1,7 @@
 #ifndef WILI_PLAYBACK_CONTROLS_H
 #define WILI_PLAYBACK_CONTROLS_H
 #include <stdint.h>
+#include <math.h>
 #include "psp_video.h"
 #include <string.h>
 
@@ -27,6 +28,9 @@ typedef struct {
     PspVideoSettings settings;
     int64_t position_ms, duration_ms, preview_ms;
     int64_t paused_at, paused_total, hide_at, repeat_at, commit_at;
+    int jog_engaged, jog_active;
+    float jog_angle, jog_accum, jog_speed;
+    int64_t jog_last_us;
 } PlaybackControls;
 static inline int64_t pc_clock(const PlaybackControls *s, int64_t now) {
     return (s->paused ? s->paused_at : now) - s->paused_total;
@@ -62,12 +66,13 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
         if (s->menu_open) { s->menu_open--; s->visible = s->menu_open != PC_PLAYING; s->hide_at = now + 3000000; return PC_NONE; }
         if (!s->seeking) return PC_EXIT;
         s->seeking = 0; s->commit_at = 0; s->direction = direction;
+        s->jog_active = 0; s->jog_accum = 0.0f;
         s->hide_at = now + 3000000;
         return PC_NONE;
     }
     if (pressed & PC_PANEL) {
         s->menu_open = !s->menu_open;
-        if (s->menu_open) { s->seeking = 0; s->commit_at = 0; s->direction = 0; }
+        if (s->menu_open) { s->seeking = 0; s->commit_at = 0; s->direction = 0; s->jog_active = 0; s->jog_accum = 0.0f; }
         s->visible = s->menu_open != PC_PLAYING;
         s->hide_at = now + 3000000;
         return PC_NONE;
@@ -172,12 +177,88 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
             s->seeking = s->visible = 1;
         }
         s->commit_at = 0;
-    } else if (s->seeking) {
+    } else if (s->seeking && !(s->jog_active && s->jog_engaged)) {
         if (!s->commit_at) s->commit_at = now + 400000;
         if (now >= s->commit_at) return PC_SEEK;
     }
     s->direction = direction;
     if (!s->paused && !s->seeking && !s->menu_open && now >= s->hide_at) s->visible = 0;
     return PC_NONE;
+}
+/* Analog stick jog-wheel scrubbing: push to the rim and rotate clockwise to
+ * seek forward, counter-clockwise to seek backward; release to commit. */
+static inline void pc_analog(PlaybackControls *s, int lx, int ly, int64_t now) {
+    if (!s->armed || !s->seekable || s->menu_open) {
+        s->jog_engaged = 0;
+        s->jog_active = 0;
+        s->jog_accum = 0.0f;
+        s->jog_speed = 0.0f;
+        return;
+    }
+    const int dx = lx - 128;
+    const int dy = ly - 128;
+    const int r2 = dx * dx + dy * dy;
+    const int engage_r2 = 88 * 88;
+    const int release_r2 = 64 * 64;
+    if (!s->jog_engaged) {
+        if (r2 < engage_r2) return;
+        s->jog_engaged = 1;
+        s->jog_active = 0;
+        s->jog_angle = atan2f((float)dy, (float)dx);
+        s->jog_accum = 0.0f;
+        s->jog_speed = 0.0f;
+        s->jog_last_us = now;
+        return;
+    }
+    if (r2 < release_r2) {
+        s->jog_engaged = 0;
+        s->jog_active = 0;
+        s->jog_accum = 0.0f;
+        s->jog_speed = 0.0f;
+        return;
+    }
+    const float pi = 3.14159265f;
+    const float angle = atan2f((float)dy, (float)dx);
+    float delta = angle - s->jog_angle;
+    if (delta > pi) delta -= 2.0f * pi;
+    else if (delta < -pi) delta += 2.0f * pi;
+    s->jog_angle = angle;
+    const int64_t dt_us = now - s->jog_last_us;
+    s->jog_last_us = now;
+    if (dt_us >= 5000 && dt_us <= 200000) {
+        const float inst = fabsf(delta) / ((float)dt_us * 1e-6f);
+        s->jog_speed = s->jog_speed * 0.7f + inst * 0.3f;
+    }
+    s->jog_accum += delta;
+    const float activate_rad = 0.40f; /* ~23 deg deadband before scrubbing starts */
+    const float step_rad = 0.20943951f; /* 12 deg = 30 steps per full turn */
+    if (!s->jog_active) {
+        if (fabsf(s->jog_accum) < activate_rad) return;
+        s->jog_active = 1;
+        s->jog_accum += s->jog_accum > 0.0f ? -activate_rad : activate_rad;
+        if (!s->seeking) s->preview_ms = s->position_ms;
+        s->seeking = 1;
+        s->visible = 1;
+        s->commit_at = 0;
+    }
+    while (fabsf(s->jog_accum) >= step_rad) {
+        int64_t step_ms = 1000;
+        if (s->jog_speed >= 16.0f) {
+            const int64_t scaled = s->duration_ms > 0 ? (s->duration_ms / 150000) * 1000 : 0;
+            step_ms = scaled > 4000 ? scaled : 4000;
+        } else if (s->jog_speed >= 9.0f) {
+            const int64_t scaled = s->duration_ms > 0 ? (s->duration_ms / 360000) * 1000 : 0;
+            step_ms = scaled > 2000 ? scaled : 2000;
+        }
+        if (!s->seeking) s->preview_ms = s->position_ms;
+        s->preview_ms += s->jog_accum > 0.0f ? step_ms : -step_ms;
+        if (s->preview_ms < 0) s->preview_ms = 0;
+        if (s->duration_ms > 0 && s->preview_ms >= s->duration_ms)
+            s->preview_ms = s->duration_ms > 1000 ? s->duration_ms - 1000 : 0;
+        s->jog_accum += s->jog_accum > 0.0f ? -step_rad : step_rad;
+        s->seeking = 1;
+        s->visible = 1;
+        s->commit_at = 0;
+    }
 }
 #endif
