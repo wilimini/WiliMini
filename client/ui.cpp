@@ -1433,8 +1433,6 @@ void drawHeader(const pspapp::App& app) {
                 title = pspapp::text(pspapp::TextId::page_storage_title, app.preferences().locale); break;
             case pspapp::Screen::Update:
                 title = pspapp::text(pspapp::TextId::page_update_title, app.preferences().locale); break;
-            case pspapp::Screen::Help:
-                title = pspapp::text(pspapp::TextId::page_help_title, app.preferences().locale); break;
             case pspapp::Screen::About:
                 title = pspapp::text(pspapp::TextId::page_about_title, app.preferences().locale); break;
             case pspapp::Screen::Licenses:
@@ -1525,17 +1523,6 @@ void drawHeader(const pspapp::App& app) {
                     fillRect(39 + i * 56, 46, 24, 2, kPink);
             }
         }
-    }
-    char meta[32]{};
-    if (app.tab() == pspapp::Tab::Mine)
-        std::snprintf(meta, sizeof(meta), "LOCAL");
-    else
-        std::snprintf(meta, sizeof(meta), "P%d", app.page());
-    if (mat) {
-        const int pw = bitmapMeasure(meta, 12) + 12;
-        drawText(468 - pw, 8, 0.5f, kMatAppBarDim, meta, pw, true);
-    } else {
-        drawText(430, 6, 0.5f, kTextDim, meta, 40);
     }
 }
 
@@ -2852,16 +2839,7 @@ void drawDetailTabs(const pspapp::App& app, int activeTab) {
     using namespace pspapp;
     const VideoDetailView* detail = app.parentDetail();
     const bool hasCol = detail && !detail->collection.episodes.empty();
-    std::string leftLabel = "操作";
-    if (hasCol) {
-        const auto& col = detail->collection;
-        const int total = col.totalCount > 0 ? col.totalCount : static_cast<int>(col.episodes.size());
-        leftLabel = "合集 ";
-        if (col.currentIndex >= 0)
-            leftLabel += std::to_string(col.windowOffset + static_cast<size_t>(col.currentIndex) + 1) + "/";
-        leftLabel += std::to_string(total);
-    }
-    const std::string tabs[3] = {leftLabel, "详情", "评论"};
+    const std::string tabs[3] = {hasCol ? "合集" : "操作", "详情", "评论"};
     const bool mat = app.preferences().shellLayout();
     const uint32_t activeCol = mat ? kMatOnAppBar : kText;
     const uint32_t dimCol = mat ? ((kMatOnAppBar & 0x00ffffffu) | 0x99000000u) : kTextDim;
@@ -3187,11 +3165,6 @@ void drawTilesHeader(const pspapp::App& app) {
         if (active) fillRect(x, 24, width, pivotFocus ? 3 : 1, kPink);
         x += width + 16;
     }
-    if (app.tab() != Tab::Mine) {
-        char meta[16]{};
-        std::snprintf(meta, sizeof(meta), "P%d", app.page());
-        drawText(436, 8, 0.5f, kTextDim, meta, 36);
-    }
 }
 
 // Header for the tab pages: status bar, a large lowercase title and the pivot row of sections.
@@ -3213,33 +3186,6 @@ void drawMetroHeader(const pspapp::App& app) {
         const int width = bitmapMeasure(label, 16);
         if (active) fillRect(x, 63, width, pivotFocus ? 3 : 1, kPink);
         x += width + 16;
-    }
-}
-
-// Flip-in transition for a page that just appeared: squeezes the finished frame toward the
-// centre line and releases it. The frame so far is copied by the GE into spare VRAM (past the
-// two frame buffers and the depth buffer) and drawn back scaled, so the CPU never reads VRAM.
-constexpr unsigned kFrameBytes = 512 * 272 * 4;
-constexpr unsigned kSqueezeOffset = 2 * kFrameBytes + 512 * 272 * 2;
-void* vramPointer(unsigned offset) { return reinterpret_cast<void*>(0x44000000u + offset); }
-
-void squeezePage(int64_t now) {
-    const float t = clamp01((now - pageFx.enterMs) / 200.f);
-    if (t >= 1.f) return;
-    const float f = 0.55f + 0.45f * easeOut(t);  // opens from 55% height, not from a flat line
-    constexpr int half = 129;  // rows 0..257 around the centre line
-    geBarrier();  // the frame is complete up to here
-    sceGuCopyImage(GU_PSM_8888, 0, 0, kWidth, kHeight, 512, vramPointer(static_cast<unsigned>(reinterpret_cast<uintptr_t>(draw_buffer))),
-                   0, 0, 512, vramPointer(kSqueezeOffset));
-    geBarrier();  // the copy has finished before it is sampled
-    int rows = 0;  // rows on each side of the centre line that still show the page
-    while (rows < half && static_cast<int>(rows / f) < half) ++rows;
-    fillRect(0, 0, kWidth, 2 * half, kBackground);
-    if (rows > 0) {
-        const int span = std::min(half, static_cast<int>(rows / f + 0.5f));
-        const TexState copy{TexKind::Color8888, vramPointer(kSqueezeOffset), 512, 512};
-        geSprite(copy, 0, half - rows, kWidth, rows, 0, half - span, kWidth, span, 0xffffffffu, 0, 0, kWidth, kHeight);
-        geSprite(copy, 0, half, kWidth, rows, 0, half, kWidth, span, 0xffffffffu, 0, 0, kWidth, kHeight);
     }
 }
 
@@ -3767,7 +3713,7 @@ void drawDetail(const pspapp::App& app) {
     drawText(151, 92, 0.5f, kTextDim, stats, 317);
 
     drawText(12, 113, 0.5f, kPink, std::string(app.preferences().confirmButton()) + " 播放", 74);
-    drawText(86, 113, 0.5f, kTextDim, BTN_R " 评论", 74);
+    drawText(86, 113, 0.5f, kTextDim, BTN_TRIANGLE " UP主", 74);
     drawText(158, 113, 0.5f, app.currentIsLater() ? kPink : kTextDim,
              app.currentIsLater() ? BTN_SQUARE " 已稍后" : BTN_SQUARE " 稍后", 90);
     drawText(268, 113, 0.5f, kTextDim, formatCount(detail.like) + " 赞 · " + formatCount(detail.favorite) + " 收藏", 200);
@@ -3821,14 +3767,14 @@ void drawDetailMaterial(const pspapp::App& app) {
     }
     drawText(12, 126, 0.5f, kMatOnPrimary, playText, playW, true);
 
-    const int commentX = 12 + playW + 8;
-    const std::string commentText = BTN_R " 评论";
-    const int commentW = std::max(64, bitmapMeasure(commentText, 12) + 18);
+    const int upBtnX = 12 + playW + 8;
+    const std::string upBtnText = BTN_TRIANGLE " UP主";
+    const int upBtnW = std::max(64, bitmapMeasure(upBtnText, 12) + 18);
     // M2 outlined buttons: 12% outline, label in the primary colour.
-    drawMaterialOutlinedRect(commentX, 122, commentW, 21, 4, kMatOutline, kPanel);
-    drawText(commentX, 126, 0.5f, kPink, commentText, commentW, true);
+    drawMaterialOutlinedRect(upBtnX, 122, upBtnW, 21, 4, kMatOutline, kPanel);
+    drawText(upBtnX, 126, 0.5f, kPink, upBtnText, upBtnW, true);
 
-    const int laterX = commentX + commentW + 8;
+    const int laterX = upBtnX + upBtnW + 8;
     const bool later = app.currentIsLater();
     const std::string laterText = later ? BTN_SQUARE " 已稍后" : BTN_SQUARE " 稍后";
     const int laterW = std::max(72, bitmapMeasure(laterText, 12) + 18);
@@ -4131,11 +4077,6 @@ void drawUtility(const pspapp::App& app) {
     const int left = mat ? 54 : 39;
     const int span = mat ? 414 : 428;
     if (app.screen() == Screen::Settings) {
-        drawText(left, mat ? 33 : 31, 0.5f, mat ? kMatHeaderSubtext : kTextDim,
-                 pspapp::text(pspapp::TextId::settings_header, locale), span - 88);
-        drawText(left + span - 85, mat ? 33 : 31, 0.5f, kTextDim,
-                 std::to_string(app.settingSelection() + 1) + " / " +
-                     std::to_string(static_cast<size_t>(pspapp::SettingItem::Count)), 85);
         const pspapp::TextId labels[] = {
             pspapp::TextId::settings_theme, pspapp::TextId::settings_home_style,
             pspapp::TextId::settings_body_size,
@@ -4145,7 +4086,7 @@ void drawUtility(const pspapp::App& app) {
             pspapp::TextId::settings_language, pspapp::TextId::settings_input_method,
             pspapp::TextId::settings_log_level,
             pspapp::TextId::settings_log_files, pspapp::TextId::settings_wifi,
-            pspapp::TextId::settings_cover_cache, pspapp::TextId::settings_help,
+            pspapp::TextId::settings_cover_cache,
             pspapp::TextId::settings_update, pspapp::TextId::settings_about};
         const auto& preferences = app.preferences();
         const std::string meBackend = pspapp::text(
@@ -4183,19 +4124,18 @@ void drawUtility(const pspapp::App& app) {
             pspapp::text(preferences.saveLogFiles ? pspapp::TextId::value_log_files_on : pspapp::TextId::value_off, locale),
             pspapp::text(pspapp::TextId::value_system_connect, locale),
             pspapp::text(pspapp::TextId::value_manage, locale),
-            pspapp::text(pspapp::TextId::value_view, locale),
             pspapp::text(pspapp::TextId::value_check, locale),
             pspapp::text(pspapp::TextId::value_view, locale)};
         if (mat) {
             if (shellTheme == ShellTheme::AppleHig)
-                fillRounded(48, 47, 426, 198, 8, kPanel);
+                fillRounded(48, 30, 426, 215, 8, kPanel);
             else
-                fillRect(43, 47, 437, 200, kPanel);
+                fillRect(43, 30, 437, 217, kPanel);
         }
         const size_t end = std::min(static_cast<size_t>(pspapp::SettingItem::Count),
                                     app.settingsScroll() + pspapp::settingsVisibleRows);
         for (size_t i = app.settingsScroll(); i < end; ++i) {
-            const int y = 49 + static_cast<int>(i - app.settingsScroll()) * 18;
+            const int y = 32 + static_cast<int>(i - app.settingsScroll()) * 18;
             const bool selected = app.settingSelection() == i;
             if (mat) {
                 if (shellTheme == ShellTheme::Aero) {
@@ -4300,29 +4240,6 @@ void drawUtility(const pspapp::App& app) {
             drawText(left, 215, 0.7f, kPink, uiText(app, pspapp::TextId::storage_clear_confirm,
                      {{"confirm", app.preferences().confirmButton()},
                       {"back", app.preferences().backButton()}}), span);
-    } else if (app.screen() == Screen::Help) {
-        const pspapp::TextId labels[] = {
-            pspapp::TextId::help_label_general, pspapp::TextId::help_label_sidebar,
-            pspapp::TextId::help_label_home, pspapp::TextId::help_label_search,
-            pspapp::TextId::help_label_mine, pspapp::TextId::help_label_detail,
-            pspapp::TextId::help_label_comments};
-        const pspapp::TextId rows[] = {
-            pspapp::TextId::help_general, pspapp::TextId::help_sidebar,
-            pspapp::TextId::help_home, pspapp::TextId::help_search,
-            pspapp::TextId::help_mine, pspapp::TextId::help_detail,
-            pspapp::TextId::help_comments};
-        const std::string text[] = {
-            uiText(app, rows[0], {{"confirm", app.preferences().confirmButton()},
-                                  {"back", app.preferences().backButton()}}),
-            pspapp::text(rows[1], locale), pspapp::text(rows[2], locale), pspapp::text(rows[3], locale),
-            uiText(app, rows[4], {{"confirm", app.preferences().confirmButton()}}),
-            pspapp::text(rows[5], locale), pspapp::text(rows[6], locale)};
-        if (mat) drawMaterialCard(left, 34, span, 214, 4, false);
-        for (int i = 0; i < 7; ++i) {
-            const int y = 39 + i * 29;
-            drawText(mat ? left + 10 : left, y + 2, 0.5f, mat ? kPink : kTextDim, pspapp::text(labels[i], locale), 66);
-            drawText(mat ? left + 80 : 112, y, 0.7f, kText, text[i], mat ? span - 88 : 356);
-        }
     } else if (app.screen() == Screen::About) {
         if (mat) drawMaterialCard(left, 35, span, 148, 4, false);
         const int tx = mat ? left + 14 : left;
@@ -4343,11 +4260,18 @@ void drawUtility(const pspapp::App& app) {
                      {{"confirm", app.preferences().confirmButton()}}), 428);
         }
     } else if (app.screen() == Screen::Licenses) {
+        constexpr size_t perPage = pspapp::settingsLicensesPerPage;
+        const size_t total = pspapp::settingsLicenseCount;
+        const size_t cur = std::min(app.licenseSelection(), total > 0 ? total - 1 : 0);
+        const size_t page = cur / perPage;
+        const size_t pages = (total + perPage - 1) / perPage;
+        const size_t start = page * perPage;
+        const size_t end = std::min(total, start + perPage);
         drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::licenses_title, locale), span);
         if (mat) drawMaterialCard(left, 50, span, 196, 4, false);
-        for (size_t i = 0; i < pspapp::settingsLicenseCount; ++i) {
-            const int y = 54 + static_cast<int>(i) * 23;
-            const bool selected = app.licenseSelection() == i;
+        for (size_t i = start; i < end; ++i) {
+            const int y = 54 + static_cast<int>(i - start) * 23;
+            const bool selected = cur == i;
             if (mat) {
                 if (selected) {
                     fillRect(left + 1, y - 2, span - 2, 20, kMatPrimaryContainer);
@@ -4357,6 +4281,14 @@ void drawUtility(const pspapp::App& app) {
                 if (selected) fillRect(33, y + 3, 2, 16, kPink);
                 drawText(39, y, 0.7f, selected ? kPink : kText, pspapp::settingsLicenses[i].title, 428);
             }
+        }
+        if (pages > 1) {
+            const int trackY = 54, trackH = 186;
+            const int thumbH = std::max(24, trackH / static_cast<int>(pages));
+            const int thumbY = trackY + static_cast<int>(page) * (trackH - thumbH) / static_cast<int>(pages - 1);
+            const int trackX = left + span - 4;
+            fillRect(trackX, trackY, 2, trackH, kLine);
+            fillRect(trackX, thumbY, 2, thumbH, kPink);
         }
     }
 }
@@ -4666,11 +4598,6 @@ void drawPgcPosters(const pspapp::App& app) {
 #endif
 
     const size_t first = app.browseSelection() / 4 * 4;
-    if (!page.items.empty()) {
-        drawText(364, 38, 0.5f, kTextDim,
-            std::to_string(std::min(first + 1, page.items.size())) + "–" +
-            std::to_string(std::min(first + 4, page.items.size())) + " / " + std::to_string(page.items.size()), 104);
-    }
 
     if (app.browseError()) {
         drawText(12, 105, 0.7f, kPink,
@@ -4758,11 +4685,6 @@ void drawPgcEpisodes(const pspapp::App& app) {
     const auto selected = std::find(episodes.begin(), episodes.end(), app.browseSelection());
     const size_t ordinal = selected == episodes.end() ? 0 : static_cast<size_t>(selected - episodes.begin());
     const size_t first = ordinal / 3 * 3;
-    const size_t globalFirst = page.episodeOffset + first;
-    const size_t globalLast = std::min(page.episodeOffset + std::min(first + 3, episodes.size()), totalEpisodes);
-    drawText(370, 48, 0.5f, kTextDim,
-        std::to_string(episodes.empty() ? 0 : globalFirst + 1) + "–" + std::to_string(episodes.empty() ? 0 : globalLast) +
-        " / " + std::to_string(totalEpisodes), 98);
     if (episodes.empty()) drawText(12, 92, 0.7f, kTextDim, "暂无分集", 456);
     for (size_t n = first; n < std::min(first + 3, episodes.size()); ++n) {
         const auto& item = page.items[episodes[n]];
@@ -4846,17 +4768,9 @@ void drawDynamicFeed(const pspapp::App& app) {
             fillRounded(66, 5, chipW, 18, shellRadius(4), chipBg);
             drawText(73, 7, 0.5f, chipFg, activeUpLabel, chipW - 14);
         }
-        if (!page.items.empty()) {
-            const std::string countText = std::to_string(app.browseSelection() + 1) + " / " + std::to_string(page.items.size());
-            drawText(384, 7, 0.5f, kMatAppBarDim, countText, 84);
-        }
     } else {
         drawText(12, 3, 0.9f, kText, headerTitle, hasRail ? 52 : 340);
         if (hasRail) drawText(66, 7, 0.5f, kPink, activeUpLabel, 260);
-        if (!page.items.empty()) {
-            const std::string countText = std::to_string(app.browseSelection() + 1) + " / " + std::to_string(page.items.size());
-            drawText(384, 7, 0.5f, kTextDim, countText, 84);
-        }
         fillRect(12, 27, 456, 1, kLine);
     }
 
@@ -5448,11 +5362,9 @@ void ui_render(const pspapp::App& app) {
         }
         else drawCardGrid(app);
     }
-    if (!hub && app.preferences().tileHome()) squeezePage(nowMs);
-    if (materialMotion && !hub) {
-        // M2 fade-through: the new page's content fades in on the deceleration curve while the
-        // persistent rail, app bar and tabs stay in place.
-        const float t = static_cast<float>(nowMs - pageFx.enterMs) / 210.f;
+    if ((materialMotion || app.preferences().tileHome()) && !hub) {
+        // Clean fade-in transition without vertical squeeze distortion.
+        const float t = static_cast<float>(nowMs - pageFx.enterMs) / (materialMotion ? 210.f : 160.f);
         if (t < 1.f) {
             markAnimating();
             const float veil = 1.f - mdDecelerate(t < 0.f ? 0.f : t);

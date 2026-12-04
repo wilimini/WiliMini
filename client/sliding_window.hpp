@@ -54,12 +54,12 @@ inline bool windowVariableDeltaPx(std::ptrdiff_t delta, const std::vector<int>& 
     return true;
 }
 
-// Bounded 2-page sliding window with lightweight cursor history so forward scrolling
-// discards old head chunks once more than two pages are resident and upward scrolling
+// Bounded 4-page sliding window with lightweight cursor history so forward scrolling
+// discards old head chunks once more than four pages are resident and upward scrolling
 // can reload trimmed chunks seamlessly.
 class SlidingWindow {
 public:
-    static constexpr size_t kMaxPages = 2;
+    static constexpr size_t kMaxPages = 4;
 
     void clear() {
         active_.clear();

@@ -616,10 +616,11 @@ void App::moveSelection(int dx, int dy) {
             else if (dx && settings.selection < static_cast<size_t>(SettingItem::Wifi)) changeSetting(dx);
         } else if (screen() == Screen::Update && dx) {
             changeUpdateChannel();
-        } else if (screen() == Screen::Licenses && dy) {
+        } else if (screen() == Screen::Licenses && (dy || dx)) {
             auto &selected = navigation_.get<LicensesRoute>().selection;
+            const int step = dy ? dy : dx * static_cast<int>(settingsLicensesPerPage);
             selected = static_cast<size_t>(std::max(0, std::min(static_cast<int>(settingsLicenseCount) - 1,
-                                                             static_cast<int>(selected) + dy)));
+                                                             static_cast<int>(selected) + step)));
         } else if (screen() == Screen::LicenseText && dy) {
             auto &page = navigation_.get<LicenseTextRoute>();
             page.scroll = std::max(0, std::min(page.scrollLimit, page.scroll + dy * (preferences_.bodySize + 4)));

@@ -224,8 +224,7 @@ void App::activateUtility() {
         else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::CoverCache)) {
             navigation_.push<StorageRoute>();
             updateStorage();
-        } else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::Help)) navigation_.push<HelpRoute>();
-        else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::Update)) openUpdate();
+        } else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::Update)) openUpdate();
         else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::About)) navigation_.push<AboutRoute>();
     } else if (screen() == Screen::Update) {
         const UpdateSnapshot snap = updateSnapshot();

@@ -17,7 +17,7 @@
 namespace pspapp {
 
 enum class Tab { Recommend, Hots, Search, Mine, Discover };
-enum class Screen { Home, Detail, Comments, Mine, Login, Settings, Storage, Help, About, Licenses, LicenseText, Update, Browse, Music };
+enum class Screen { Home, Detail, Comments, Mine, Login, Settings, Storage, About, Licenses, LicenseText, Update, Browse, Music };
 enum class FocusArea { Content, Navigation, Categories };
 enum class SearchView { Landing, History, Results };
 
@@ -171,7 +171,6 @@ struct MusicRoute {
     size_t queueFocus = 0;
 };
 struct UpdateRoute { static constexpr Screen kind = Screen::Update; };
-struct HelpRoute { static constexpr Screen kind = Screen::Help; };
 struct AboutRoute { static constexpr Screen kind = Screen::About; };
 struct LicensesRoute {
     static constexpr Screen kind = Screen::Licenses;
@@ -183,7 +182,7 @@ struct LicenseTextRoute {
     int scroll = 0, scrollLimit = 0;
 };
 using RouteState = std::variant<RootRoute, DetailRoute, CommentsRoute, BrowseRoute,
-                                LoginRoute, SettingsRoute, StorageRoute, HelpRoute,
+                                LoginRoute, SettingsRoute, StorageRoute,
                                 AboutRoute, LicensesRoute, LicenseTextRoute, UpdateRoute, MusicRoute>;
 struct RouteEntry {
     uint64_t id;

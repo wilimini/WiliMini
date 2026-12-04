@@ -52,59 +52,60 @@ void testForwardAndBackwardMultiPage() {
     assert(window.activePages() == 1);
     assert(!window.canStepBack());
 
-    // Page 2: [0..39]
-    selection = 19;
-    appendPage(items, window, 2, 20, 20, true, selection);
-    assert(items.size() == 40);
-    assert(items.front() == 0 && items.back() == 39);
-    assert(window.activePages() == 2);
-    assert(!window.canStepBack());
-    assert(selection == 19);
-
-    // Page 3..6: stays capped at 40 items (2 pages)
-    for (int p = 3; p <= 6; ++p) {
+    // Pages 2..4: grow up to kMaxPages (4 pages = 80 items) without trimming
+    for (int p = 2; p <= 4; ++p) {
         selection = items.size() - 1;
-        appendPage(items, window, p, (p - 1) * 20, 20, p < 6, selection);
-        assert(items.size() == 40);
-        assert(window.activePages() == 2);
-        assert(window.totalCount() == 40);
-        assert(items.front() == (p - 2) * 20);
+        appendPage(items, window, p, (p - 1) * 20, 20, true, selection);
+        assert(items.size() == static_cast<size_t>(p * 20));
+        assert(items.front() == 0 && items.back() == p * 20 - 1);
+        assert(window.activePages() == static_cast<size_t>(p));
+        assert(!window.canStepBack());
+    }
+
+    // Pages 5..8: stays capped at 80 items (4 pages)
+    for (int p = 5; p <= 8; ++p) {
+        selection = items.size() - 1;
+        appendPage(items, window, p, (p - 1) * 20, 20, p < 8, selection);
+        assert(items.size() == 80);
+        assert(window.activePages() == 4);
+        assert(window.totalCount() == 80);
+        assert(items.front() == (p - 4) * 20);
         assert(items.back() == p * 20 - 1);
-        assert(selection == 19); // shifted from 39 to 19 after trimming 20 front items
+        assert(selection == 59); // shifted from 79 to 59 after trimming 20 front items
         assert(window.canStepBack());
     }
     assert(window.historyPages() == 4); // pages 1, 2, 3, 4
     assert(window.tailEnd() != nullptr);
     assert(!window.tailEnd()->hasMore);
 
-    // Step backward from page 5+6 -> 4+5 -> 3+4 -> 2+3 -> 1+2 (using 4-column grid)
+    // Step backward from pages 5..8 -> 4..7 -> 3..6 -> 2..5 -> 1..4 (using 4-column grid)
     selection = 2; // top row, column 2 of page 5
     for (int p = 4; p >= 1; --p) {
         const PageCursor* prev = window.prevRequest();
         assert(prev != nullptr);
         assert(prev->page == p);
         stepBackPage(items, window, (p - 1) * 20, 20, 4, selection);
-        assert(items.size() == 40);
-        assert(window.activePages() == 2);
+        assert(items.size() == 80);
+        assert(window.activePages() == 4);
         assert(items.front() == (p - 1) * 20);
-        assert(items.back() == (p + 1) * 20 - 1);
+        assert(items.back() == (p + 3) * 20 - 1);
         // Column 2 on last row of 20-item 4-column page = 16 + 2 = 18
         assert(selection == 18);
-        // Tail end cursor must revert to page (p+1)'s end so forwarding later reloads (p+2).
+        // Tail end cursor must revert to page (p+3)'s end so forwarding later reloads (p+4).
         assert(window.tailEnd() != nullptr);
-        assert(window.tailEnd()->page == p + 2);
+        assert(window.tailEnd()->page == p + 4);
         assert(window.tailEnd()->hasMore);
         selection = 2; // simulate moving to top row col 2 of restored page
     }
     assert(!window.canStepBack());
     assert(window.historyPages() == 0);
 
-    // Re-scroll forward into page 3 from [page 1, page 2]
-    selection = 39;
-    appendPage(items, window, 3, 40, 20, true, selection);
-    assert(items.size() == 40);
-    assert(items.front() == 20 && items.back() == 59);
-    assert(selection == 19);
+    // Re-scroll forward into page 5 from [page 1..4]
+    selection = 79;
+    appendPage(items, window, 5, 80, 20, true, selection);
+    assert(items.size() == 80);
+    assert(items.front() == 20 && items.back() == 99);
+    assert(selection == 59);
     assert(window.canStepBack());
     assert(window.prevRequest()->page == 1);
 }
@@ -115,26 +116,26 @@ void testEmptyPageAndRemoval() {
     for (int i = 0; i < 6; ++i) items.push_back(i);
     window.reset({1, "", "", 0, true}, {2, "c2", "", 6, true}, 6);
     size_t sel = 5;
-    appendPage(items, window, 2, 6, 6, true, sel);
-    assert(items.size() == 12);
+    for (int p = 2; p <= 4; ++p) appendPage(items, window, p, (p - 1) * 6, 6, true, sel);
+    assert(items.size() == 24);
 
-    // Duplicate-only page (count == 0) must advance cursor without shrinking window below 2 pages.
-    const WindowTrim emptyTrim = window.pushBack({3, "c3", "", 12, true}, {4, "c4", "", 18, false}, 0, sel);
+    // Duplicate-only page (count == 0) must advance cursor without shrinking window below 4 pages.
+    const WindowTrim emptyTrim = window.pushBack({5, "c5", "", 24, true}, {6, "c6", "", 30, false}, 0, sel);
     assert(emptyTrim.trimmed == 0);
-    assert(window.activePages() == 2);
-    assert(window.totalCount() == 12);
+    assert(window.activePages() == 4);
+    assert(window.totalCount() == 24);
     assert(!window.tailEnd()->hasMore);
 
     // Removing one item from chunk 1 preserves accurate erase count on next pushBack.
     items.erase(items.begin() + 2);
     window.notifyRemoved(2);
-    assert(window.totalCount() == 11);
+    assert(window.totalCount() == 23);
 
-    appendPage(items, window, 4, 18, 6, true, sel);
-    // Page 1 had 5 remaining items after deletion; erasing 5 leaves [Page 2 (6) + Page 4 (6)] = 12.
-    assert(items.size() == 12);
+    appendPage(items, window, 6, 30, 6, true, sel);
+    // Page 1 had 5 remaining items after deletion; erasing 5 leaves [Pages 2, 3, 4, 6] = 24.
+    assert(items.size() == 24);
     assert(items.front() == 6);
-    assert(window.totalCount() == 12);
+    assert(window.totalCount() == 24);
 }
 
 void testGridParityAndSyncOffsets() {
@@ -142,42 +143,44 @@ void testGridParityAndSyncOffsets() {
     SlidingWindow window;
     size_t selection = 0;
 
-    // Simulate deduplicated odd Page 1 (19 items) + Page 2 (20 items) in a 2-column grid.
+    // Simulate deduplicated odd Page 1 (19 items) + Pages 2..4 (20 items each) in a 2-column grid.
     for (int i = 0; i < 19; ++i) items.push_back(i);
     window.reset({1, "", "", 0, true}, {2, "c2", "", 20, true}, 19);
     const uint64_t initialReset = window.sync().resetGen;
     assert(initialReset >= 1);
 
-    for (int i = 0; i < 20; ++i) items.push_back(100 + i);
-    const WindowTrim t2 = window.pushBack({2, "c2", "", 20, true}, {3, "c3", "", 40, true}, 20, 15, 2);
-    assert(t2.trimmed == 0 && t2.selection == 15);
-    assert(items.size() == 39);
+    for (int p = 2; p <= 4; ++p) {
+        for (int i = 0; i < 20; ++i) items.push_back(p * 100 + i);
+        const WindowTrim t = window.pushBack({p, "", "", (p - 1) * 20, true}, {p + 1, "", "", p * 20, true}, 20, 15, 2);
+        assert(t.trimmed == 0 && t.selection == 15);
+    }
+    assert(items.size() == 79);
 
-    // Mid-scroll prefetch of Page 3 while user is on right column (index 35 -> col 1).
-    selection = 35;
-    for (int i = 0; i < 20; ++i) items.push_back(200 + i);
-    const WindowTrim t3 = window.pushBack({3, "c3", "", 40, true}, {4, "c4", "", 60, true}, 20, selection, 2);
+    // Mid-scroll prefetch of Page 5 while user is on right column (index 75 -> col 1).
+    selection = 75;
+    for (int i = 0; i < 20; ++i) items.push_back(500 + i);
+    const WindowTrim t5 = window.pushBack({5, "c5", "", 80, true}, {6, "c6", "", 100, true}, 20, selection, 2);
     // Must trim an even count (18, carrying 1 item into Page 2) so all surviving items keep parity.
-    assert(t3.trimmed == 18);
-    assert(t3.trimmed % 2 == 0);
-    assert(t3.selection == 17);
-    assert((t3.selection % 2) == (selection % 2));
-    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t3.trimmed));
+    assert(t5.trimmed == 18);
+    assert(t5.trimmed % 2 == 0);
+    assert(t5.selection == 57);
+    assert((t5.selection % 2) == (selection % 2));
+    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t5.trimmed));
     assert(items.front() == 18);
-    assert(items[1] == 100);
+    assert(items[1] == 200);
     assert(window.totalCount() == items.size());
     assert(window.sync().shiftGen == 1);
     assert(window.sync().delta == -18);
 
-    // Next forward prefetch of Page 4 trims carried Page 2 (21 items -> 20 trimmed, carrying 1).
-    selection = t3.selection + 20; // index 37, col 1
-    for (int i = 0; i < 20; ++i) items.push_back(300 + i);
-    const WindowTrim t4 = window.pushBack({4, "c4", "", 60, true}, {5, "c5", "", 80, true}, 20, selection, 2);
-    assert(t4.trimmed == 20);
-    assert(t4.trimmed % 2 == 0);
-    assert(t4.selection == 17);
-    assert((t4.selection % 2) == (selection % 2));
-    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t4.trimmed));
+    // Next forward prefetch of Page 6 trims carried Page 2 (21 items -> 20 trimmed, carrying 1).
+    selection = t5.selection + 20; // index 77, col 1
+    for (int i = 0; i < 20; ++i) items.push_back(600 + i);
+    const WindowTrim t6 = window.pushBack({6, "c6", "", 100, true}, {7, "c7", "", 120, true}, 20, selection, 2);
+    assert(t6.trimmed == 20);
+    assert(t6.trimmed % 2 == 0);
+    assert(t6.selection == 57);
+    assert((t6.selection % 2) == (selection % 2));
+    items.erase(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(t6.trimmed));
     assert(window.totalCount() == items.size());
     assert(window.sync().shiftGen == 2);
     assert(window.sync().delta == -20);
