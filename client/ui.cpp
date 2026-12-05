@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <csetjmp>
+#include <cstdarg>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 
 #include <pspgum.h>
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 #include <pspctrl.h>
@@ -297,6 +299,28 @@ bool isUiTvInterlaced(int mode) {
            mode == WILI_TV_OUT_COMPONENT_INTERLACED;
 }
 
+void tvTracef(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = std::vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if (n >= static_cast<int>(sizeof(buf)) - 1) n = static_cast<int>(sizeof(buf)) - 2;
+    buf[n] = '\0';
+    WLOG_I(WLC_CLIENT, "[TV] %s", buf);
+    if (wili_log_files()) {
+        buf[n] = '\n';
+        SceUID fd = sceIoOpen("logs/tv-out-trace.log",
+                              PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND, 0777);
+        if (fd >= 0) {
+            sceIoWrite(fd, "[UTV] ", 6);
+            sceIoWrite(fd, buf, n + 1);
+            sceIoClose(fd);
+        }
+    }
+}
+
 /* Reads PSP XMB "Settings -> Connected Display Settings" from /CONFIG/DISPLAY:
  *   aspect_ratio: 0 = 16:9 (default), 1 = 4:3
  *   scan_mode:    0 = Progressive (480p, default), 1 = Interlace (480i) */
@@ -334,12 +358,19 @@ void configureUiDisplay() {
 #if BILI_EXTENDED_FEATURES
     if (uiTvMode != WILI_TV_OUT_OFF) {
         const bool interlaced = isUiTvInterlaced(uiTvMode);
+        tvTracef("cfg_disp: enter mode=%d interlaced=%d edram=0x%X",
+                 uiTvMode, interlaced ? 1 : 0, sceGeEdramGetSize());
         sceDisplayWaitVblankStart();
+        tvTracef("cfg_disp: memset p0 0x000000 len=0x%X", kTvFrameBytes);
         std::memset(uiVram(0), 0, kTvFrameBytes);
-        std::memset(uiVram(kTvFrameBytes), 0, interlaced ? kTvLacedBytes : kTvFrameBytes);
+        const unsigned p1Bytes = interlaced ? kTvLacedBytes : kTvFrameBytes;
+        tvTracef("cfg_disp: memset p1 0x%X len=0x%X", kTvFrameBytes, p1Bytes);
+        std::memset(uiVram(kTvFrameBytes), 0, p1Bytes);
+        tvTracef("cfg_disp: memset ui 0x%X len=0x%X", kUiOffscreenRel, 512u * 273u * 4u);
         std::memset(uiVram(kUiOffscreenRel), 0, 512 * 273 * 4);
         draw_buffer = reinterpret_cast<void*>(kUiOffscreenRel);
         uiTvPage = 0;
+        tvTracef("cfg_disp: gu_setup");
         sceGuStart(GU_DIRECT, commands);
         sceGuDepthBuffer(reinterpret_cast<void*>(kUiOffscreenDepthRel), 512);
         sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
@@ -351,9 +382,11 @@ void configureUiDisplay() {
         sceGuSync(0, 0);
         sceDisplayWaitVblankStart();
         sceGuDisplay(GU_TRUE);
+        tvTracef("cfg_disp: set_framebuf 0x%X stride=768", kTvFrameBytes);
         sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
                               PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
         hasSwapped = false;
+        tvTracef("cfg_disp: done");
         return;
     }
 #endif
@@ -387,6 +420,12 @@ void presentUiSurface() {
         // 720x360 centered letterbox on a 4:3 TV.
         const auto rect = pspapp::computeYuvViewportRect(
             16, 9, 720, 480, 480, uiTvAspect43 ? 4 : 16, uiTvAspect43 ? 3 : 9);
+
+        const bool firstTvFrame = !hasSwapped;
+        if (firstTvFrame) {
+            tvTracef("present: first_frame interlaced=%d tvDrawRel=0x%X rect=%d,%d %dx%d",
+                     interlaced ? 1 : 0, tvDrawRel, rect.x, rect.y, rect.w, rect.h);
+        }
 
         sceGuStart(GU_DIRECT, commands);
         sceGuTexSync();
@@ -464,6 +503,7 @@ void presentUiSurface() {
         }
         lastSwapVcount = sceDisplayGetVcount();
         hasSwapped = true;
+        if (firstTvFrame) tvTracef("present: first_frame done");
         return;
     }
 #endif
@@ -5430,7 +5470,9 @@ bool ui_tv_aspect_43() { return uiTvAspect43; }
 void ui_restore_lcd() {
 #if BILI_EXTENDED_FEATURES
     if (uiTvMode != WILI_TV_OUT_OFF) {
+        tvTracef("restore_lcd: calling wiliSysSetTvOut(OFF)");
         const int rc = wiliSysSetTvOut(WILI_TV_OUT_OFF);
+        tvTracef("restore_lcd: wiliSysSetTvOut(OFF) rc=%d", rc);
         sceDisplaySetMode(0, 480, 272);
         sceDisplayWaitVblankStart();
         WLOG_I(WLC_CLIENT, "TV-out restored to LCD (rc=%d)", rc);
@@ -5446,8 +5488,9 @@ void ui_sync_tv_out() {
     const int cable = wiliSysCheckTvCable();
     int targetMode = WILI_TV_OUT_OFF;
     bool aspect43 = false;
+    bool interlace = false;
     if (cable == WILI_TV_CABLE_COMPOSITE || cable == WILI_TV_CABLE_COMPONENT) {
-        bool interlace = false;
+        tvTracef("sync: cable=%d detected (prev_mode=%d), reading /CONFIG/DISPLAY", cable, uiTvMode);
         querySystemDisplaySettings(aspect43, interlace);
         targetMode = (cable == WILI_TV_CABLE_COMPOSITE)
             ? WILI_TV_OUT_COMPOSITE_INTERLACED
@@ -5456,12 +5499,16 @@ void ui_sync_tv_out() {
     }
     uiTvAspect43 = aspect43;
     if (targetMode == uiTvMode) return;
+    tvTracef("sync: switch mode %d -> %d (cable=%d aspect43=%d interlace=%d)",
+             uiTvMode, targetMode, cable, aspect43 ? 1 : 0, interlace ? 1 : 0);
     if (targetMode == WILI_TV_OUT_OFF) {
         ui_restore_lcd();
         configureUiDisplay();
         return;
     }
+    tvTracef("sync: calling wiliSysSetTvOut(%d)", targetMode);
     const int rc = wiliSysSetTvOut(targetMode);
+    tvTracef("sync: wiliSysSetTvOut(%d) rc=%d edram=0x%X", targetMode, rc, sceGeEdramGetSize());
     if (rc >= 0) {
         uiTvMode = targetMode;
         WLOG_I(WLC_CLIENT, "TV-out active: cable=%d mode=%d (%s %s)",
