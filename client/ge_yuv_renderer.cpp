@@ -43,27 +43,32 @@ void GeYuvRenderer::fill(int x, int y, int w, int h, unsigned color) {
     sceGuColor(color);
     sceGuDrawArray(GU_SPRITES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, vertices);
 }
-void GeYuvRenderer::draw(const PspVideoYuvFrame& frame) const {
+void GeYuvRenderer::draw(const PspVideoYuvFrame& frame,
+                         int viewW, int viewH,
+                         int contentH,
+                         int dispAspectW, int dispAspectH) const {
     if (!frame.planes[0] || !frame.planes[1] || !frame.planes[2] ||
         frame.width <= 1 || frame.height <= 1) return;
 
-    int dstW = 480, dstH = 270;
-    if (frame.width * 270 > frame.height * 480) {
-        dstH = std::max(2, (480 * frame.height + frame.width / 2) / frame.width);
-    } else if (frame.width * 270 < frame.height * 480) {
-        dstW = std::max(2, (270 * frame.width + frame.height / 2) / frame.height);
-    }
-    const int dstX0 = (480 - dstW) / 2;
-    const int dstY0 = (272 - dstH) / 2;
+    const auto rect = computeYuvViewportRect(
+        frame.width, frame.height, viewW, viewH, contentH, dispAspectW, dispAspectH);
+    const int dstX0 = rect.x;
+    const int dstY0 = rect.y;
+    const int dstW = rect.w;
+    const int dstH = rect.h;
 
     sceGuDisable(GU_BLEND);
     if (dstY0 > 0) {
-        fill(0, 0, 480, dstY0, 0xff000000u);
-        fill(0, dstY0 + dstH, 480, 272 - (dstY0 + dstH), 0xff000000u);
+        fill(0, 0, viewW, dstY0, 0xff000000u);
+    }
+    if (dstY0 + dstH < viewH) {
+        fill(0, dstY0 + dstH, viewW, viewH - (dstY0 + dstH), 0xff000000u);
     }
     if (dstX0 > 0) {
         fill(0, dstY0, dstX0, dstH, 0xff000000u);
-        fill(dstX0 + dstW, dstY0, 480 - (dstX0 + dstW), dstH, 0xff000000u);
+    }
+    if (dstX0 + dstW < viewW) {
+        fill(dstX0 + dstW, dstY0, viewW - (dstX0 + dstW), dstH, 0xff000000u);
     }
 
     auto nextPow2 = [](int v) {

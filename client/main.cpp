@@ -23,6 +23,7 @@
 #include "storage_paths.h"
 #include <psp_runtime.h>
 #include <wili_log.h>
+#include <wili_sys.h>
 #include <wili_update_swap_posix.h>
 #ifdef BILI_DEVICE_PLAYBACK_TEST
 #include "../tests/psp_playback_test.hpp"
@@ -59,6 +60,41 @@ int powerCallback(int, int flags, void*) {
 }
 
 constexpr uint64_t kForcedExitWaitUs = 5000000;  // unmeasured first guess
+
+#if BILI_EXTENDED_FEATURES
+class TvOutSession {
+public:
+    explicit TvOutSession(bool allowTvOut) {
+        if (!allowTvOut) return;
+        const int cable = wiliSysCheckTvCable();
+        if (cable == WILI_TV_CABLE_COMPOSITE || cable == WILI_TV_CABLE_COMPONENT) {
+            const int rc = wiliSysSetTvOut(cable);
+            if (rc >= 0) {
+                cable_ = cable;
+                WLOG_I(WLC_PLAYER, "native TV-out enabled: cable=%d (%s)",
+                       cable_, cable_ == WILI_TV_CABLE_COMPONENT ? "720x480p" : "720x480i");
+            } else {
+                WLOG_W(WLC_PLAYER, "TV cable=%d detected but DVE init failed (%d); using LCD",
+                       cable, rc);
+            }
+        }
+    }
+    ~TvOutSession() { restore(); }
+    void restore() {
+        if (cable_ > 0) {
+            const int rc = wiliSysSetTvOut(WILI_TV_CABLE_NONE);
+            sceDisplaySetMode(0, 480, 272);
+            sceDisplayWaitVblankStart();
+            WLOG_I(WLC_PLAYER, "TV-out restored to LCD (rc=%d)", rc);
+            cable_ = WILI_TV_CABLE_NONE;
+        }
+    }
+    int cable() const { return cable_; }
+
+private:
+    int cable_ = WILI_TV_CABLE_NONE;
+};
+#endif
 
 void logMemory(const char* phase) {
     const auto heap = mallinfo();
@@ -273,11 +309,23 @@ int main(int argc, char** argv) {
                               psp_runtime_detect() == PSP_RUNTIME_PPSSPP
                                   ? PSP_VIDEO_BACKEND_PPSSPP_SCE_MPEG
                                   : PSP_VIDEO_BACKEND_NATIVE_ME;
-            auto osd = std::make_unique<pspapp::PlaybackOsd>(app.playbackTitle(), app.preferences());
+            int tvCable = WILI_TV_CABLE_NONE;
+#if BILI_EXTENDED_FEATURES
+            TvOutSession tvOut(options.backend == PSP_VIDEO_BACKEND_NATIVE_ME);
+            tvCable = tvOut.cable();
+#endif
+            auto osd = std::make_unique<pspapp::PlaybackOsd>(
+                app.playbackTitle(), app.preferences(),
+                std::vector<pspapp::DanmakuComment>{}, std::vector<pspapp::SubtitleTrack>{},
+                true, tvCable);
             osd->enableNetwork(app.playbackCard().bvid, app.playbackCard().cid, app.playbackCard().aid);
             options.presenter = osd->presenter();
             options.start_paused = app.playbackPaused();
+            options.tv_out = tvCable > 0 ? 1 : 0;
             auto settings = app.playerSettings();
+            if (tvCable > 0 && settings.tv_aspect == 0) {
+                settings.tv_aspect = (tvCable == WILI_TV_CABLE_COMPONENT) ? 1 : 2;
+            }
             settings.quality = app.playback().quality;
             settings.quality_count = app.playback().quality_count;
             for (int i = 0; i < settings.quality_count; ++i) settings.qualities[i] = app.playback().qualities[i];
@@ -286,6 +334,10 @@ int main(int argc, char** argv) {
             PspVideoResult result{};
             playbackActive = 1;
             const int error = psp_video_play(&options, &result);
+            osd.reset();
+#if BILI_EXTENDED_FEATURES
+            tvOut.restore();
+#endif
             playbackActive = 0;
             if (result.cleanup_error < 0) {
                 powerLock.retain();
@@ -293,7 +345,6 @@ int main(int argc, char** argv) {
             }
             logMemory("after_playback");
             ui_resume();
-            osd.reset();
             app.setPlayerSettings(result.settings);
             if (result.quality_requested && !exiting && !sleepPending() && error >= 0)
                 app.seekPlayback(result.position_ms, result.seek_paused != 0, result.quality_requested);

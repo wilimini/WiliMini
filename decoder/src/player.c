@@ -997,9 +997,11 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         controls.position_ms = options->start_ms > 0 ? options->start_ms : 0;
         if (options->settings) controls.settings = *options->settings;
 #if BILI_EXTENDED_FEATURES
+        controls.tv_enabled = options->tv_out != 0;
         controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
         __atomic_store_n(&playback_speed_pct, controls.settings.speed_pct, __ATOMIC_RELEASE);
 #else
+        controls.tv_enabled = 0;
         controls.settings.speed_pct = 100;
 #endif
         if (controls.settings.quality_count < 0 || controls.settings.quality_count > 3) controls.settings.quality_count = 0;

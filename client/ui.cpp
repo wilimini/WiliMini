@@ -5291,11 +5291,17 @@ void ui_prepare_playback() {
 }
 
 void ui_resume() {
+    const uintptr_t dispRel = reinterpret_cast<uintptr_t>(draw_buffer) ^ (512 * 272 * 4);
+    std::memset(reinterpret_cast<void*>(0x44000000u + dispRel), 0, 512 * 272 * 4);
     guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
     sceGuStart(GU_DIRECT, commands);
+    sceGuDepthBuffer(reinterpret_cast<void*>(2 * 512 * 272 * 4), 512);
     sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
-    sceGuDispBuffer(480, 272,
-                    reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(draw_buffer) ^ (512 * 272 * 4)), 512);
+    sceGuDispBuffer(480, 272, reinterpret_cast<void*>(dispRel), 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuEnable(GU_SCISSOR_TEST);
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();

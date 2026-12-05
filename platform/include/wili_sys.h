@@ -5,10 +5,28 @@
 extern "C" {
 #endif
 
+enum {
+    WILI_TV_CABLE_NONE = 0,
+    WILI_TV_CABLE_COMPOSITE = 1, /* Composite / S-Video AV cable (720x480i) */
+    WILI_TV_CABLE_COMPONENT = 2  /* Component / D-Terminal / HDMI adapter (720x480p) */
+};
+
 /* Returns PSP hardware main volume (0..30) via sceImpose_driver, or < 0 if
  * unavailable. When muted is non-NULL, stores 1 if hardware mute is active
  * and 0 otherwise. */
 int wiliSysGetVolume(int *muted);
+
+/* Detects whether an external TV-out cable is connected on TV-capable models
+ * (PSP-2000/3000/Go). Returns WILI_TV_CABLE_NONE (0) on PSP-1000, PSP Street,
+ * emulators, or when no video cable is attached; WILI_TV_CABLE_COMPOSITE (1)
+ * for composite/S-Video; WILI_TV_CABLE_COMPONENT (2) for component/D-Terminal. */
+int wiliSysCheckTvCable(void);
+
+/* Switches DVE hardware output mode. Pass WILI_TV_CABLE_COMPONENT (720x480p),
+ * WILI_TV_CABLE_COMPOSITE (720x503i), or WILI_TV_CABLE_NONE to restore the
+ * built-in 480x272 LCD. Unlocks 4 MiB EDRAM before enabling 720x480 output.
+ * Returns >= 0 on success, < 0 on failure. */
+int wiliSysSetTvOut(int cable_mode);
 
 #ifdef __cplusplus
 }
