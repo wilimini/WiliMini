@@ -165,7 +165,7 @@ int wiliSysCheckTvCable(void)
 #endif
 }
 
-int wiliSysSetTvOut(int cable_mode)
+int wiliSysSetTvOut(int tv_mode)
 {
 #ifdef __PSP__
     int k1 = pspSdkSetK1(0);
@@ -174,7 +174,7 @@ int wiliSysSetTvOut(int cable_mode)
         pspSdkSetK1(k1);
         return -20;
     }
-    if (cable_mode == WILI_TV_CABLE_NONE) {
+    if (tv_mode == WILI_TV_OUT_OFF) {
         int rc = 0;
         if (g_tv_out_active) {
             rc = dve_set_video_out(0, 0, 480, 272, 1, 15, 0);
@@ -183,8 +183,9 @@ int wiliSysSetTvOut(int cable_mode)
         pspSdkSetK1(k1);
         return rc;
     }
-    if (cable_mode != WILI_TV_CABLE_COMPOSITE &&
-        cable_mode != WILI_TV_CABLE_COMPONENT) {
+    if (tv_mode != WILI_TV_OUT_COMPOSITE_INTERLACED &&
+        tv_mode != WILI_TV_OUT_COMPONENT_PROGRESSIVE &&
+        tv_mode != WILI_TV_OUT_COMPONENT_INTERLACED) {
         pspSdkSetK1(k1);
         return -21;
     }
@@ -204,15 +205,19 @@ int wiliSysSetTvOut(int cable_mode)
             load_start_kernel_prx("flash0:/kd/dve.prx");
     }
 
-    int rc = (cable_mode == WILI_TV_CABLE_COMPOSITE)
-        ? dve_set_video_out(2, 0x1d1, 720, 503, 1, 15, 0)
-        : dve_set_video_out(0, 0x1d2, 720, 480, 1, 15, 0);
+    int rc;
+    if (tv_mode == WILI_TV_OUT_COMPOSITE_INTERLACED)
+        rc = dve_set_video_out(2, 0x1d1, 720, 503, 1, 15, 0);
+    else if (tv_mode == WILI_TV_OUT_COMPONENT_INTERLACED)
+        rc = dve_set_video_out(0, 0x1d1, 720, 503, 1, 15, 0);
+    else
+        rc = dve_set_video_out(0, 0x1d2, 720, 480, 1, 15, 0);
     if (rc >= 0)
         g_tv_out_active = 1;
     pspSdkSetK1(k1);
     return rc;
 #else
-    (void)cable_mode;
+    (void)tv_mode;
     return -1;
 #endif
 }

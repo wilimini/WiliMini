@@ -185,22 +185,5 @@ int main(void) {
     }
     assert(s.seeking && s.preview_ms >= 600000); /* > 10 minutes in 1 fast turn */
 
-    /* TV-out 5-item footer: [TV(6), Danmaku(1), Speed(5), Subtitles(4), Quality(0)]. */
-    init(&s);
-    s.speed_enabled = 1;
-    s.tv_enabled = 1;
-    s.settings.tv_aspect = 1; /* 16:9 */
-    pc_input(&s, PC_PANEL, 1100000);
-    assert(s.menu_open == PC_FOOTER && s.menu_row == 0);
-    pc_input(&s, PC_RIGHT, 1200000); assert(s.menu_row == 6); /* Quality -> TV Aspect */
-    pc_input(&s, 0, 1250000);
-    pc_input(&s, PC_CONFIRM, 1300000);
-    assert(s.menu_open == PC_MENU && s.menu_value == 0); /* 16:9 */
-    pc_input(&s, PC_DOWN, 1400000);
-    assert(s.menu_value == 1 && s.settings.tv_aspect == 1); /* Preview 4:3 */
-    pc_input(&s, PC_CONFIRM, 1500000);
-    assert(s.settings.tv_aspect == 2 && s.menu_open == PC_FOOTER);
-    pc_input(&s, PC_RIGHT, 1600000); assert(s.menu_row == 1); /* TV Aspect -> Danmaku */
-
     puts("playback controls: PASS");
 }

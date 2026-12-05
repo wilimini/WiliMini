@@ -1,5 +1,7 @@
 #include "ui.hpp"
 #include <wili_log.h>
+#include <wili_sys.h>
+#include "ge_yuv_renderer.hpp"
 #include "bitmap_font.hpp"
 #include "cover_cache.hpp"
 #include "button_icons.hpp"
@@ -32,6 +34,7 @@
 #include <pspkernel.h>
 #include <pspctrl.h>
 #include <psppower.h>
+#include <pspreg.h>
 #include <psprtc.h>
 #include <psputility.h>
 #include <psputility_osk.h>
@@ -271,6 +274,203 @@ uint32_t commands[65536] __attribute__((aligned(16)));
 void* draw_buffer = nullptr;
 unsigned int lastSwapVcount = 0;
 bool hasSwapped = false;
+
+int uiTvMode = WILI_TV_OUT_OFF;
+bool uiTvAspect43 = false;
+#if BILI_EXTENDED_FEATURES
+unsigned uiTvPage = 0;
+uint64_t lastTvPollUs = 0;
+
+constexpr unsigned kTvFrameBytes = 768 * 480 * 4;
+constexpr unsigned kTvLacedBytes = 768 * 503 * 4;
+// Offscreen 480x272 RGBA8888 UI surface placed at 3 MiB in unlocked 4 MiB EDRAM,
+// right above the two 720x480 / 720x503 TV scanout pages (0x000000..0x2E1400).
+constexpr unsigned kUiOffscreenRel = 0x300000u;
+constexpr unsigned kUiOffscreenDepthRel = 0x388000u;
+
+void* uiVram(unsigned offset) {
+    return reinterpret_cast<void*>(0x44000000u + offset);
+}
+
+bool isUiTvInterlaced(int mode) {
+    return mode == WILI_TV_OUT_COMPOSITE_INTERLACED ||
+           mode == WILI_TV_OUT_COMPONENT_INTERLACED;
+}
+
+/* Reads PSP XMB "Settings -> Connected Display Settings" from /CONFIG/DISPLAY:
+ *   aspect_ratio: 0 = 16:9 (default), 1 = 4:3
+ *   scan_mode:    0 = Progressive (480p, default), 1 = Interlace (480i) */
+void querySystemDisplaySettings(bool& aspect43, bool& interlace) {
+    aspect43 = false;
+    interlace = false;
+    struct RegParam reg{};
+    reg.regtype = 1;
+    std::strncpy(reg.name, SYSTEM_REGISTRY, sizeof(reg.name) - 1);
+    reg.namelen = static_cast<unsigned int>(std::strlen(SYSTEM_REGISTRY));
+    reg.unk2 = 1;
+    reg.unk3 = 1;
+    REGHANDLE h = 0;
+    if (sceRegOpenRegistry(&reg, 1, &h) != 0) return;
+    REGHANDLE hd = 0;
+    if (sceRegOpenCategory(h, "/CONFIG/DISPLAY", 1, &hd) == 0) {
+        auto readInt = [&](const char* key, unsigned int& out) -> bool {
+            REGHANDLE hk = 0;
+            unsigned int type = 0;
+            SceSize size = 0;
+            return sceRegGetKeyInfo(hd, key, &hk, &type, &size) == 0 &&
+                   type == REG_TYPE_INT && size == sizeof(out) &&
+                   sceRegGetKeyValue(hd, hk, &out, sizeof(out)) == 0;
+        };
+        unsigned int val = 0;
+        if (readInt("aspect_ratio", val)) aspect43 = (val == 1);
+        if (readInt("scan_mode", val)) interlace = (val == 1);
+        sceRegCloseCategory(hd);
+    }
+    sceRegCloseRegistry(h);
+}
+#endif
+
+void configureUiDisplay() {
+#if BILI_EXTENDED_FEATURES
+    if (uiTvMode != WILI_TV_OUT_OFF) {
+        const bool interlaced = isUiTvInterlaced(uiTvMode);
+        sceDisplayWaitVblankStart();
+        std::memset(uiVram(0), 0, kTvFrameBytes);
+        std::memset(uiVram(kTvFrameBytes), 0, interlaced ? kTvLacedBytes : kTvFrameBytes);
+        std::memset(uiVram(kUiOffscreenRel), 0, 512 * 273 * 4);
+        draw_buffer = reinterpret_cast<void*>(kUiOffscreenRel);
+        uiTvPage = 0;
+        sceGuStart(GU_DIRECT, commands);
+        sceGuDepthBuffer(reinterpret_cast<void*>(kUiOffscreenDepthRel), 512);
+        sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
+        sceGuOffset(2048 - 240, 2048 - 136);
+        sceGuViewport(2048, 2048, 480, 272);
+        sceGuScissor(0, 0, 480, 272);
+        sceGuEnable(GU_SCISSOR_TEST);
+        sceGuFinish();
+        sceGuSync(0, 0);
+        sceDisplayWaitVblankStart();
+        sceGuDisplay(GU_TRUE);
+        sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
+                              PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        hasSwapped = false;
+        return;
+    }
+#endif
+    const uintptr_t dispRel = reinterpret_cast<uintptr_t>(draw_buffer) ^ (512 * 272 * 4);
+    std::memset(reinterpret_cast<void*>(0x44000000u + dispRel), 0, 512 * 272 * 4);
+    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
+    sceGuStart(GU_DIRECT, commands);
+    sceGuDepthBuffer(reinterpret_cast<void*>(2 * 512 * 272 * 4), 512);
+    sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
+    sceGuDispBuffer(480, 272, reinterpret_cast<void*>(dispRel), 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+    hasSwapped = false;
+}
+
+void presentUiSurface() {
+#if BILI_EXTENDED_FEATURES
+    if (uiTvMode != WILI_TV_OUT_OFF) {
+        if (hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+            sceDisplayWaitVblankStart();
+        const bool interlaced = isUiTvInterlaced(uiTvMode);
+        const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
+        // Scale the 16:9 (480x272) UI surface using the exact same aspect-ratio
+        // rule as playing a 16:9 video: 720x480 full-frame on a 16:9 TV, or
+        // 720x360 centered letterbox on a 4:3 TV.
+        const auto rect = pspapp::computeYuvViewportRect(
+            16, 9, 720, 480, 480, uiTvAspect43 ? 4 : 16, uiTvAspect43 ? 3 : 9);
+
+        sceGuStart(GU_DIRECT, commands);
+        sceGuTexSync();
+        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(tvDrawRel), 768);
+        sceGuOffset(2048 - 360, 2048 - 240);
+        sceGuViewport(2048, 2048, 720, 480);
+        sceGuScissor(0, 0, 720, 480);
+        sceGuEnable(GU_SCISSOR_TEST);
+        sceGuDisable(GU_DEPTH_TEST);
+        sceGuDisable(GU_BLEND);
+        sceGuDisable(GU_ALPHA_TEST);
+        sceGuDisable(GU_CULL_FACE);
+
+        auto fillTvBar = [](int x, int y, int w, int h) {
+            struct BarVtx { short x, y, z; };
+            auto* bv = static_cast<BarVtx*>(sceGuGetMemory(2 * sizeof(BarVtx)));
+            bv[0] = {static_cast<short>(x), static_cast<short>(y), 0};
+            bv[1] = {static_cast<short>(x + w), static_cast<short>(y + h), 0};
+            sceGuDisable(GU_TEXTURE_2D);
+            sceGuColor(0xff000000u);
+            sceGuDrawArray(GU_SPRITES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, bv);
+        };
+        if (rect.y > 0) fillTvBar(0, 0, 720, rect.y);
+        if (rect.y + rect.h < 480) fillTvBar(0, rect.y + rect.h, 720, 480 - (rect.y + rect.h));
+
+        sceGuEnable(GU_TEXTURE_2D);
+        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+        sceGuTexImage(0, 512, 512, 512, uiVram(kUiOffscreenRel));
+        sceGuTexFlush();
+        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+        sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+
+        struct BlitVtx { float u, v; float x, y, z; };
+        constexpr int kStrips = 12;
+        auto* verts = static_cast<BlitVtx*>(sceGuGetMemory(2 * kStrips * sizeof(BlitVtx)));
+        for (int s = 0; s < kStrips; ++s) {
+            const float u0 = 0.5f + (479.0f * s) / kStrips;
+            const float u1 = 0.5f + (479.0f * (s + 1)) / kStrips;
+            const float x0 = static_cast<float>(rect.x + (rect.w * s) / kStrips);
+            const float x1 = static_cast<float>(rect.x + (rect.w * (s + 1)) / kStrips);
+            verts[2 * s]     = {u0, 0.5f,   x0, static_cast<float>(rect.y),          0.0f};
+            verts[2 * s + 1] = {u1, 271.5f, x1, static_cast<float>(rect.y + rect.h), 0.0f};
+        }
+        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                       2 * kStrips, nullptr, verts);
+
+        if (interlaced) {
+            sceGuTexSync();
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
+            sceGuTexSync();
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
+            sceGuTexSync();
+        }
+
+        // Restore the 480x272 offscreen target for the next UI or sceUtility frame.
+        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
+        sceGuOffset(2048 - 240, 2048 - 136);
+        sceGuViewport(2048, 2048, 480, 272);
+        sceGuScissor(0, 0, 480, 272);
+        sceGuFinish();
+        sceGuSync(0, 0);
+
+        if (interlaced) {
+            if (!hasSwapped) {
+                sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
+                                      PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+            }
+        } else {
+            sceDisplaySetFrameBuf(uiVram(uiTvPage * kTvFrameBytes), 768,
+                                  PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+            uiTvPage ^= 1;
+        }
+        lastSwapVcount = sceDisplayGetVcount();
+        hasSwapped = true;
+        return;
+    }
+#endif
+    draw_buffer = sceGuSwapBuffers();
+    lastSwapVcount = sceDisplayGetVcount();
+    hasSwapped = true;
+}
 
 // 16-byte aligned pixel buffer for GE textures (the GE needs aligned addresses). Move-only.
 struct TextureBuffer {
@@ -1031,8 +1231,9 @@ void fillRect(int x, int y, int width, int height, uint32_t shade) {
 void beginFrame() {
     // Wait for the previous NEXTFRAME swap to latch in display hardware on VBlank
     // before GU_DIRECT writes into the other buffer: zero tearing and zero software
-    // VBlank wakeup jitter.
-    if (hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+    // VBlank wakeup jitter. (In TV-out mode UI draws into an offscreen surface, so
+    // presentUiSurface() guards the TV scanout pages instead.)
+    if (uiTvMode == WILI_TV_OUT_OFF && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
         sceDisplayWaitVblankStart();
     frameAnimating = false;
     ++coverFrame;
@@ -1053,9 +1254,7 @@ void presentFrame() {
 #ifdef BILI_UI_FRAME_STATS
     statGeWaitUs += sceKernelGetSystemTimeWide() - start;
 #endif
-    draw_buffer = sceGuSwapBuffers();
-    lastSwapVcount = sceDisplayGetVcount();
-    hasSwapped = true;
+    presentUiSurface();
 }
 
 int fontSize(float scale) { return scale >= 0.8f ? 16 : scale >= 0.6f ? bodySize : 12; }
@@ -5225,23 +5424,71 @@ void ui_scroll_document(pspapp::App& app, int direction) {
     app.moveSelection(0, direction);
 }
 
+int ui_tv_out_mode() { return uiTvMode; }
+bool ui_tv_aspect_43() { return uiTvAspect43; }
+
+void ui_restore_lcd() {
+#if BILI_EXTENDED_FEATURES
+    if (uiTvMode != WILI_TV_OUT_OFF) {
+        const int rc = wiliSysSetTvOut(WILI_TV_OUT_OFF);
+        sceDisplaySetMode(0, 480, 272);
+        sceDisplayWaitVblankStart();
+        WLOG_I(WLC_CLIENT, "TV-out restored to LCD (rc=%d)", rc);
+        uiTvMode = WILI_TV_OUT_OFF;
+        draw_buffer = nullptr;
+    }
+#endif
+}
+
+void ui_sync_tv_out() {
+#if BILI_EXTENDED_FEATURES
+    lastTvPollUs = sceKernelGetSystemTimeWide();
+    const int cable = wiliSysCheckTvCable();
+    int targetMode = WILI_TV_OUT_OFF;
+    bool aspect43 = false;
+    if (cable == WILI_TV_CABLE_COMPOSITE || cable == WILI_TV_CABLE_COMPONENT) {
+        bool interlace = false;
+        querySystemDisplaySettings(aspect43, interlace);
+        targetMode = (cable == WILI_TV_CABLE_COMPOSITE)
+            ? WILI_TV_OUT_COMPOSITE_INTERLACED
+            : (interlace ? WILI_TV_OUT_COMPONENT_INTERLACED
+                         : WILI_TV_OUT_COMPONENT_PROGRESSIVE);
+    }
+    uiTvAspect43 = aspect43;
+    if (targetMode == uiTvMode) return;
+    if (targetMode == WILI_TV_OUT_OFF) {
+        ui_restore_lcd();
+        configureUiDisplay();
+        return;
+    }
+    const int rc = wiliSysSetTvOut(targetMode);
+    if (rc >= 0) {
+        uiTvMode = targetMode;
+        WLOG_I(WLC_CLIENT, "TV-out active: cable=%d mode=%d (%s %s)",
+               cable, uiTvMode,
+               uiTvMode == WILI_TV_OUT_COMPONENT_PROGRESSIVE ? "720x480p" : "720x480i",
+               uiTvAspect43 ? "4:3" : "16:9");
+        configureUiDisplay();
+    } else {
+        WLOG_W(WLC_CLIENT, "TV cable=%d detected but DVE init failed (%d); keeping LCD",
+               cable, rc);
+    }
+#endif
+}
+
+void ui_poll_tv_out() {
+#if BILI_EXTENDED_FEATURES
+    const uint64_t now = sceKernelGetSystemTimeWide();
+    if (now - lastTvPollUs < 1000000u) return;
+    ui_sync_tv_out();
+#endif
+}
+
 void ui_init() {
     sceGuInit();
-    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
-    sceGuStart(GU_DIRECT, commands);
-    sceGuDepthBuffer(reinterpret_cast<void*>(2 * 512 * 272 * 4), 512);
-    sceGuDrawBuffer(GU_PSM_8888, nullptr, 512);
-    sceGuDispBuffer(480, 272, reinterpret_cast<void*>(512 * 272 * 4), 512);
-    sceGuOffset(2048 - 240, 2048 - 136);
-    sceGuViewport(2048, 2048, 480, 272);
-    sceGuScissor(0, 0, 480, 272);
-    sceGuEnable(GU_SCISSOR_TEST);
-    sceGuFinish();
-    sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
-    sceGuDisplay(GU_TRUE);
     draw_buffer = nullptr;
-    hasSwapped = false;
+    configureUiDisplay();
+    ui_sync_tv_out();
     bitmapFontInit("wqy.bmf");
     bitmapPrewarmAscii();
     titleFontInit("title.bmf");
@@ -5257,10 +5504,7 @@ void ui_startup_status(const char *message) {
     drawText(12, 255, 0.46f, kTextDim, message, 456);
     geEndList();
     sceGuSync(0, 0);
-    draw_buffer = sceGuSwapBuffers();
-    sceDisplayWaitVblankStart();
-    lastSwapVcount = sceDisplayGetVcount();
-    hasSwapped = true;
+    presentUiSurface();
 }
 
 void ui_shutdown() {
@@ -5271,6 +5515,7 @@ void ui_shutdown() {
     bitmapFontShutdown();
     titleFontShutdown();
     lyricFontShutdown();
+    ui_restore_lcd();
     sceGuTerm();
 }
 
@@ -5291,22 +5536,8 @@ void ui_prepare_playback() {
 }
 
 void ui_resume() {
-    const uintptr_t dispRel = reinterpret_cast<uintptr_t>(draw_buffer) ^ (512 * 272 * 4);
-    std::memset(reinterpret_cast<void*>(0x44000000u + dispRel), 0, 512 * 272 * 4);
-    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
-    sceGuStart(GU_DIRECT, commands);
-    sceGuDepthBuffer(reinterpret_cast<void*>(2 * 512 * 272 * 4), 512);
-    sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
-    sceGuDispBuffer(480, 272, reinterpret_cast<void*>(dispRel), 512);
-    sceGuOffset(2048 - 240, 2048 - 136);
-    sceGuViewport(2048, 2048, 480, 272);
-    sceGuScissor(0, 0, 480, 272);
-    sceGuEnable(GU_SCISSOR_TEST);
-    sceGuFinish();
-    sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
-    sceGuDisplay(GU_TRUE);
-    hasSwapped = false;
+    ui_sync_tv_out();
+    configureUiDisplay();
 }
 
 void ui_dialog_frame() {
@@ -5319,9 +5550,7 @@ void ui_dialog_frame() {
 
 void ui_dialog_present() {
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    draw_buffer = sceGuSwapBuffers();
-    lastSwapVcount = sceDisplayGetVcount();
-    hasSwapped = true;
+    presentUiSurface();
 }
 
 void drawUpdateNotice(const pspapp::App& app) {

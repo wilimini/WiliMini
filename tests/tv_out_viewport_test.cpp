@@ -54,8 +54,8 @@ int main() {
     int muted = 1;
     assert(wiliSysGetVolume(&muted) == -1 && muted == 0);
     assert(wiliSysCheckTvCable() == WILI_TV_CABLE_NONE);
-    assert(wiliSysSetTvOut(WILI_TV_CABLE_COMPONENT) < 0);
-    assert(wiliSysSetTvOut(WILI_TV_CABLE_NONE) < 0);
+    assert(wiliSysSetTvOut(WILI_TV_OUT_COMPONENT_PROGRESSIVE) < 0);
+    assert(wiliSysSetTvOut(WILI_TV_OUT_OFF) < 0);
 
     return 0;
 }

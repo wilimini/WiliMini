@@ -23,7 +23,7 @@ static inline int pc_speed_index(int pct) {
 }
 typedef struct {
     unsigned previous, direction;
-    int paused, visible, seeking, seekable, armed, speed_enabled, tv_enabled;
+    int paused, visible, seeking, seekable, armed, speed_enabled;
     int menu_open, menu_row, quality_index, menu_value;
     PspVideoSettings settings;
     int64_t position_ms, duration_ms, preview_ms;
@@ -82,27 +82,23 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
         s->visible = 1; s->hide_at = now + 3000000;
     }
     if (s->menu_open == 1) {
-        // Footer order: [tv_aspect(6)], danmaku(1), [speed(5)], subtitles(4), quality(0).
-        // Never seek while focused. Quality (row 0) stays at the last slot so RIGHT
-        // wraps to the first item and LEFT goes to subtitles regardless of flags.
-        int rows[5];
-        int n = 0;
-        if (s->tv_enabled) rows[n++] = 6;
-        rows[n++] = 1;
-        if (s->speed_enabled) rows[n++] = 5;
-        rows[n++] = 4;
-        rows[n++] = 0;
-        int cur_row = (s->menu_row == 2 || s->menu_row == 3) ? 1 : s->menu_row;
-        int index = n - 1;
-        for (int i = 0; i < n; ++i)
-            if (rows[i] == cur_row) { index = i; break; }
-        if (pressed & PC_LEFT) index = (index + n - 1) % n;
-        if (pressed & PC_RIGHT) index = (index + 1) % n;
-        s->menu_row = rows[index];
+        // Footer order: danmaku, [speed], subtitles, quality. Never seek while focused.
+        // Quality (row 0) stays at the last slot so RIGHT -> danmaku and LEFT -> subtitles
+        // remain unchanged regardless of whether speed is enabled.
+        if (s->speed_enabled) {
+            int index = s->menu_row == 0 ? 3 : s->menu_row == 4 ? 2 : s->menu_row == 5 ? 1 : 0;
+            if (pressed & PC_LEFT) index = (index + 3) % 4;
+            if (pressed & PC_RIGHT) index = (index + 1) % 4;
+            s->menu_row = index == 3 ? 0 : index == 2 ? 4 : index == 1 ? 5 : 1;
+        } else {
+            int index = s->menu_row == 0 ? 2 : s->menu_row == 4 ? 1 : 0;
+            if (pressed & PC_LEFT) index = (index + 2) % 3;
+            if (pressed & PC_RIGHT) index = (index + 1) % 3;
+            s->menu_row = index == 2 ? 0 : index == 1 ? 4 : 1;
+        }
         if (pressed & PC_CONFIRM) {
             s->menu_open = PC_MENU;
-            s->menu_value = s->menu_row == 6 ? (s->settings.tv_aspect == 2 ? 1 : 0)
-                          : s->menu_row == 5 ? pc_speed_index(s->settings.speed_pct)
+            s->menu_value = s->menu_row == 5 ? pc_speed_index(s->settings.speed_pct)
                                              : s->settings.subtitle_track;
             for (int i = 0; i < s->settings.quality_count; ++i)
                 if (s->settings.qualities[i] == s->settings.quality) s->quality_index = i;
@@ -141,14 +137,6 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
             s->menu_value = (s->menu_value + step + PC_SPEED_COUNT) % PC_SPEED_COUNT;
             if (pressed & PC_CONFIRM) {
                 s->settings.speed_pct = pc_speed_values[s->menu_value];
-                s->menu_open = PC_FOOTER;
-            }
-        } else if (s->menu_row == 6) {
-            if (s->menu_value < 0 || s->menu_value >= 2)
-                s->menu_value = s->settings.tv_aspect == 2 ? 1 : 0;
-            s->menu_value = (s->menu_value + step + 2) % 2;
-            if (pressed & PC_CONFIRM) {
-                s->settings.tv_aspect = s->menu_value == 1 ? 2 : 1;
                 s->menu_open = PC_FOOTER;
             }
         } else {

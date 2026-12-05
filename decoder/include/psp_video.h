@@ -45,7 +45,6 @@ typedef struct {
     int danmaku_enabled, danmaku_density, danmaku_opacity;
     int subtitle_track, subtitle_count; /* 0 is off; tracks are 1-based. */
     int speed_pct; /* Playback speed percent (50, 75, 100, 125, 150, 200; 0 -> 100). */
-    int tv_aspect; /* TV-out aspect ratio: 0 = auto, 1 = 16:9, 2 = 4:3. */
 } PspVideoSettings;
 typedef struct {
     int64_t position_ms, duration_ms, preview_ms;
@@ -88,7 +87,6 @@ typedef struct {
     /* Optional host cancellation flag; remains valid until play returns.
      * Publish with an atomic store. Controller thread owns source cancellation. */
     const volatile int *cancel_requested;
-    int tv_out; /* Nonzero exposes TV aspect ratio control in the OSD footer. */
 } PspVideoOptions;
 typedef enum {
     PSP_VIDEO_STAGE_NONE, PSP_VIDEO_STAGE_SETUP, PSP_VIDEO_STAGE_LOG,

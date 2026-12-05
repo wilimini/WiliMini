@@ -61,41 +61,6 @@ int powerCallback(int, int flags, void*) {
 
 constexpr uint64_t kForcedExitWaitUs = 5000000;  // unmeasured first guess
 
-#if BILI_EXTENDED_FEATURES
-class TvOutSession {
-public:
-    explicit TvOutSession(bool allowTvOut) {
-        if (!allowTvOut) return;
-        const int cable = wiliSysCheckTvCable();
-        if (cable == WILI_TV_CABLE_COMPOSITE || cable == WILI_TV_CABLE_COMPONENT) {
-            const int rc = wiliSysSetTvOut(cable);
-            if (rc >= 0) {
-                cable_ = cable;
-                WLOG_I(WLC_PLAYER, "native TV-out enabled: cable=%d (%s)",
-                       cable_, cable_ == WILI_TV_CABLE_COMPONENT ? "720x480p" : "720x480i");
-            } else {
-                WLOG_W(WLC_PLAYER, "TV cable=%d detected but DVE init failed (%d); using LCD",
-                       cable, rc);
-            }
-        }
-    }
-    ~TvOutSession() { restore(); }
-    void restore() {
-        if (cable_ > 0) {
-            const int rc = wiliSysSetTvOut(WILI_TV_CABLE_NONE);
-            sceDisplaySetMode(0, 480, 272);
-            sceDisplayWaitVblankStart();
-            WLOG_I(WLC_PLAYER, "TV-out restored to LCD (rc=%d)", rc);
-            cable_ = WILI_TV_CABLE_NONE;
-        }
-    }
-    int cable() const { return cable_; }
-
-private:
-    int cable_ = WILI_TV_CABLE_NONE;
-};
-#endif
-
 void logMemory(const char* phase) {
     const auto heap = mallinfo();
     WLOG_I(WLC_MEM, "%s heap_used=%u heap_arena_free=%u system_free=%u system_max=%u",
@@ -121,6 +86,7 @@ int exitCallback(int, int, void*) {
         return 0;
     }
     WLOG_E(WLC_CLIENT, "home_exit forced after %u ms; playback teardown did not finish", waitedMs);
+    ui_restore_lcd();
     sceKernelExitGame();
     return 0;
 }
@@ -280,6 +246,7 @@ int main(int argc, char** argv) {
             sceKernelDelayThreadCB(10000);
             continue;
         }
+        ui_poll_tv_out();
         app.poll();
 
         if (app.playbackReady()) {
@@ -309,23 +276,23 @@ int main(int argc, char** argv) {
                               psp_runtime_detect() == PSP_RUNTIME_PPSSPP
                                   ? PSP_VIDEO_BACKEND_PPSSPP_SCE_MPEG
                                   : PSP_VIDEO_BACKEND_NATIVE_ME;
-            int tvCable = WILI_TV_CABLE_NONE;
-#if BILI_EXTENDED_FEATURES
-            TvOutSession tvOut(options.backend == PSP_VIDEO_BACKEND_NATIVE_ME);
-            tvCable = tvOut.cable();
-#endif
+            int tvOutMode = WILI_TV_OUT_OFF;
+            bool tvAspect43 = false;
+            if (options.backend == PSP_VIDEO_BACKEND_NATIVE_ME) {
+                ui_sync_tv_out();
+                tvOutMode = ui_tv_out_mode();
+                tvAspect43 = ui_tv_aspect_43();
+            } else {
+                ui_restore_lcd();
+            }
             auto osd = std::make_unique<pspapp::PlaybackOsd>(
                 app.playbackTitle(), app.preferences(),
                 std::vector<pspapp::DanmakuComment>{}, std::vector<pspapp::SubtitleTrack>{},
-                true, tvCable);
+                true, tvOutMode, tvAspect43);
             osd->enableNetwork(app.playbackCard().bvid, app.playbackCard().cid, app.playbackCard().aid);
             options.presenter = osd->presenter();
             options.start_paused = app.playbackPaused();
-            options.tv_out = tvCable > 0 ? 1 : 0;
             auto settings = app.playerSettings();
-            if (tvCable > 0 && settings.tv_aspect == 0) {
-                settings.tv_aspect = (tvCable == WILI_TV_CABLE_COMPONENT) ? 1 : 2;
-            }
             settings.quality = app.playback().quality;
             settings.quality_count = app.playback().quality_count;
             for (int i = 0; i < settings.quality_count; ++i) settings.qualities[i] = app.playback().qualities[i];
@@ -335,9 +302,6 @@ int main(int argc, char** argv) {
             playbackActive = 1;
             const int error = psp_video_play(&options, &result);
             osd.reset();
-#if BILI_EXTENDED_FEATURES
-            tvOut.restore();
-#endif
             playbackActive = 0;
             if (result.cleanup_error < 0) {
                 powerLock.retain();

@@ -28,12 +28,17 @@ void timestamp(char* value, size_t size, int64_t ms) {
         std::snprintf(value, size, "%lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60, seconds % 60);
     else std::snprintf(value, size, "%02lld:%02lld", seconds / 60, seconds % 60);
 }
+bool isInterlacedTvMode(int mode) {
+    return mode == WILI_TV_OUT_COMPOSITE_INTERLACED ||
+           mode == WILI_TV_OUT_COMPONENT_INTERLACED;
 }
-PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments, const std::vector<SubtitleTrack>& subtitles, bool initializeDisplay, int tvCable)
+}
+PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments, const std::vector<SubtitleTrack>& subtitles, bool initializeDisplay, int tvOutMode, bool tvAspect43)
     : preferences_(preferences),
-      tvCable_(tvCable),
-      screenW_(tvCable > 0 ? 720 : 480),
-      screenH_(tvCable > 0 ? 480 : 272),
+      tvOutMode_(tvOutMode),
+      tvAspect43_(tvAspect43),
+      screenW_(tvOutMode > 0 ? 720 : 480),
+      screenH_(tvOutMode > 0 ? 480 : 272),
       title_(title) {
     const bool en = preferences.locale == Locale::EnUs;
     seeking_ = en ? "Seek preview" : "跳转预览";
@@ -44,7 +49,6 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     menuLabels_[3] = en ? "Opacity" : "不透明度";
     menuLabels_[4] = en ? "Subtitles" : "字幕";
     menuLabels_[5] = en ? "Speed" : "倍速";
-    menuLabels_[6] = en ? "TV Aspect" : "电视比例";
     display_ = en ? "Show" : "显示";
     noSubtitles_ = en ? "Unavailable" : "暂无可用字幕";
     density_[0] = en ? "Low" : "稀疏";
@@ -85,11 +89,11 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     sceKernelDcacheWritebackRange(atlas_, sizeof(atlas_));
     sceKernelDcacheWritebackRange(palette_, sizeof(palette_));
     if (initializeDisplay) {
-        if (tvCable_ > 0) {
+        if (tvOutMode_ > 0) {
             page_ = 0;
             std::memset(vram(0), 0, tvFrameBytes);
             std::memset(vram(tvFrameBytes), 0,
-                        tvCable_ == WILI_TV_CABLE_COMPOSITE ? tvLacedBytes : tvFrameBytes);
+                        isInterlacedTvMode(tvOutMode_) ? tvLacedBytes : tvFrameBytes);
         } else {
             // Third VRAM page holds only video on LCD, so hiding controls or redrawing
             // a paused frame never leaves stale text. No extra RGB allocation in RAM.
@@ -256,7 +260,7 @@ void PlaybackOsd::loadOverlays() {
     auto metadataResult = subtitleTracks(bvid_, cid_, aid_, http);
     if (overlayStop_) return;
     auto& tracks = metadataResult.value;
-    auto* metadata = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvCable_);
+    auto* metadata = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvOutMode_, tvAspect43_);
     if (!metadataResult) {
         metadata->subtitleMetadataMessage_ = metadataResult.error.kind == ErrorKind::LoginRequired ? 5 : 2;
         message(metadata->subtitleMetadataMessage_);
@@ -267,7 +271,7 @@ void PlaybackOsd::loadOverlays() {
     if (response) {
         auto comments = parseDanmaku(response.value.body);
         std::string().swap(response.value.body);
-        auto* prepared = new PlaybackOsd(title_, preferences_, comments, {}, false, tvCable_);
+        auto* prepared = new PlaybackOsd(title_, preferences_, comments, {}, false, tvOutMode_, tvAspect43_);
         if (!publish(prepared, true)) return;
     } else message(1);
     int loaded = 0;
@@ -283,7 +287,7 @@ void PlaybackOsd::loadOverlays() {
             if (result) tracks[selected - 1].cues = parseSubtitles(result.value.body);
             std::string().swap(result.value.body);
             loaded = selected;
-            auto* prepared = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvCable_);
+            auto* prepared = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvOutMode_, tvAspect43_);
             const bool failed = !result || prepared->subtitles_[selected - 1].cues.empty();
             if (!publish(prepared, false)) return;
             message(failed ? 2 : 4);
@@ -362,7 +366,7 @@ void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
         }
         sceKernelDcacheWritebackRange(subtitlePixels_, sizeof(subtitlePixels_));
     }
-    const bool tv = tvCable_ > 0;
+    const bool tv = tvOutMode_ > 0;
     const int marginBottom = tv ? 22 : 0;
     const int barY = screenH_ - marginBottom - 52;
     const int y = (status.controls_visible || status.seeking || status.menu_open)
@@ -449,7 +453,7 @@ void PlaybackOsd::commentSprite(int x, int y, int width, unsigned color) {
 }
 void PlaybackOsd::drawComments(const PspVideoStatus& status) {
     if (!status.settings.danmaku_enabled || status.buffering || !haveFrame_) return;
-    const bool tv = tvCable_ > 0;
+    const bool tv = tvOutMode_ > 0;
     const int topY = tv ? 46 : 36;
     const int stopY = screenH_ - ((status.settings.subtitle_track > 0 &&
         (status.controls_visible || status.seeking || status.buffering)) ? 112 : 82);
@@ -573,7 +577,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         // The previous GU list has completed before this clean page is reused.
         if (format == PSP_VIDEO_PIXEL_FORMAT_YUV420P) {
             yuvFrame = static_cast<const PspVideoYuvFrame*>(pixels);
-        } else if (tvCable_ == 0 && pixels != vram(2 * frameBytes)) {
+        } else if (tvOutMode_ == 0 && pixels != vram(2 * frameBytes)) {
             // RGBA8888 from the PPSSPP sceMpeg backend (480x272 LCD only).
             int result = sceDmacMemcpy(vram(2 * frameBytes), pixels, frameBytes);
             if (result < 0) return result;
@@ -600,13 +604,12 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
 
-    const bool tv = tvCable_ > 0;
+    const bool tv = tvOutMode_ > 0;
+    const bool interlaced = isInterlacedTvMode(tvOutMode_);
     if (tv) {
-        const bool aspect43 = status.settings.tv_aspect == 2 ||
-            (status.settings.tv_aspect == 0 && tvCable_ == WILI_TV_CABLE_COMPOSITE);
-        const int aspectW = aspect43 ? 4 : 16;
-        const int aspectH = aspect43 ? 3 : 9;
-        const unsigned drawOffset = (tvCable_ == WILI_TV_CABLE_COMPOSITE) ? 0u : page_ * tvFrameBytes;
+        const int aspectW = tvAspect43_ ? 4 : 16;
+        const int aspectH = tvAspect43_ ? 3 : 9;
+        const unsigned drawOffset = interlaced ? 0u : page_ * tvFrameBytes;
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(drawOffset), 768);
         const PspVideoYuvFrame* drawYuv = yuvFrame ? yuvFrame : (haveSavedYuv_ ? &savedYuvDesc_ : nullptr);
         if (drawYuv) {
@@ -713,43 +716,16 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 default: return "1.0x";
             }
         };
-        const bool tv43 = status.settings.tv_aspect == 2 ||
-            (status.settings.tv_aspect == 0 && tvCable_ == WILI_TV_CABLE_COMPOSITE);
-        const char* tvAspectLabel = tv43 ? "4:3" : "16:9";
 #if BILI_EXTENDED_FEATURES
         const bool showSpeed = status.seekable != 0;
 #else
         const bool showSpeed = false;
 #endif
-        if (tv) {
-            int categories[5];
-            int xs[5];
-            int tabCount = 0;
-            if (showSpeed) {
-                categories[0] = 6; categories[1] = 1; categories[2] = 5; categories[3] = 4; categories[4] = 0;
-                xs[0] = 364; xs[1] = 428; xs[2] = 492; xs[3] = 556; xs[4] = 628;
-                tabCount = 5;
-            } else {
-                categories[0] = 6; categories[1] = 1; categories[2] = 4; categories[3] = 0;
-                xs[0] = 428; xs[1] = 492; xs[2] = 556; xs[3] = 628;
-                tabCount = 4;
-            }
-            for (int i = 0; i < tabCount; ++i) {
-                const int x = xs[i];
-                const int category = categories[i];
-                const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
-                const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
-                std::string_view label = category == 0 ? std::string_view(quality)
-                    : category == 5 ? std::string_view(speedText(status.settings.speed_pct))
-                    : category == 6 ? std::string_view(tvAspectLabel)
-                                    : std::string_view(menuLabels_[category]);
-                const bool activeSpeed = category == 5 && status.settings.speed_pct != 0 && status.settings.speed_pct != 100;
-                text(x, barY + 19, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
-                if (focus) rectangle(x, barY + 40, 28, 2, pink);
-            }
-        } else if (showSpeed) {
+        if (showSpeed) {
             static constexpr int categories[4] = {1, 5, 4, 0};
-            static constexpr int xs[4] = {228, 288, 344, 412};
+            static constexpr int lcdXs[4] = {228, 288, 344, 412};
+            static constexpr int tvXs[4] = {428, 492, 556, 628};
+            const int* xs = tv ? tvXs : lcdXs;
             for (int i = 0; i < 4; ++i) {
                 const int x = xs[i];
                 const int category = categories[i];
@@ -759,18 +735,19 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                     : category == 5 ? std::string_view(speedText(status.settings.speed_pct))
                                     : std::string_view(menuLabels_[category]);
                 const bool activeSpeed = category == 5 && status.settings.speed_pct != 0 && status.settings.speed_pct != 100;
-                text(x, 239, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
-                if (focus) rectangle(x, 260, 28, 2, pink);
+                text(x, barY + 19, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
+                if (focus) rectangle(x, barY + 40, 28, 2, pink);
             }
         } else {
             const int categories[] = {1, 4, 0};
+            const int baseX = tv ? 496 : 276;
             for (int i = 0; i < 3; ++i) {
-                const int x = 276 + i * 64;
+                const int x = baseX + i * 64;
                 const int category = categories[i];
                 const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
                 const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
-                text(x, 239, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
-                if (focus) rectangle(x, 260, 28, 2, pink);
+                text(x, barY + 19, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
+                if (focus) rectangle(x, barY + 40, 28, 2, pink);
             }
         }
         if (status.seeking || status.buffering) {
@@ -822,15 +799,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         const int menuY = barY - 162;
         rectangle(menuX, menuY, 190, 154, 0xc0000000);
         const bool danmakuMenu = status.menu_open == 2 && status.menu_row >= 1 && status.menu_row <= 3;
-        const int labelIdx = danmakuMenu ? 1 : std::clamp(status.menu_row, 0, 6);
+        const int labelIdx = danmakuMenu ? 1 : std::clamp(status.menu_row, 0, 5);
         text(menuX + 12, menuY + 8, menuLabels_[labelIdx], white, menuX + 174, 14);
         rectangle(menuX + 12, menuY + 33, 166, 1, 0x55ffffff);
         const int row = status.menu_row;
-        const int count = danmakuMenu ? 3 : row == 0 ? status.settings.quality_count : (row == 1 || row == 6) ? 2 : row == 4 ? static_cast<int>(subtitles_.size()) + 1 : row == 5 ? 6 : 3;
+        const int count = danmakuMenu ? 3 : row == 0 ? status.settings.quality_count : row == 1 ? 2 : row == 4 ? static_cast<int>(subtitles_.size()) + 1 : row == 5 ? 6 : 3;
         const int itemY0 = menuY + (count > 4 ? 39 : 42);
         const int itemPitch = count > 4 ? 19 : 25;
         static constexpr const char* kSpeedLabels[6] = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
-        static constexpr const char* kTvLabels[2] = {"16:9", "4:3"};
         for (int i = 0; i < count; ++i) {
             bool selected;
             std::string_view label;
@@ -862,9 +838,6 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             } else if (row == 5) {
                 selected = status.menu_value == i;
                 label = kSpeedLabels[i];
-            } else if (row == 6) {
-                selected = status.menu_value == i;
-                label = kTvLabels[i];
             } else {
                 const int value = 50 + 25 * i;
                 selected = status.menu_value == i;
@@ -887,7 +860,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         // the clean source frame without consuming a 3rd 1.47 MiB VRAM page.
         saveYuvFrame(*yuvFrame);
     }
-    if (tvCable_ == WILI_TV_CABLE_COMPOSITE) {
+    if (interlaced) {
         // Split the progressive 720x480 composition buffer into odd/even NTSC
         // interlaced fields in the 720x503 scanout buffer.
         sceGuTexSync();
@@ -900,7 +873,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     }
     sceGuFinish();
     sceGuSync(0, 0);
-    if (tvCable_ == WILI_TV_CABLE_COMPOSITE) {
+    if (interlaced) {
         if (!hasFlipped_) {
             sceDisplaySetFrameBuf(vram(tvFrameBytes), 768,
                                   PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
