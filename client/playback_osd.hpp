@@ -15,7 +15,7 @@
 namespace pspapp {
 class PlaybackOsd {
 public:
-    PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments = {}, const std::vector<SubtitleTrack>& subtitles = {}, bool initializeDisplay = true);
+    PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments = {}, const std::vector<SubtitleTrack>& subtitles = {}, bool initializeDisplay = true, int tvOutMode = 0, bool tvAspect43 = false);
     ~PlaybackOsd();
     void enableNetwork(const std::string& bvid, uint64_t cid, uint64_t aid, HttpClient::Transport transport = {});
     int subtitleCount() const { return static_cast<int>(subtitles_.size()); }
@@ -61,6 +61,9 @@ private:
     int subtitleTrack_ = -1, subtitleCue_ = -1;
     void cacheSubtitles(const std::vector<SubtitleTrack>& tracks);
     void drawSubtitles(const PspVideoStatus& status);
+    int tvOutMode_ = 0;
+    bool tvAspect43_ = false;
+    int screenW_ = 480, screenH_ = 272;
     unsigned count_ = 0, page_ = 1, cleanPage_ = 2;
     unsigned int lastFlipVcount_ = 0;
     uint64_t lastDraw_ = 0;
@@ -71,6 +74,11 @@ private:
     bool haveFrame_ = false;
     bool hasFlipped_ = false;
     bool lastHasOverlay_ = false;
+    std::unique_ptr<uint8_t, void(*)(void*)> savedYuvBuf_{nullptr, std::free};
+    size_t savedYuvCap_ = 0;
+    PspVideoYuvFrame savedYuvDesc_{};
+    bool haveSavedYuv_ = false;
+    void saveYuvFrame(const PspVideoYuvFrame& src);
     GeYuvRenderer yuv_;
     std::string title_, seeking_, buffering_, qualityNames_[3];
     std::string menuLabels_[6], density_[3], on_, off_, noSubtitles_, display_;

@@ -58,6 +58,17 @@ GE 先从主内存的 YUV 平面绘制干净视频页（`client/ge_yuv_renderer.
 等待 GE 完成及垂直同步后换页。暂停重绘也从干净页开始，避免文字残留。
 渲染期间不从磁盘加载字体；字幕字形和弹幕纹理由首帧后的后台线程准备，再交给渲染线程。
 
+### 原生电视输出（TV-Out，实验性）
+
+在支持电视输出的扩展机型（PSP-2000 / PSP-3000 / PSP Go，`wili_mini.prx`）上，客户端通过内核桥接导出的
+`wiliSysCheckTvCable`（动态解析 `sceHprm_driver`，无静态驱动导入，不影响 PSP-1000 / PSP Street 加载）检测视频线缆并支持热插拔，
+同时通过 `sceReg` 读取 PSP 系统桌面「设定 → 外接显示设定」中的 `/CONFIG/DISPLAY/aspect_ratio`（`0` = `16:9`，`1` = `4:3`）与
+`/CONFIG/DISPLAY/scan_mode`（`0` = 逐行，`1` = 隔行）：
+
+- **信号模式**：分量 / D 端子 / PSP 转 HDMI（`cable = 2`）根据系统 `scan_mode` 输出原生 `720×480p` 逐行（`0x1d2`）或 `720×503` 隔行（`0x1d1`）；复合 AV / S 端子线（`cable = 1`）输出 `720×503` NTSC 隔行（`720×480` 合成页经两次 `sceGuCopyImage` 拆分为奇偶场）。
+- **电视比例跟随系统**：系统设为 `16:9` 电视时，16:9 视频铺满 `720×480`、4:3 视频居中柱状黑边（`540×480`）；系统设为 `4:3` 电视时，4:3 视频 100% 铺满 `720×480`、16:9 视频居中信箱黑边（`720×360`），无需应用内额外比例菜单。
+- **全局无缝衔接**：电视输出激活期间，普通浏览界面与系统弹窗离屏渲染至 4 MiB EDRAM 尾部 `0x300000` 的 `480×272` 表面后由 GE 硬件双线性缩放输出到电视，进入/退出视频播放无需重新握手切换 DVE 模式；拔出线缆或退出应用时自动恢复 `480×272` 内置液晶屏。
+
 图标来自固定 wiliwili 提交，来源见 `assets/player/MANIFEST.json`，
 许可证见 `client/assets/wiliwili/WILIWILI-LICENSE.txt`。
 `make assets` 通过 `scripts/generate-player-icons.py` 重新生成图标头文件，

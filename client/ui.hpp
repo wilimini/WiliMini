@@ -7,8 +7,13 @@
 void ui_init();
 void ui_startup_status(const char *message);
 void ui_shutdown();
+void ui_restore_lcd();
 void ui_resume();
 void ui_prepare_playback();
+void ui_poll_tv_out();
+void ui_sync_tv_out();
+int ui_tv_out_mode();
+bool ui_tv_aspect_43();
 void ui_dialog_frame();
 void ui_dialog_present();
 void ui_render(const pspapp::App& app);

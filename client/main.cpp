@@ -23,6 +23,7 @@
 #include "storage_paths.h"
 #include <psp_runtime.h>
 #include <wili_log.h>
+#include <wili_sys.h>
 #include <wili_update_swap_posix.h>
 #ifdef BILI_DEVICE_PLAYBACK_TEST
 #include "../tests/psp_playback_test.hpp"
@@ -85,6 +86,7 @@ int exitCallback(int, int, void*) {
         return 0;
     }
     WLOG_E(WLC_CLIENT, "home_exit forced after %u ms; playback teardown did not finish", waitedMs);
+    ui_restore_lcd();
     sceKernelExitGame();
     return 0;
 }
@@ -244,6 +246,7 @@ int main(int argc, char** argv) {
             sceKernelDelayThreadCB(10000);
             continue;
         }
+        ui_poll_tv_out();
         app.poll();
 
         if (app.playbackReady()) {
@@ -273,7 +276,19 @@ int main(int argc, char** argv) {
                               psp_runtime_detect() == PSP_RUNTIME_PPSSPP
                                   ? PSP_VIDEO_BACKEND_PPSSPP_SCE_MPEG
                                   : PSP_VIDEO_BACKEND_NATIVE_ME;
-            auto osd = std::make_unique<pspapp::PlaybackOsd>(app.playbackTitle(), app.preferences());
+            int tvOutMode = WILI_TV_OUT_OFF;
+            bool tvAspect43 = false;
+            if (options.backend == PSP_VIDEO_BACKEND_NATIVE_ME) {
+                ui_sync_tv_out();
+                tvOutMode = ui_tv_out_mode();
+                tvAspect43 = ui_tv_aspect_43();
+            } else {
+                ui_restore_lcd();
+            }
+            auto osd = std::make_unique<pspapp::PlaybackOsd>(
+                app.playbackTitle(), app.preferences(),
+                std::vector<pspapp::DanmakuComment>{}, std::vector<pspapp::SubtitleTrack>{},
+                true, tvOutMode, tvAspect43);
             osd->enableNetwork(app.playbackCard().bvid, app.playbackCard().cid, app.playbackCard().aid);
             options.presenter = osd->presenter();
             options.start_paused = app.playbackPaused();
@@ -286,6 +301,7 @@ int main(int argc, char** argv) {
             PspVideoResult result{};
             playbackActive = 1;
             const int error = psp_video_play(&options, &result);
+            osd.reset();
             playbackActive = 0;
             if (result.cleanup_error < 0) {
                 powerLock.retain();
@@ -293,7 +309,6 @@ int main(int argc, char** argv) {
             }
             logMemory("after_playback");
             ui_resume();
-            osd.reset();
             app.setPlayerSettings(result.settings);
             if (result.quality_requested && !exiting && !sleepPending() && error >= 0)
                 app.seekPlayback(result.position_ms, result.seek_paused != 0, result.quality_requested);

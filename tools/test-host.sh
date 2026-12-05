@@ -80,4 +80,8 @@ ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iplatform
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iplatform/include \
     tests/update_swap_posix_test.c platform/src/wili_update_swap.c -o "$out/update-swap-posix-test"
 "$out/update-swap-posix-test"
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Iclient -Idecoder/include -Iplatform/include \
+    tests/tv_out_viewport_test.cpp platform/src/wili_sys_kernel.c -o "$out/tv-out-viewport-test"
+"$out/tv-out-viewport-test"
 echo "All host checks passed"

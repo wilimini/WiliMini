@@ -19,6 +19,8 @@
 namespace pspapp {
 namespace {
 constexpr unsigned frameBytes = 512 * 272 * 4;
+constexpr unsigned tvFrameBytes = 768 * 480 * 4;
+constexpr unsigned tvLacedBytes = 768 * 503 * 4;
 void* vram(unsigned offset) { return reinterpret_cast<void*>(0x44000000u + offset); }
 void timestamp(char* value, size_t size, int64_t ms) {
     const auto seconds = std::max<int64_t>(0, ms) / 1000;
@@ -26,8 +28,18 @@ void timestamp(char* value, size_t size, int64_t ms) {
         std::snprintf(value, size, "%lld:%02lld:%02lld", seconds / 3600, seconds / 60 % 60, seconds % 60);
     else std::snprintf(value, size, "%02lld:%02lld", seconds / 60, seconds % 60);
 }
+bool isInterlacedTvMode(int mode) {
+    return mode == WILI_TV_OUT_COMPOSITE_INTERLACED ||
+           mode == WILI_TV_OUT_COMPONENT_INTERLACED;
 }
-PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments, const std::vector<SubtitleTrack>& subtitles, bool initializeDisplay) : preferences_(preferences), title_(title) {
+}
+PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preferences, const std::vector<DanmakuComment>& comments, const std::vector<SubtitleTrack>& subtitles, bool initializeDisplay, int tvOutMode, bool tvAspect43)
+    : preferences_(preferences),
+      tvOutMode_(tvOutMode),
+      tvAspect43_(tvAspect43),
+      screenW_(tvOutMode > 0 ? 720 : 480),
+      screenH_(tvOutMode > 0 ? 480 : 272),
+      title_(title) {
     const bool en = preferences.locale == Locale::EnUs;
     seeking_ = en ? "Seek preview" : "跳转预览";
     buffering_ = en ? "Seeking..." : "正在定位…";
@@ -76,9 +88,18 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     sceKernelDcacheWritebackRange(commentPalette_, sizeof(commentPalette_));
     sceKernelDcacheWritebackRange(atlas_, sizeof(atlas_));
     sceKernelDcacheWritebackRange(palette_, sizeof(palette_));
-    // Third VRAM page holds only video, so hiding controls or redrawing a
-    // paused frame never leaves stale text. No extra RGB allocation in RAM.
-    if (initializeDisplay) std::memset(vram(2 * frameBytes), 0, frameBytes);
+    if (initializeDisplay) {
+        if (tvOutMode_ > 0) {
+            page_ = 0;
+            std::memset(vram(0), 0, tvFrameBytes);
+            std::memset(vram(tvFrameBytes), 0,
+                        isInterlacedTvMode(tvOutMode_) ? tvLacedBytes : tvFrameBytes);
+        } else {
+            // Third VRAM page holds only video on LCD, so hiding controls or redrawing
+            // a paused frame never leaves stale text. No extra RGB allocation in RAM.
+            std::memset(vram(2 * frameBytes), 0, frameBytes);
+        }
+    }
     presenter_ = {this, [](void* opaque, const void* pixels, PspVideoPixelFormat format,
                            const PspVideoStatus* status) {
         return static_cast<PlaybackOsd*>(opaque)->draw(pixels, format, *status);
@@ -94,6 +115,47 @@ PlaybackOsd::~PlaybackOsd() {
     }
     delete pending_;
     if (overlayLock_ >= 0) sceKernelDeleteSema(overlayLock_);
+}
+void PlaybackOsd::saveYuvFrame(const PspVideoYuvFrame& src) {
+#if BILI_EXTENDED_FEATURES
+    if (!src.planes[0] || !src.planes[1] || !src.planes[2] ||
+        src.width <= 1 || src.height <= 1 ||
+        src.width > 1920 || src.height > 1088) return;
+    const int yStride = (src.width + 15) & ~15;
+    const int uvW = src.width / 2;
+    const int uvH = src.height / 2;
+    const int uvStride = (uvW + 15) & ~15;
+    const size_t yBytes = static_cast<size_t>(yStride) * src.height;
+    const size_t uvBytes = static_cast<size_t>(uvStride) * uvH;
+    const size_t total = yBytes + 2 * uvBytes;
+    if (total > savedYuvCap_) {
+        auto* mem = static_cast<uint8_t*>(memalign(16, total));
+        if (!mem) return;
+        savedYuvBuf_.reset(mem);
+        savedYuvCap_ = total;
+    }
+    uint8_t* dstY = savedYuvBuf_.get();
+    uint8_t* dstU = dstY + yBytes;
+    uint8_t* dstV = dstU + uvBytes;
+    auto copyPlane = [](uint8_t* dst, int dstStride, const uint8_t* s, int srcStride, int w, int h) {
+        if (dstStride == srcStride) {
+            std::memcpy(dst, s, static_cast<size_t>(dstStride) * h);
+        } else {
+            for (int r = 0; r < h; ++r)
+                std::memcpy(dst + static_cast<size_t>(r) * dstStride,
+                            s + static_cast<size_t>(r) * srcStride,
+                            static_cast<size_t>(w));
+        }
+    };
+    copyPlane(dstY, yStride, src.planes[0], src.strides[0], src.width, src.height);
+    copyPlane(dstU, uvStride, src.planes[1], src.strides[1], uvW, uvH);
+    copyPlane(dstV, uvStride, src.planes[2], src.strides[2], uvW, uvH);
+    sceKernelDcacheWritebackRange(savedYuvBuf_.get(), total);
+    savedYuvDesc_ = {{dstY, dstU, dstV}, {yStride, uvStride, uvStride}, src.width, src.height};
+    haveSavedYuv_ = true;
+#else
+    (void)src;
+#endif
 }
 void PlaybackOsd::enableNetwork(const std::string& bvid, uint64_t cid, uint64_t aid, HttpClient::Transport transport) {
     if (!cid || overlayThread_ >= 0) return;
@@ -198,7 +260,7 @@ void PlaybackOsd::loadOverlays() {
     auto metadataResult = subtitleTracks(bvid_, cid_, aid_, http);
     if (overlayStop_) return;
     auto& tracks = metadataResult.value;
-    auto* metadata = new PlaybackOsd(title_, preferences_, {}, tracks, false);
+    auto* metadata = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvOutMode_, tvAspect43_);
     if (!metadataResult) {
         metadata->subtitleMetadataMessage_ = metadataResult.error.kind == ErrorKind::LoginRequired ? 5 : 2;
         message(metadata->subtitleMetadataMessage_);
@@ -209,7 +271,7 @@ void PlaybackOsd::loadOverlays() {
     if (response) {
         auto comments = parseDanmaku(response.value.body);
         std::string().swap(response.value.body);
-        auto* prepared = new PlaybackOsd(title_, preferences_, comments, {}, false);
+        auto* prepared = new PlaybackOsd(title_, preferences_, comments, {}, false, tvOutMode_, tvAspect43_);
         if (!publish(prepared, true)) return;
     } else message(1);
     int loaded = 0;
@@ -225,7 +287,7 @@ void PlaybackOsd::loadOverlays() {
             if (result) tracks[selected - 1].cues = parseSubtitles(result.value.body);
             std::string().swap(result.value.body);
             loaded = selected;
-            auto* prepared = new PlaybackOsd(title_, preferences_, {}, tracks, false);
+            auto* prepared = new PlaybackOsd(title_, preferences_, {}, tracks, false, tvOutMode_, tvAspect43_);
             const bool failed = !result || prepared->subtitles_[selected - 1].cues.empty();
             if (!publish(prepared, false)) return;
             message(failed ? 2 : 4);
@@ -304,7 +366,12 @@ void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
         }
         sceKernelDcacheWritebackRange(subtitlePixels_, sizeof(subtitlePixels_));
     }
-    const int y = status.controls_visible || status.seeking || status.menu_open ? 166 : 218;
+    const bool tv = tvOutMode_ > 0;
+    const int marginBottom = tv ? 22 : 0;
+    const int barY = screenH_ - marginBottom - 52;
+    const int y = (status.controls_visible || status.seeking || status.menu_open)
+        ? (barY - 54) : (screenH_ - marginBottom - 54);
+    const int baseX = narrow ? (tv ? 114 : 0) : (screenW_ - 480) / 2;
     sceGuEnable(GU_TEXTURE_2D);
     sceGuClutMode(GU_PSM_8888, 0, 15, 0);
     sceGuClutLoad(2, commentPalette_);
@@ -319,9 +386,9 @@ void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
         sceGuColor(color);
         sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
     };
-    sprite(-1, y, 0xff000000); sprite(1, y, 0xff000000);
-    sprite(0, y - 1, 0xff000000); sprite(0, y + 1, 0xff000000);
-    sprite(0, y, 0xffffffff);
+    sprite(baseX - 1, y, 0xff000000); sprite(baseX + 1, y, 0xff000000);
+    sprite(baseX, y - 1, 0xff000000); sprite(baseX, y + 1, 0xff000000);
+    sprite(baseX, y, 0xffffffff);
     sceGuClutMode(GU_PSM_8888, 0, 255, 0);
     sceGuClutLoad(32, palette_);
     sceGuTexMode(GU_PSM_T8, 0, 0, 0);
@@ -386,6 +453,12 @@ void PlaybackOsd::commentSprite(int x, int y, int width, unsigned color) {
 }
 void PlaybackOsd::drawComments(const PspVideoStatus& status) {
     if (!status.settings.danmaku_enabled || status.buffering || !haveFrame_) return;
+    const bool tv = tvOutMode_ > 0;
+    const int topY = tv ? 46 : 36;
+    const int stopY = screenH_ - ((status.settings.subtitle_track > 0 &&
+        (status.controls_visible || status.seeking || status.buffering)) ? 112 : 82);
+    const int pxPerSec = tv ? 90 : 60;
+    const int lanePitch = tv ? 28 : 24;
     sceGuEnable(GU_TEXTURE_2D);
     sceGuClutMode(GU_PSM_8888, 0, 15, 0);
     sceGuClutLoad(2, commentPalette_);
@@ -393,17 +466,18 @@ void PlaybackOsd::drawComments(const PspVideoStatus& status) {
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexFilter(GU_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuScissor(0, 36, 480, status.settings.subtitle_track > 0 &&
-        (status.controls_visible || status.seeking || status.buffering) ? 160 : 190);
+    sceGuScissor(0, topY, screenW_, stopY);
     const int density = std::clamp(status.settings.danmaku_density, 0, 2);
     const unsigned alpha = std::clamp(status.settings.danmaku_opacity, 0, 100) * 255u / 100u << 24;
     for (const auto& comment : comments_) {
         const int lane = comment.lanes[density];
         const int64_t elapsed = status.position_ms - comment.timeMs;
-        const int64_t duration = comment.mode == 1 ? (480 + comment.width) * 1000 / 60 : 4000;
+        const int64_t duration = comment.mode == 1 ? (screenW_ + comment.width) * 1000 / pxPerSec : 4000;
         if (lane < 0 || elapsed < 0 || elapsed >= duration) continue;
-        const int x = comment.mode == 1 ? 480 - static_cast<int>(elapsed * 60 / 1000) : (480 - comment.width) / 2;
-        const int y = 36 + lane * 24;
+        const int x = comment.mode == 1
+            ? screenW_ - static_cast<int>(elapsed * pxPerSec / 1000)
+            : (screenW_ - comment.width) / 2;
+        const int y = topY + lane * lanePitch;
         sceGuTexImage(0, comment.textureWidth, 32, comment.textureWidth, comment.pixels.get());
         commentSprite(x - 1, y, comment.width, alpha);
         commentSprite(x + 1, y, comment.width, alpha);
@@ -412,7 +486,7 @@ void PlaybackOsd::drawComments(const PspVideoStatus& status) {
         const unsigned rgb = comment.color;
         commentSprite(x, y, comment.width, alpha | (rgb >> 16) | (rgb & 0xff00) | ((rgb & 255) << 16));
     }
-    sceGuScissor(0, 0, 480, 272);
+    sceGuScissor(0, 0, screenW_, screenH_);
 }
 void PlaybackOsd::cache(const std::string& value) {
     for (size_t pos = 0; pos < value.size();) {
@@ -462,15 +536,16 @@ void PlaybackOsd::text(int x, int y, std::string_view value, unsigned color, int
 }
 void PlaybackOsd::icon(int x, int y, unsigned id) {
     const char code[] = {char(0xef), char(0x80), char(0x80 + id), 0};
-    text(x, y, code, 0xffffffff);
+    text(x, y, code, 0xffffffff, x + 24);
 }
 void PlaybackOsd::gradient(int y, int height, unsigned topAlpha, unsigned bottomAlpha) {
     struct Vertex { unsigned color; short x, y, z; };
     auto* v = static_cast<Vertex*>(sceGuGetMemory(4 * sizeof(Vertex)));
+    const short w = static_cast<short>(screenW_);
     v[0] = {topAlpha << 24, 0, static_cast<short>(y), 0};
-    v[1] = {topAlpha << 24, 480, static_cast<short>(y), 0};
+    v[1] = {topAlpha << 24, w, static_cast<short>(y), 0};
     v[2] = {bottomAlpha << 24, 0, static_cast<short>(y + height), 0};
-    v[3] = {bottomAlpha << 24, 480, static_cast<short>(y + height), 0};
+    v[3] = {bottomAlpha << 24, w, static_cast<short>(y + height), 0};
     sceGuDisable(GU_TEXTURE_2D);
     sceGuShadeModel(GU_SMOOTH);
     sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, nullptr, v);
@@ -502,8 +577,8 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         // The previous GU list has completed before this clean page is reused.
         if (format == PSP_VIDEO_PIXEL_FORMAT_YUV420P) {
             yuvFrame = static_cast<const PspVideoYuvFrame*>(pixels);
-        } else if (pixels != vram(2 * frameBytes)) {
-            // RGBA8888 from the PPSSPP sceMpeg backend.
+        } else if (tvOutMode_ == 0 && pixels != vram(2 * frameBytes)) {
+            // RGBA8888 from the PPSSPP sceMpeg backend (480x272 LCD only).
             int result = sceDmacMemcpy(vram(2 * frameBytes), pixels, frameBytes);
             if (result < 0) return result;
         }
@@ -517,19 +592,32 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     lastHasOverlay_ = hasOverlay;
     // Wait until the previous NEXTFRAME swap has latched on VBlank before
     // drawing into the other display page, so the GE never overwrites the
-    // live front buffer while the LCD is scanning it out.
+    // live front buffer while the display is scanning it out.
     if (hasFlipped_ && sceDisplayGetVcount() == lastFlipVcount_)
         sceDisplayWaitVblankStart();
     sceGuStart(GU_DIRECT, commands_);
-    sceGuOffset(2048 - 240, 2048 - 136);
-    sceGuViewport(2048, 2048, 480, 272);
-    sceGuScissor(0, 0, 480, 272);
+    sceGuOffset(2048 - screenW_ / 2, 2048 - screenH_ / 2);
+    sceGuViewport(2048, 2048, screenW_, screenH_);
+    sceGuScissor(0, 0, screenW_, screenH_);
     sceGuEnable(GU_SCISSOR_TEST);
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
 
-    if (yuvFrame && !hasOverlay) {
+    const bool tv = tvOutMode_ > 0;
+    const bool interlaced = isInterlacedTvMode(tvOutMode_);
+    if (tv) {
+        const int aspectW = tvAspect43_ ? 4 : 16;
+        const int aspectH = tvAspect43_ ? 3 : 9;
+        const unsigned drawOffset = interlaced ? 0u : page_ * tvFrameBytes;
+        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(drawOffset), 768);
+        const PspVideoYuvFrame* drawYuv = yuvFrame ? yuvFrame : (haveSavedYuv_ ? &savedYuvDesc_ : nullptr);
+        if (drawYuv) {
+            yuv_.draw(*drawYuv, 720, 480, 480, aspectW, aspectH);
+        } else {
+            rectangle(0, 0, 720, 480, 0xff000000u);
+        }
+    } else if (yuvFrame && !hasOverlay) {
         // Fast path: render YUV directly into the target display page and skip
         // the 480x272x4 VRAM page-2 copy when no overlays will touch it.
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(page_ * frameBytes), 512);
@@ -557,6 +645,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             sceGuTexSync();
         }
     }
+
+    const int marginX = tv ? 36 : 16;
+    const int marginTop = tv ? 22 : 12;
+    const int marginBottom = tv ? 22 : 0;
+    const int rightEdge = screenW_ - marginX;
+    const int barY = screenH_ - marginBottom - 52;
+    const int barW = screenW_ - 2 * marginX;
+
     if (hasOverlay) {
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
@@ -570,28 +666,31 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     constexpr unsigned white = 0xffffffff, muted = 0xffc8c3bf, pink = 0xff9972fb;
     if (visible) {
-        gradient(0, 62, 175, 0);
-        gradient(166, 106, 0, 225);
-        text(16, 12, title_, white, 396, 14);
+        gradient(0, tv ? 76 : 62, 175, 0);
+        const int botGradH = tv ? 120 : 106;
+        gradient(screenH_ - botGradH, botGradH, 0, 225);
+        const int batX = rightEdge - 18;
+        const int batY = marginTop + 4;
+        text(marginX, marginTop, title_, white, batX - 50, 14);
         {
             ScePspDateTime localTime{};
             if (sceRtcGetCurrentClockLocalTime(&localTime) >= 0) {
                 char clockText[16];
                 std::snprintf(clockText, sizeof(clockText), "%02d:%02d", localTime.hour, localTime.minute);
-                text(404, 14, clockText, white, 444, 12);
+                text(batX - 42, marginTop + 2, clockText, white, batX - 2, 12);
             }
             int percent = scePowerGetBatteryLifePercent();
             if (percent < 0 || percent > 100) percent = 100;
             const bool charging = scePowerIsBatteryCharging() > 0;
             const unsigned fillCol = charging ? 0xff7be888u : (percent <= 20 ? 0xff5252ffu : white);
             // Hollow 18x9 battery outline + 2x5 terminal nub, proportional fill bar inside.
-            rectangle(446, 16, 18, 1, white);
-            rectangle(446, 24, 18, 1, white);
-            rectangle(446, 17, 1, 7, white);
-            rectangle(463, 17, 1, 7, white);
-            rectangle(464, 18, 2, 5, white);
+            rectangle(batX, batY, 18, 1, white);
+            rectangle(batX, batY + 8, 18, 1, white);
+            rectangle(batX, batY + 1, 1, 7, white);
+            rectangle(batX + 17, batY + 1, 1, 7, white);
+            rectangle(batX + 18, batY + 2, 2, 5, white);
             const int fillW = std::clamp((percent * 14 + 50) / 100, 1, 14);
-            rectangle(448, 18, fillW, 5, fillCol);
+            rectangle(batX + 2, batY + 2, fillW, 5, fillCol);
         }
         const int64_t position = status.seeking ? status.preview_ms : status.position_ms;
         char elapsed[32], duration[32], times[72];
@@ -599,14 +698,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         if (status.duration_ms > 0) timestamp(duration, sizeof(duration), status.duration_ms);
         else std::snprintf(duration, sizeof(duration), "--:--");
         std::snprintf(times, sizeof(times), "%s / %s", elapsed, duration);
-        rectangle(16, 220, 448, 2, 0xff777777);
+        rectangle(marginX, barY, barW, 2, 0xff777777);
         if (status.duration_ms > 0) {
-            int progress = static_cast<int>(std::clamp<int64_t>(position, 0, status.duration_ms) * 448 / status.duration_ms);
-            rectangle(16, 220, progress, 2, pink);
-            rectangle(14 + progress, 217, 5, 8, pink);
+            int progress = static_cast<int>(std::clamp<int64_t>(position, 0, status.duration_ms) * barW / status.duration_ms);
+            rectangle(marginX, barY, progress, 2, pink);
+            rectangle(marginX - 2 + progress, barY - 3, 5, 8, pink);
         }
-        icon(16, 236, status.paused ? 0 : 1);
-        text(46, 239, times, white, 224, 12);
+        icon(marginX, barY + 16, status.paused ? 0 : 1);
+        text(marginX + 30, barY + 19, times, white, marginX + 208, 12);
         auto speedText = [](int pct) -> const char* {
             switch (pct) {
                 case 50: return "0.5x";
@@ -624,7 +723,9 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
 #endif
         if (showSpeed) {
             static constexpr int categories[4] = {1, 5, 4, 0};
-            static constexpr int xs[4] = {228, 288, 344, 412};
+            static constexpr int lcdXs[4] = {228, 288, 344, 412};
+            static constexpr int tvXs[4] = {428, 492, 556, 628};
+            const int* xs = tv ? tvXs : lcdXs;
             for (int i = 0; i < 4; ++i) {
                 const int x = xs[i];
                 const int category = categories[i];
@@ -634,31 +735,36 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                     : category == 5 ? std::string_view(speedText(status.settings.speed_pct))
                                     : std::string_view(menuLabels_[category]);
                 const bool activeSpeed = category == 5 && status.settings.speed_pct != 0 && status.settings.speed_pct != 100;
-                text(x, 239, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
-                if (focus) rectangle(x, 260, 28, 2, pink);
+                text(x, barY + 19, label, (focus || activeSpeed) ? pink : white, x + 58, 12);
+                if (focus) rectangle(x, barY + 40, 28, 2, pink);
             }
         } else {
             const int categories[] = {1, 4, 0};
+            const int baseX = tv ? 496 : 276;
             for (int i = 0; i < 3; ++i) {
-                const int x = 276 + i * 64;
+                const int x = baseX + i * 64;
                 const int category = categories[i];
                 const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
                 const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
-                text(x, 239, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
-                if (focus) rectangle(x, 260, 28, 2, pink);
+                text(x, barY + 19, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
+                if (focus) rectangle(x, barY + 40, 28, 2, pink);
             }
         }
         if (status.seeking || status.buffering) {
-            rectangle(158, 113, 164, 46, 0x99000000);
-            text(174, 117, status.buffering ? buffering_ : seeking_, white, 314, 12);
-            text(174, 137, times, white, 314, 12);
+            const int boxX = (screenW_ - 164) / 2;
+            const int boxY = (screenH_ - 46) / 2;
+            rectangle(boxX, boxY, 164, 46, 0x99000000);
+            text(boxX + 16, boxY + 4, status.buffering ? buffering_ : seeking_, white, boxX + 156, 12);
+            text(boxX + 16, boxY + 24, times, white, boxX + 156, 12);
         }
     }
-    if (!haveFrame_) text(16, 191, startupLabels_[status.startup_stage == PSP_VIDEO_STAGE_AUDIO_INIT ? 1 :
-        status.startup_stage == PSP_VIDEO_STAGE_PLAY ? 2 : 0], white, 464, 14);
+    if (!haveFrame_) text(marginX, screenH_ - marginBottom - 81, startupLabels_[status.startup_stage == PSP_VIDEO_STAGE_AUDIO_INIT ? 1 :
+        status.startup_stage == PSP_VIDEO_STAGE_PLAY ? 2 : 0], white, rightEdge, 14);
     if (volumeVisible) {
         // Minimalist monochrome speaker + bar pill (top-center, below title when controls are visible).
-        const int pillX = 172, pillY = visible ? 44 : 16, pillW = 136, pillH = 22;
+        const int pillX = (screenW_ - 136) / 2;
+        const int pillY = visible ? (marginTop + 32) : (marginTop + 4);
+        const int pillW = 136, pillH = 22;
         rectangle(pillX, pillY, pillW, pillH, 0x99000000u);
         const bool isMuted = lastMuted_ > 0 || lastVolume_ == 0;
         const unsigned iconCol = isMuted ? muted : white;
@@ -678,24 +784,27 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             rectangle(pillX + 19, pillY + 9, 1, 4, white);
             if (lastVolume_ > 10) rectangle(pillX + 21, pillY + 7, 1, 8, white);
         }
-        const int barX = pillX + 30, barY = pillY + 9, barW = 94, barH = 4;
-        rectangle(barX, barY, barW, barH, 0x55ffffffu);
+        const int barX = pillX + 30, barVolY = pillY + 9, barVolW = 94, barH = 4;
+        rectangle(barX, barVolY, barVolW, barH, 0x55ffffffu);
         if (!isMuted) {
-            const int fillW = std::clamp((lastVolume_ * barW + 15) / 30, 1, barW);
-            rectangle(barX, barY, fillW, barH, white);
+            const int fillW = std::clamp((lastVolume_ * barVolW + 15) / 30, 1, barVolW);
+            rectangle(barX, barVolY, fillW, barH, white);
         }
     }
-    if (shownMessage_ && now < messageUntil_) text(16, 39, overlayMessages_[shownMessage_], muted, 464, 12);
+    if (shownMessage_ && now < messageUntil_) text(marginX, marginTop + 27, overlayMessages_[shownMessage_], muted, rightEdge, 12);
     drawSubtitles(status);
     if (status.menu_open >= 2) {
         // Flat translucent list, with no rounded card or opaque selection tile.
-        rectangle(274, 58, 190, 154, 0xc0000000);
+        const int menuX = rightEdge - 190;
+        const int menuY = barY - 162;
+        rectangle(menuX, menuY, 190, 154, 0xc0000000);
         const bool danmakuMenu = status.menu_open == 2 && status.menu_row >= 1 && status.menu_row <= 3;
-        text(286, 66, menuLabels_[danmakuMenu ? 1 : status.menu_row], white, 448, 14);
-        rectangle(286, 91, 166, 1, 0x55ffffff);
+        const int labelIdx = danmakuMenu ? 1 : std::clamp(status.menu_row, 0, 5);
+        text(menuX + 12, menuY + 8, menuLabels_[labelIdx], white, menuX + 174, 14);
+        rectangle(menuX + 12, menuY + 33, 166, 1, 0x55ffffff);
         const int row = status.menu_row;
         const int count = danmakuMenu ? 3 : row == 0 ? status.settings.quality_count : row == 1 ? 2 : row == 4 ? static_cast<int>(subtitles_.size()) + 1 : row == 5 ? 6 : 3;
-        const int itemY0 = count > 4 ? 97 : 100;
+        const int itemY0 = menuY + (count > 4 ? 39 : 42);
         const int itemPitch = count > 4 ? 19 : 25;
         static constexpr const char* kSpeedLabels[6] = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x"};
         for (int i = 0; i < count; ++i) {
@@ -707,10 +816,10 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 label = i == 0 ? std::string_view(display_) : std::string_view(menuLabels_[i + 1]);
                 const auto value = i == 0 ? std::string_view(status.settings.danmaku_enabled ? on_ : off_) :
                     i == 1 ? std::string_view(density_[status.settings.danmaku_density]) : std::string_view();
-                if (i < 2) text(388, itemY0 + i * itemPitch, value, muted, 439, 12);
+                if (i < 2) text(menuX + 114, itemY0 + i * itemPitch, value, muted, menuX + 165, 12);
                 else {
                     std::snprintf(opacity, sizeof(opacity), "%d%%", status.settings.danmaku_opacity);
-                    text(388, itemY0 + i * itemPitch, opacity, muted, 439, 12);
+                    text(menuX + 114, itemY0 + i * itemPitch, opacity, muted, menuX + 165, 12);
                 }
             } else if (row == 0) {
                 // Display highest quality first; input still cycles through available streams.
@@ -736,22 +845,51 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 label = opacity;
             }
             const int y = itemY0 + i * itemPitch;
-            text(286, y, label, selected ? pink : muted, danmakuMenu ? 382 : 436, 13);
-            if (selected) rectangle(446, y + 7, 4, 4, pink);
+            text(menuX + 12, y, label, selected ? pink : muted, menuX + (danmakuMenu ? 108 : 162), 13);
+            if (selected) rectangle(menuX + 172, y + 7, 4, 4, pink);
         }
         if (row == 4 && subtitles_.empty()) {
             const int message = overlayThread_ >= 0 && metadataCount_ < 0 ? 3 : subtitleMetadataMessage_;
-            text(286, 132, message ? overlayMessages_[message] : noSubtitles_, muted, 448, 12);
+            text(menuX + 12, menuY + 74, message ? overlayMessages_[message] : noSubtitles_, muted, menuX + 174, 12);
         }
     }
     } // hasOverlay
+
+    if (tv && yuvFrame) {
+        // Overlap CPU YUV retention with GE execution so paused/OSD redraws have
+        // the clean source frame without consuming a 3rd 1.47 MiB VRAM page.
+        saveYuvFrame(*yuvFrame);
+    }
+    if (interlaced) {
+        // Split the progressive 720x480 composition buffer into odd/even NTSC
+        // interlaced fields in the 720x503 scanout buffer.
+        sceGuTexSync();
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       vram(768 * 4), 0, 0, 768, vram(tvFrameBytes));
+        sceGuTexSync();
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       vram(0), 0, 0, 768, vram(tvFrameBytes + 768 * 262 * 4));
+        sceGuTexSync();
+    }
     sceGuFinish();
     sceGuSync(0, 0);
-    sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+    if (interlaced) {
+        if (!hasFlipped_) {
+            sceDisplaySetFrameBuf(vram(tvFrameBytes), 768,
+                                  PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        }
+    } else if (tv) {
+        sceDisplaySetFrameBuf(vram(page_ * tvFrameBytes), 768,
+                              PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        page_ ^= 1;
+    } else {
+        sceDisplaySetFrameBuf(vram(page_ * frameBytes), 512,
+                              PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        page_ ^= 1;
+    }
     lastFlipVcount_ = sceDisplayGetVcount();
     hasFlipped_ = true;
     lastDraw_ = sceKernelGetSystemTimeWide();
-    page_ ^= 1;
     return 0;
 }
 }
