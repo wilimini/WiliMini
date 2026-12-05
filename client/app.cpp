@@ -3,6 +3,8 @@
 #include "ui.hpp"
 #include "settings_pages.hpp"
 #include "button_icons.hpp"
+#include "bitmap_font.hpp"
+#include "cover_cache.hpp"
 #include "services/playback_error.hpp"
 #include "services/stream_json.hpp"
 
@@ -115,14 +117,61 @@ int parseDurationText(const std::string& text) {
     return total * 60 + part;
 }
 
-std::string cachePath(const std::string& bvid) {
-    std::string safe;
-    safe.reserve(bvid.size());
-    for (char c : bvid) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') safe.push_back(c);
+void prewarmCardGlyphs(const std::vector<VideoCard>& list, int bodySz) {
+    bitmapPrewarmBegin();
+    for (const auto& card : list) {
+        bitmapPrewarmAdd(card.title, bodySz);
+        bitmapPrewarmAdd(card.title, 12);
+        bitmapPrewarmAdd(card.author, 12);
     }
-    if (safe.empty()) safe = "cover";
-    return "cache/" + safe + ".jpg";
+    bitmapPrewarmCommit();
+}
+
+void prewarmBrowseGlyphs(const BrowsePage& page, int bodySz) {
+    bitmapPrewarmBegin();
+    bitmapPrewarmAdd(page.title, 16);
+    bitmapPrewarmAdd(page.title, bodySz);
+    for (const auto& item : page.items) {
+        bitmapPrewarmAdd(item.title, bodySz);
+        bitmapPrewarmAdd(item.title, 12);
+        bitmapPrewarmAdd(item.subtitle, 12);
+        bitmapPrewarmAdd(item.badge, 12);
+    }
+    for (const auto& up : page.upList) {
+        bitmapPrewarmAdd(up.title, 12);
+    }
+    bitmapPrewarmCommit();
+}
+
+void prewarmDetailGlyphs(const VideoDetailView& d, int bodySz) {
+    bitmapPrewarmBegin();
+    bitmapPrewarmAdd(d.card.title, 16);
+    bitmapPrewarmAdd(d.card.title, bodySz);
+    bitmapPrewarmAdd(d.card.author, bodySz);
+    bitmapPrewarmAdd(d.card.author, 12);
+    bitmapPrewarmAdd(d.description, bodySz);
+    bitmapPrewarmAdd(d.description, 12);
+    for (const auto& p : d.pages) {
+        bitmapPrewarmAdd(p.title, bodySz);
+        bitmapPrewarmAdd(p.title, 12);
+    }
+    bitmapPrewarmAdd(d.collection.title, bodySz);
+    for (const auto& ep : d.collection.episodes) {
+        bitmapPrewarmAdd(ep.title, bodySz);
+        bitmapPrewarmAdd(ep.title, 12);
+    }
+    bitmapPrewarmCommit();
+}
+
+void prewarmCommentGlyphs(const std::vector<CommentItem>& items, int bodySz) {
+    bitmapPrewarmBegin();
+    for (const auto& item : items) {
+        bitmapPrewarmAdd(item.author, bodySz);
+        bitmapPrewarmAdd(item.author, 12);
+        bitmapPrewarmAdd(item.message, bodySz);
+        bitmapPrewarmAdd(item.message, 12);
+    }
+    bitmapPrewarmCommit();
 }
 
 VideoCard fromRecommend(const bilibili::RecommendVideoResult& item) {
@@ -323,15 +372,20 @@ int App::workerEntry(SceSize, void*) {
         try {
             if (workerApp->coverActive_) {
                 const auto &cover = workerApp->jobCover_;
-                const std::string path = cachePath(cover.key);
                 network_error[0] = '\0';
                 const uint64_t started = sceKernelGetSystemTimeWide();
-                workerApp->coverSucceeded_ = bili_http_download(cover.url.c_str(), path.c_str(), 320 * 1024) == 0;
+                unsigned char *raw = nullptr;
+                size_t rawBytes = 0;
+                workerApp->stagedCoverBytes_.clear();
+                const bool ok = bili_http_download_memory(cover.url.c_str(), &raw, &rawBytes, 320 * 1024) == 0 && raw;
+                if (ok) {
+                    workerApp->stagedCoverBytes_.assign(raw, raw + rawBytes);
+                }
+                bili_http_free(raw);
+                workerApp->coverSucceeded_ = ok;
                 const unsigned ms = static_cast<unsigned>((sceKernelGetSystemTimeWide() - started) / 1000);
                 if (workerApp->coverSucceeded_) {
-                    struct stat info{};
-                    WLOG_D(WLC_NET, "cover ok key=%s bytes=%ld ms=%u", cover.key.c_str(),
-                           stat(path.c_str(), &info) == 0 ? static_cast<long>(info.st_size) : -1L, ms);
+                    WLOG_D(WLC_NET, "cover ok key=%s bytes=%zu ms=%u", cover.key.c_str(), rawBytes, ms);
                 } else if (transfer_cancel) {
                     WLOG_D(WLC_NET, "cover cancelled key=%s ms=%u", cover.key.c_str(), ms);
                 } else {
@@ -383,6 +437,7 @@ void App::init() {
         logError("last-error.txt", authError_);
     }
     loadCachedCards();
+    prewarmCardGlyphs(recommend_, preferences_.bodySize);
     status_ = recommend_.empty() ? "推荐 · 按 " BTN_SQUARE " 搜索，" BTN_TRIANGLE " 刷新" : "缓存首页 · 联网后自动刷新";
 #ifdef BILI_UI_FIXTURE
     loadUiFixture();
@@ -882,10 +937,6 @@ void App::back() {
         return;
     }
 #endif
-    if (screen() == Screen::Storage && navigation_.get<StorageRoute>().clearing) {
-        navigation_.get<StorageRoute>().clearing = false;
-        return;
-    }
     if (screen() == Screen::Login) {
         authView_.key.clear();
         authView_.qr.clear();
@@ -1511,16 +1562,7 @@ void App::startCover() {
     while (!coverQueue_.empty()) {
         jobCover_ = std::move(coverQueue_.front());
         coverQueue_.erase(coverQueue_.begin());
-        if (knownCachedCovers_.count(jobCover_.key)) continue;
-        if (FILE *file = std::fopen(cachePath(jobCover_.key).c_str(), "rb")) {
-            std::fseek(file, 0, SEEK_END);
-            const long size = std::ftell(file);
-            std::fclose(file);
-            if (size > 512) {
-                knownCachedCovers_.insert(jobCover_.key);
-                continue;
-            }
-        }
+        if (coverCacheHas(jobCover_.key)) continue;
         coverSucceeded_ = false;
         jobFinished_ = false;
         transfer_cancel = 0;
@@ -1611,11 +1653,12 @@ void App::poll() {
         coverActive_ = false;
         // Invalidate only this cache key, even if navigation changed while the
         // completed file was being published. No card or page state is changed.
-        if (coverSucceeded_) {
-            knownCachedCovers_.insert(jobCover_.key);
+        if (coverSucceeded_ && !stagedCoverBytes_.empty()) {
+            coverCachePut(jobCover_.key, std::move(stagedCoverBytes_));
             completedCoverKey_ = jobCover_.key;
             ++coverGeneration_;
         }
+        stagedCoverBytes_.clear();
         transfer_cancel = 0;
         if (queuedJob_ != Job::None) {
             const Job next = queuedJob_;
@@ -2221,8 +2264,15 @@ void App::runJob() {
                     std::string url=normalizePicture(item.picture,false);
                     const auto suffix=url.find('@'); if(suffix!=std::string::npos)url.resize(suffix);
                     url+="@480w_480h_0e_1l.jpg";
-                    const auto path=cachePath("community_image_"+item.next.id);
-                    bili_http_download(url.c_str(),path.c_str(),320*1024);
+                    unsigned char *raw=nullptr;
+                    size_t rawBytes=0;
+                    if(bili_http_download_memory(url.c_str(),&raw,&rawBytes,320*1024)==0 && raw) {
+                        std::vector<uint8_t> payload(raw,raw+rawBytes);
+                        bili_http_free(raw);
+                        coverCachePut("community_image_"+item.next.id,std::move(payload));
+                    } else {
+                        bili_http_free(raw);
+                    }
                 }
             }
             jobResult_ = 0;
@@ -2479,6 +2529,25 @@ void App::runJob() {
             return;
         }
         jobResult_ = 0;
+    }
+    if (jobResult_ == 0 && !transfer_cancel) {
+        const int bodySz = preferences_.bodySize;
+        if (job_ == Job::Recommend || job_ == Job::Hots || job_ == Job::Search) {
+            prewarmCardGlyphs(stagedCards_, bodySz);
+        } else if (job_ == Job::Detail) {
+            prewarmDetailGlyphs(stagedDetail_, bodySz);
+        } else if (job_ == Job::Browse) {
+            prewarmBrowseGlyphs(stagedBrowse_, bodySz);
+        } else if (job_ == Job::Comments) {
+            prewarmCommentGlyphs(stagedComments_, bodySz);
+        } else if (job_ == Job::SearchTopics) {
+            bitmapPrewarmBegin();
+            for (const auto& topic : stagedSearchTopics_) {
+                bitmapPrewarmAdd(topic.title, bodySz);
+                bitmapPrewarmAdd(topic.keyword, bodySz);
+            }
+            bitmapPrewarmCommit();
+        }
     }
 }
 

@@ -130,5 +130,5 @@ the benchmark runner and the lab build always save results, because that is thei
 - If a numbered folder cannot be created, the run uses `results/latest` and overwrites it
   each time. Playback does not fail because its logs cannot be saved.
 - Only folders named `run-NNN` are ever deleted; other files in `results/` are left alone.
-- Other writes are not part of this switch: `settings.json`, the cover cache, session
-  files, and `last-error.txt` when an error occurs.
+- Other writes are not part of this switch: `settings.json`, session files, and
+  `last-error.txt` when an error occurs (covers stay in a bounded RAM LRU cache).

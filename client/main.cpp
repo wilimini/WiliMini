@@ -16,6 +16,8 @@
 
 #include "app.hpp"
 #include "ui.hpp"
+#include "bitmap_font.hpp"
+#include "cover_cache.hpp"
 #include "playback_osd.hpp"
 #include "playback_power.hpp"
 #include "storage_paths.h"
@@ -160,6 +162,13 @@ int main(int argc, char** argv) {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     sceIoMkdir("cache", 0777);
 
+#if BILI_EXTENDED_FEATURES
+    bitmapFontSetCacheSets(512);
+    pspapp::coverCacheSetBudget(512 * 1024, 64);
+#else
+    bitmapFontSetCacheSets(128);
+    pspapp::coverCacheSetBudget(256 * 1024, 32);
+#endif
     ui_init();
     logMemory("ui_init");
 #ifdef BILI_DEVICE_PLAYBACK_TEST
@@ -328,6 +337,7 @@ int main(int argc, char** argv) {
         // START never exits the client. On the main screen it opens the user's online content
         // (below); everywhere else it acts as confirm.
         if ((pressed & PSP_CTRL_START) && !app.atMainScreen()) pressed = (pressed & ~PSP_CTRL_START) | confirmButton;
+        if (pressed) ui_notify_input();
 
         if (app.utilityPage() && !app.busy()) {
             if (pressed & backButton) app.back();
@@ -338,9 +348,7 @@ int main(int argc, char** argv) {
                     app.setStatus(network_ready() ? "Wi-Fi 已连接" : "已返回 · 未连接 Wi-Fi");
                     previous = ~0u;
                 } else app.activate();
-            } else if ((pressed & PSP_CTRL_TRIANGLE) && app.screen() == pspapp::Screen::Storage)
-                app.updateStorage();
-            else if (pressed & PSP_CTRL_UP) {
+            } else if (pressed & PSP_CTRL_UP) {
                 if (app.screen() == pspapp::Screen::LicenseText) ui_scroll_document(app, -1);
                 else app.moveSelection(0, -1);
             } else if (pressed & PSP_CTRL_DOWN) {

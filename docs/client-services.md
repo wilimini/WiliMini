@@ -162,8 +162,11 @@ old queue. Playback takes priority over cover work. A failed cover leaves its
 placeholder; it is not retried every frame. Refreshing or revisiting the area can
 retry it.
 
-Downloads retain the existing temporary-file/rename publication path. Decoding
-runs on a separate low-priority `wilimini_cover_decode` thread, never on the UI
+Cover JPEGs are downloaded directly into a bounded in-memory LRU cache
+(`client/cover_cache.cpp`: 512 KiB / 64 covers on extended-memory PSPs, 256 KiB / 32
+covers on PSP-1000 and cleared before playback) rather than written to Memory Stick
+storage, avoiding FAT32 directory-scan stalls. Decoding
+runs on a separate low-priority `wilimini_cover_decode` thread via `jpeg_mem_src`, never on the UI
 thread: a cover that is not decoded yet is drawn as a placeholder and replaced when
 the decode finishes. The decoder scales each JPEG to the size it is drawn at and
 stores it as a 16-byte aligned RGB565 texture (the PSP's hardware order, red in the

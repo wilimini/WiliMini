@@ -80,7 +80,6 @@ public:
     bool tileLive(TileId tile, std::string& big, std::string& small) const;
     std::string tileSubtitle(TileId tile) const;
     void changeSetting(int direction = 1);
-    void updateStorage();
     bool utilityPage() const { return screen() >= Screen::Settings && screen() <= Screen::Update; }
     const Preferences& preferences() const { return preferences_; }
     // ME_BACKEND_* loaded by the bootstrap; -1 when native ME is not in use.
@@ -92,9 +91,6 @@ public:
     const std::string& licenseText() const { return navigation_.get<LicenseTextRoute>().text; }
     int documentScroll() const { return navigation_.get<LicenseTextRoute>().scroll; }
     void setDocumentScrollLimit(int limit) { navigation_.get<LicenseTextRoute>().scrollLimit = limit; }
-    size_t coverFiles() const { return coverFiles_; }
-    uint64_t coverBytes() const { return coverBytes_; }
-    bool clearingCovers() const { return screen() == Screen::Storage && navigation_.get<StorageRoute>().clearing; }
     unsigned coverGeneration() const { return coverGeneration_; }
     const std::string &completedCoverKey() const { return completedCoverKey_; }
     std::string buildVersion() const;
@@ -324,13 +320,11 @@ private:
     uint64_t hubLaunchAt_ = 0;  // system time (us) when the launch animation began; 0 = idle
     void openHub();
     int activeMeBackend_ = -1;
-    size_t coverFiles_ = 0;
-    uint64_t coverBytes_ = 0;
     unsigned coverGeneration_ = 0;
     struct CoverRequest { std::string key, url; };
     std::vector<CoverRequest> coverQueue_;
-    std::unordered_set<std::string> knownCachedCovers_;
     CoverRequest jobCover_;
+    std::vector<uint8_t> stagedCoverBytes_;
     std::string completedCoverKey_;
     bool coverActive_ = false, coverDirty_ = true, coverEnabled_ = false;
     SearchView coverSearchView_ = SearchView::Landing;

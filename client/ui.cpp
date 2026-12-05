@@ -1,6 +1,7 @@
 #include "ui.hpp"
 #include <wili_log.h>
 #include "bitmap_font.hpp"
+#include "cover_cache.hpp"
 #include "button_icons.hpp"
 #include "title_font.hpp"
 #include "comment_layout.hpp"
@@ -268,6 +269,8 @@ std::string uiText(const pspapp::App& app, pspapp::TextId id,
 
 uint32_t commands[65536] __attribute__((aligned(16)));
 void* draw_buffer = nullptr;
+unsigned int lastSwapVcount = 0;
+bool hasSwapped = false;
 
 // 16-byte aligned pixel buffer for GE textures (the GE needs aligned addresses). Move-only.
 struct TextureBuffer {
@@ -423,7 +426,7 @@ void geApplyTexture(const TexState& tex) {
     default: sceGuTexMode(GU_PSM_8888, 0, 0, 0); break;
     }
     sceGuTexImage(0, tex.width, tex.height, tex.width, tex.data);
-    sceGuTexFlush();  // atlas cells and cover buffers are reused with new contents
+    sceGuTexFlush();  // PSP GE texture cache is untagged by base address; must flush on every bind
     // Opaque bitmaps ignore the texture's alpha: a copy of the frame buffer carries whatever alpha the GE
     // left there, which is not meaningful. Glyphs, masks and 4444 icons use their alpha channel.
     const bool opaque = tex.kind == TexKind::Color5650 || tex.kind == TexKind::Color8888;
@@ -548,8 +551,12 @@ public:
         cellWidth_ = cellWidth; cellHeight_ = cellHeight; columns_ = columns;
         memory_ = allocateAtlasMemory(static_cast<size_t>(kPitch) * (rows * cellHeight + 8));
         if (!memory_) return false;
-        cells_.assign(static_cast<size_t>(columns) * rows, Cell{});
-        index_.clear();
+        const size_t total = static_cast<size_t>(columns) * rows;
+        cells_.assign(total, Cell{});
+        size_t cap = 256;
+        while (cap < total * 2) cap <<= 1;
+        tableKeys_.assign(cap, 0u);
+        tableSlots_.assign(cap, -1);
         used_ = 0;
         return true;
     }
@@ -558,23 +565,31 @@ public:
         memory_ = nullptr;
         cells_.clear();
         cells_.shrink_to_fit();
-        index_.clear();
+        std::vector<uint32_t>{}.swap(tableKeys_);
+        std::vector<int16_t>{}.swap(tableSlots_);
         used_ = 0;
     }
     TexState tex(bool linear = false) const { return {TexKind::Glyph4, memory_, 512, 512, linear}; }
 
     Cell* find(uint32_t key, unsigned epoch) {
-        const auto found = index_.find(key);
-        if (found == index_.end()) return nullptr;
-        Cell& cell = cells_[static_cast<size_t>(found->second)];
-        cell.lastUse = epoch;
-        return &cell;
+        if (tableKeys_.empty()) return nullptr;
+        const size_t mask = tableKeys_.size() - 1;
+        for (size_t idx = ((key * 2654435761u) >> 16) & mask;; idx = (idx + 1) & mask) {
+            const int16_t slot = tableSlots_[idx];
+            if (slot < 0) return nullptr;
+            if (tableKeys_[idx] == key) {
+                Cell& cell = cells_[static_cast<size_t>(slot)];
+                cell.lastUse = epoch;
+                return &cell;
+            }
+        }
     }
 
     // `alpha` holds width*height 4-bit coverage values, two per byte, low nibble first, rows packed
     // back to back. Returns null when every cell was used in the current epoch.
     Cell* insert(uint32_t key, unsigned epoch, uint8_t advance, uint8_t width, uint8_t height, const unsigned char* alpha) {
         size_t slot;
+        bool evicted = false;
         if (used_ < cells_.size()) {
             slot = used_++;
         } else {
@@ -583,7 +598,7 @@ public:
             for (size_t i = 0; i < cells_.size(); ++i)
                 if (cells_[i].lastUse != epoch && cells_[i].lastUse < oldest) { oldest = cells_[i].lastUse; slot = i; }
             if (slot == cells_.size()) return nullptr;
-            index_.erase(cells_[slot].key);
+            evicted = true;
         }
         Cell& cell = cells_[slot];
         cell.key = key;
@@ -593,13 +608,29 @@ public:
         cell.width = static_cast<uint8_t>(std::min<int>(width, cellWidth_));
         cell.height = static_cast<uint8_t>(std::min<int>(height, cellHeight_));
         cell.lastUse = epoch;
-        index_[key] = static_cast<int>(slot);
+        if (evicted) {
+            std::fill(tableKeys_.begin(), tableKeys_.end(), 0u);
+            std::fill(tableSlots_.begin(), tableSlots_.end(), int16_t{-1});
+            for (size_t i = 0; i < used_; ++i) tablePut(cells_[i].key, static_cast<int16_t>(i));
+        } else {
+            tablePut(key, static_cast<int16_t>(slot));
+        }
         write(cell, width, alpha);
         return &cell;
     }
 
 private:
     static constexpr int kPitch = 256;  // bytes per texture row: 512 texels at 4 bits
+    void tablePut(uint32_t key, int16_t slot) {
+        const size_t mask = tableKeys_.size() - 1;
+        for (size_t idx = ((key * 2654435761u) >> 16) & mask;; idx = (idx + 1) & mask) {
+            if (tableSlots_[idx] < 0 || tableKeys_[idx] == key) {
+                tableKeys_[idx] = key;
+                tableSlots_[idx] = slot;
+                return;
+            }
+        }
+    }
     void write(const Cell& cell, int sourceWidth, const unsigned char* alpha) {
         uint8_t* base = uncachedAlias(memory_) + static_cast<size_t>(cell.v) * kPitch + cell.u / 2;
         unsigned char row[24];
@@ -615,7 +646,8 @@ private:
     }
     uint8_t* memory_ = nullptr;
     std::vector<Cell> cells_;
-    std::unordered_map<uint32_t, int> index_;
+    std::vector<uint32_t> tableKeys_;
+    std::vector<int16_t> tableSlots_;
     size_t used_ = 0;
     int cellWidth_ = 0, cellHeight_ = 0, columns_ = 0;
 };
@@ -693,15 +725,15 @@ const GlyphAtlas::Cell* bodyCell(uint32_t codepoint, int size) {
     if (!bodyAtlas.ensure(20, 20, 25, 25)) return nullptr;
     const uint32_t key = (codepoint << 8) | static_cast<uint32_t>(size);
     if (const auto* cell = bodyAtlas.find(key, renderEpoch)) return cell;
-    const BitmapGlyph* glyph = bitmapGlyph(codepoint, size);
-    if (!glyph) return nullptr;
+    BitmapGlyph glyph;
+    if (!bitmapGlyphCopy(codepoint, size, glyph)) return nullptr;
 #ifdef BILI_UI_FRAME_STATS
     ++statGlyphMisses;
 #endif
-    auto* cell = bodyAtlas.insert(key, renderEpoch, glyph->advance, glyph->width, glyph->height, glyph->alpha);
+    auto* cell = bodyAtlas.insert(key, renderEpoch, glyph.advance, glyph.width, glyph.height, glyph.alpha);
     if (!cell) {
         geBarrier();  // every cell was drawn this epoch: let the GE finish, then recycle
-        cell = bodyAtlas.insert(key, renderEpoch, glyph->advance, glyph->width, glyph->height, glyph->alpha);
+        cell = bodyAtlas.insert(key, renderEpoch, glyph.advance, glyph.width, glyph.height, glyph.alpha);
     }
     return cell;
 }
@@ -997,6 +1029,11 @@ void fillRect(int x, int y, int width, int height, uint32_t shade) {
 }
 
 void beginFrame() {
+    // Wait for the previous NEXTFRAME swap to latch in display hardware on VBlank
+    // before GU_DIRECT writes into the other buffer: zero tearing and zero software
+    // VBlank wakeup jitter.
+    if (hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+        sceDisplayWaitVblankStart();
     frameAnimating = false;
     ++coverFrame;
     ++renderEpoch;
@@ -1016,8 +1053,9 @@ void presentFrame() {
 #ifdef BILI_UI_FRAME_STATS
     statGeWaitUs += sceKernelGetSystemTimeWide() - start;
 #endif
-    sceDisplayWaitVblankStart();
     draw_buffer = sceGuSwapBuffers();
+    lastSwapVcount = sceDisplayGetVcount();
+    hasSwapped = true;
 }
 
 int fontSize(float scale) { return scale >= 0.8f ? 16 : scale >= 0.6f ? bodySize : 12; }
@@ -1102,29 +1140,26 @@ std::string formatCount(uint64_t value) {
     return text;
 }
 
-// Decodes a JPEG, scaling it (nearest neighbour after libjpeg's DCT scaling) to outputWidth x
-// outputHeight, or to fit the detail image area when fitWidth/fitHeight are given. `prepare(w, h)`
-// is called once with the final size and returns false to abort; `put(x, y, r, g, b)` stores a pixel.
+// Decodes a JPEG from an in-memory buffer, scaling it (nearest neighbour after libjpeg's DCT
+// scaling) to outputWidth x outputHeight, or to fit the detail image area when fitWidth/fitHeight
+// are given.
 template <class Prepare, class Put>
-bool decodeJpeg(const std::string& path, int* fitWidth, int* fitHeight, int outputWidth, int outputHeight,
-                Prepare prepare, Put put) {
-    FILE* file = std::fopen(path.c_str(), "rb");
-    if (!file) return false;
+bool decodeJpegMem(const unsigned char* data, size_t size, int* fitWidth, int* fitHeight,
+                   int outputWidth, int outputHeight, Prepare prepare, Put put) {
+    if (!data || size < 64) return false;
     jpeg_decompress_struct decoder{};
     JpegFailure failure{};
     decoder.err = jpeg_std_error(&failure.base);
     failure.base.error_exit = jpegFailure;
     if (setjmp(failure.jump)) {
         jpeg_destroy_decompress(&decoder);
-        std::fclose(file);
         return false;
     }
     jpeg_create_decompress(&decoder);
-    jpeg_stdio_src(&decoder, file);
+    jpeg_mem_src(&decoder, data, static_cast<unsigned long>(size));
     jpeg_read_header(&decoder, TRUE);
     if (decoder.image_width > 2048 || decoder.image_height > 2048) {
         jpeg_destroy_decompress(&decoder);
-        std::fclose(file);
         return false;
     }
     if (fitWidth && fitHeight) {
@@ -1145,7 +1180,6 @@ bool decodeJpeg(const std::string& path, int* fitWidth, int* fitHeight, int outp
     if (!prepare(outputWidth, outputHeight)) {
         jpeg_abort_decompress(&decoder);
         jpeg_destroy_decompress(&decoder);
-        std::fclose(file);
         return false;
     }
     int destinationRow = 0;
@@ -1163,7 +1197,6 @@ bool decodeJpeg(const std::string& path, int* fitWidth, int* fitHeight, int outp
     }
     jpeg_finish_decompress(&decoder);
     jpeg_destroy_decompress(&decoder);
-    std::fclose(file);
     return destinationRow == outputHeight;
 }
 
@@ -1190,10 +1223,10 @@ std::string imageKey;
 CoverTexture imageTexture;
 int imageWidth = 0, imageHeight = 0;
 
-bool decodeCoverTexture(const std::string& path, int width, int height, CoverTexture& out,
-                        int* fitWidth = nullptr, int* fitHeight = nullptr) {
-    return decodeJpeg(
-        path, fitWidth, fitHeight, width, height,
+bool decodeCoverBytes(const unsigned char* data, size_t size, int width, int height, CoverTexture& out,
+                      int* fitWidth = nullptr, int* fitHeight = nullptr) {
+    return decodeJpegMem(
+        data, size, fitWidth, fitHeight, width, height,
         [&](int w, int h) {
             out.texWidth = texturePow2(w);
             out.texHeight = texturePow2(h);
@@ -1205,6 +1238,31 @@ bool decodeCoverTexture(const std::string& path, int width, int height, CoverTex
         [&](int x, int y, unsigned r, unsigned g, unsigned b) {
             out.buffer.data[static_cast<size_t>(y) * out.texWidth + x] = pack565(r, g, b);
         });
+}
+
+bool decodeCoverKey(const std::string& key, int width, int height, CoverTexture& out,
+                    int* fitWidth = nullptr, int* fitHeight = nullptr) {
+    std::shared_ptr<const std::vector<uint8_t>> jpeg;
+    if (pspapp::coverCacheGet(key, jpeg) && jpeg && !jpeg->empty())
+        return decodeCoverBytes(jpeg->data(), jpeg->size(), width, height, out, fitWidth, fitHeight);
+#ifdef BILI_UI_FIXTURE
+    char path[256]{};
+    std::snprintf(path, sizeof(path), "cache/%s.jpg", key.c_str());
+    if (FILE* file = std::fopen(path, "rb")) {
+        std::fseek(file, 0, SEEK_END);
+        const long sz = std::ftell(file);
+        if (sz > 64 && sz <= 320 * 1024) {
+            std::fseek(file, 0, SEEK_SET);
+            std::vector<uint8_t> buf(static_cast<size_t>(sz));
+            const bool readOk = std::fread(buf.data(), 1, buf.size(), file) == buf.size();
+            std::fclose(file);
+            if (readOk) return decodeCoverBytes(buf.data(), buf.size(), width, height, out, fitWidth, fitHeight);
+        } else {
+            std::fclose(file);
+        }
+    }
+#endif
+    return false;
 }
 
 // Decoding a cover takes tens of milliseconds, so it runs on a worker below the UI thread's
@@ -1241,13 +1299,11 @@ int coverDecoderMain(SceSize, void*) {
                     continue;
                 }
             }
-            char path[256]{};
-            std::snprintf(path, sizeof(path), "cache/%s.jpg", request.key.c_str());
             CoverTexture texture;
             bool ok = false;
             const uint64_t start = sceKernelGetSystemTimeWide();
             try {
-                ok = decodeCoverTexture(path, request.width, request.height, texture);
+                ok = decodeCoverKey(request.key, request.width, request.height, texture);
             } catch (...) {
                 ok = false;
             }
@@ -1337,6 +1393,9 @@ CoverSlot* coverSlot(const std::string& bvid, int width = kCoverWidth, int heigh
     }
     if (victim < 0) return nullptr;  // every slot is busy or on screen; ask again next frame
     if (frameAnimating || uiAnimating.load(std::memory_order_relaxed)) return nullptr;
+#ifndef BILI_UI_FIXTURE
+    if (!pspapp::coverCacheHas(bvid)) return nullptr;
+#endif
     CoverSlot& slot = covers[victim];
     slot.texture = TextureBuffer{};  // free the old image before the decoder allocates the new one
     slot.key = bvid;
@@ -1429,8 +1488,6 @@ void drawHeader(const pspapp::App& app) {
     if (app.utilityPage()) {
         const char* title = pspapp::text(pspapp::TextId::page_settings_title, app.preferences().locale);
         switch (app.screen()) {
-            case pspapp::Screen::Storage:
-                title = pspapp::text(pspapp::TextId::page_storage_title, app.preferences().locale); break;
             case pspapp::Screen::Update:
                 title = pspapp::text(pspapp::TextId::page_update_title, app.preferences().locale); break;
             case pspapp::Screen::About:
@@ -1571,10 +1628,6 @@ void drawFooter(const pspapp::App& app) {
     if (app.utilityPage()) {
         if (app.screen() == pspapp::Screen::Settings)
             hint = uiText(app, pspapp::TextId::hint_settings, {{"confirm", confirm}, {"back", back}});
-        else if (app.screen() == pspapp::Screen::Storage)
-            hint = uiText(app, app.clearingCovers() ? pspapp::TextId::hint_storage_confirm
-                                                    : pspapp::TextId::hint_storage,
-                          {{"confirm", confirm}, {"back", back}});
         else if (app.screen() == pspapp::Screen::Licenses)
             hint = uiText(app, pspapp::TextId::hint_licenses, {{"confirm", confirm}, {"back", back}});
         else if (app.screen() == pspapp::Screen::LicenseText)
@@ -1687,7 +1740,7 @@ void drawFooter(const pspapp::App& app) {
     } else {
         hint = uiText(app, pspapp::TextId::hint_home, {{"confirm", confirm}});
     }
-    if (app.screen() != pspapp::Screen::Login && !app.clearingCovers() && !app.busy() &&
+    if (app.screen() != pspapp::Screen::Login && !app.busy() &&
         (nowTicks < statusUntil ||
          app.playbackFailed()) &&
         !lastStatus.empty())
@@ -2002,6 +2055,8 @@ void drawHub(const pspapp::App& app, int64_t now) {
     hubFx.panTarget = static_cast<float>(tilePan(app.tileSelection(), static_cast<int>(hubFx.panTarget)));
     hubFx.pan += (hubFx.panTarget - hubFx.pan) * 0.22f;
     if (std::fabs(hubFx.panTarget - hubFx.pan) < 0.4f) hubFx.pan = hubFx.panTarget;
+    else markAnimating();
+    if (now - hubFx.enterMs < 720 || app.tileLaunchMs() >= 0) markAnimating();
     const float pan = hubFx.pan;
 
     // Large light title: slides in on entrance and drifts slower than the tiles (parallax).
@@ -2053,6 +2108,7 @@ void drawHub(const pspapp::App& app, int64_t now) {
     for (int k = 0; k < 4; ++k) {
         hubFx.ring[k] += (target[k] - hubFx.ring[k]) * 0.38f;
         if (std::fabs(target[k] - hubFx.ring[k]) < 0.5f) hubFx.ring[k] = target[k];
+        else markAnimating();
     }
     const int launch = app.tileLaunchMs();
     const bool entered = now - hubFx.enterMs > 700;
@@ -2086,6 +2142,8 @@ void drawHubTiles(const pspapp::App& app, int64_t now) {
     hubFx.panTarget = static_cast<float>(tilePan(app.tileSelection(), static_cast<int>(hubFx.panTarget)));
     hubFx.pan += (hubFx.panTarget - hubFx.pan) * 0.22f;
     if (std::fabs(hubFx.panTarget - hubFx.pan) < 0.4f) hubFx.pan = hubFx.panTarget;
+    else markAnimating();
+    if (now - hubFx.enterMs < 720 || app.tileLaunchMs() >= 0) markAnimating();
     const float pan = hubFx.pan;
 
     // Title slides in on entrance and drifts slower than the tiles (parallax).
@@ -2143,6 +2201,7 @@ void drawHubTiles(const pspapp::App& app, int64_t now) {
     for (int k = 0; k < 4; ++k) {
         hubFx.ring[k] += (target[k] - hubFx.ring[k]) * 0.38f;
         if (std::fabs(target[k] - hubFx.ring[k]) < 0.5f) hubFx.ring[k] = target[k];
+        else markAnimating();
     }
     const int launch = app.tileLaunchMs();
     const bool entered = now - hubFx.enterMs > 700;
@@ -2330,6 +2389,7 @@ void drawGlidingSelection(const float target[4]) {
     for (int k = 0; k < 4; ++k) {
         pageFx.glide[k] += (target[k] - pageFx.glide[k]) * 0.4f;
         if (std::fabs(target[k] - pageFx.glide[k]) < 0.5f) pageFx.glide[k] = target[k];
+        else markAnimating();
     }
     drawSelection(static_cast<int>(pageFx.glide[0] + 0.5f), static_cast<int>(pageFx.glide[1] + 0.5f),
                   static_cast<int>(pageFx.glide[2] + 0.5f), static_cast<int>(pageFx.glide[3] + 0.5f),
@@ -2428,6 +2488,7 @@ void drawRing(const float target[4]) {
     for (int k = 0; k < 4; ++k) {
         pageFx.ring[k] += (target[k] - pageFx.ring[k]) * 0.4f;
         if (std::fabs(target[k] - pageFx.ring[k]) < 0.5f) pageFx.ring[k] = target[k];
+        else markAnimating();
     }
     const int x = static_cast<int>(pageFx.ring[0] + 0.5f), y = static_cast<int>(pageFx.ring[1] + 0.5f);
     const int w = static_cast<int>(pageFx.ring[2] + 0.5f), h = static_cast<int>(pageFx.ring[3] + 0.5f);
@@ -4086,7 +4147,6 @@ void drawUtility(const pspapp::App& app) {
             pspapp::TextId::settings_language, pspapp::TextId::settings_input_method,
             pspapp::TextId::settings_log_level,
             pspapp::TextId::settings_log_files, pspapp::TextId::settings_wifi,
-            pspapp::TextId::settings_cover_cache,
             pspapp::TextId::settings_update, pspapp::TextId::settings_about};
         const auto& preferences = app.preferences();
         const std::string meBackend = pspapp::text(
@@ -4123,7 +4183,6 @@ void drawUtility(const pspapp::App& app) {
                 : preferences.logLevel == pspapp::LogVerbosity::Debug ? "DEBUG" : "INFO",
             pspapp::text(preferences.saveLogFiles ? pspapp::TextId::value_log_files_on : pspapp::TextId::value_off, locale),
             pspapp::text(pspapp::TextId::value_system_connect, locale),
-            pspapp::text(pspapp::TextId::value_manage, locale),
             pspapp::text(pspapp::TextId::value_check, locale),
             pspapp::text(pspapp::TextId::value_view, locale)};
         if (mat) {
@@ -4221,25 +4280,6 @@ void drawUtility(const pspapp::App& app) {
                 drawText(left, 96, 0.7f, kText, uiText(app, pspapp::TextId::update_retry, {{"confirm", confirm}}), span);
                 break;
         }
-    } else if (app.screen() == Screen::Storage) {
-        drawText(left, mat ? 33 : 31, 0.5f, kTextDim, pspapp::text(pspapp::TextId::storage_title, locale), span);
-        if (mat) drawMaterialCard(left, 50, span, 66, 4, false);
-        drawText(mat ? left + 12 : left, 60, 0.7f, kText, pspapp::text(pspapp::TextId::storage_cover_count, locale), 240);
-        drawText(330, 60, 0.7f, kText,
-                 uiText(app, pspapp::TextId::storage_count_value,
-                        {{"count", std::to_string(app.coverFiles())}}), 130);
-        char size[32];
-        std::snprintf(size, sizeof(size), "%.1f KiB", app.coverBytes() / 1024.0);
-        drawText(mat ? left + 12 : left, 86, 0.7f, kText, pspapp::text(pspapp::TextId::storage_space, locale), 240);
-        drawText(330, 86, 0.7f, kText, size, 130);
-        if (!mat) fillRect(39, 118, 428, 1, kLine);
-        drawWrapped(left, 135, 0.7f, kText, pspapp::text(pspapp::TextId::storage_download_info, locale), span, 2, 18);
-        drawText(left, 185, 0.5f, kTextDim,
-                 pspapp::text(pspapp::TextId::storage_preserved_info, locale), span);
-        if (app.clearingCovers())
-            drawText(left, 215, 0.7f, kPink, uiText(app, pspapp::TextId::storage_clear_confirm,
-                     {{"confirm", app.preferences().confirmButton()},
-                      {"back", app.preferences().backButton()}}), span);
     } else if (app.screen() == Screen::About) {
         if (mat) drawMaterialCard(left, 35, span, 148, 4, false);
         const int tx = mat ? left + 14 : left;
@@ -5092,8 +5132,7 @@ void drawBrowse(const pspapp::App& app) {
             imageTexture = CoverTexture{};
             imageWidth = imageHeight = 0;
             CoverTexture decoded;
-            if (decodeCoverTexture("cache/" + imageKey + ".jpg", 0, 0, decoded, &imageWidth,
-                                   &imageHeight)) {
+            if (decodeCoverKey(imageKey, 0, 0, decoded, &imageWidth, &imageHeight)) {
                 sceKernelDcacheWritebackRange(decoded.buffer.data, static_cast<unsigned>(decoded.buffer.bytes));
                 imageTexture = std::move(decoded);
             }
@@ -5188,6 +5227,7 @@ void ui_scroll_document(pspapp::App& app, int direction) {
 
 void ui_init() {
     sceGuInit();
+    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
     sceGuStart(GU_DIRECT, commands);
     sceGuDepthBuffer(reinterpret_cast<void*>(2 * 512 * 272 * 4), 512);
     sceGuDrawBuffer(GU_PSM_8888, nullptr, 512);
@@ -5201,7 +5241,9 @@ void ui_init() {
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
     draw_buffer = nullptr;
+    hasSwapped = false;
     bitmapFontInit("wqy.bmf");
+    bitmapPrewarmAscii();
     titleFontInit("title.bmf");
     lyricFontInit("lyrics.bmf");
 }
@@ -5215,12 +5257,15 @@ void ui_startup_status(const char *message) {
     drawText(12, 255, 0.46f, kTextDim, message, 456);
     geEndList();
     sceGuSync(0, 0);
-    sceDisplayWaitVblankStart();
     draw_buffer = sceGuSwapBuffers();
+    sceDisplayWaitVblankStart();
+    lastSwapVcount = sceDisplayGetVcount();
+    hasSwapped = true;
 }
 
 void ui_shutdown() {
     coverDecoderStop();
+    pspapp::coverCacheClear();
     imageTexture = CoverTexture{};
     releaseRenderResources();
     bitmapFontShutdown();
@@ -5234,6 +5279,9 @@ void ui_prepare_playback() {
     // nearly 1.8 MiB alive while FFmpeg needs reference pictures and RGB frames. The decoder thread
     // and its stack are released too; the first cover lookup after playback starts it again.
     coverDecoderStop();
+#if !BILI_EXTENDED_FEATURES
+    pspapp::coverCacheClear();
+#endif
     std::lock_guard<std::mutex> lock(coverMutex);
     for (auto& cover : covers) cover = CoverSlot{};
     // The UI is idle here (the last frame has been presented), so the GE no longer reads these.
@@ -5243,13 +5291,16 @@ void ui_prepare_playback() {
 }
 
 void ui_resume() {
+    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
     sceGuStart(GU_DIRECT, commands);
     sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
     sceGuDispBuffer(480, 272,
                     reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(draw_buffer) ^ (512 * 272 * 4)), 512);
     sceGuFinish();
     sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
+    hasSwapped = false;
 }
 
 void ui_dialog_frame() {
@@ -5262,8 +5313,9 @@ void ui_dialog_frame() {
 
 void ui_dialog_present() {
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    sceDisplayWaitVblankStart();
     draw_buffer = sceGuSwapBuffers();
+    lastSwapVcount = sceDisplayGetVcount();
+    hasSwapped = true;
 }
 
 void drawUpdateNotice(const pspapp::App& app) {
@@ -5308,7 +5360,8 @@ void ui_render(const pspapp::App& app) {
         // A reset slot has ticket 0, so a decode still in flight for it is discarded on publish.
         std::lock_guard<std::mutex> lock(coverMutex);
         for (auto& cover : covers)
-            if (app.completedCoverKey().empty() || cover.key == app.completedCoverKey())
+            if (app.completedCoverKey().empty() ||
+                (cover.key == app.completedCoverKey() && cover.state == CoverState::Failed))
                 cover = CoverSlot{};
         coverGeneration = app.coverGeneration();
     }
@@ -5397,6 +5450,12 @@ void ui_render(const pspapp::App& app) {
 
 bool ui_is_animating() {
     return uiAnimating.load(std::memory_order_relaxed);
+}
+
+void ui_notify_input() {
+    const uint64_t hold = sceKernelGetSystemTimeWide() + 260000;
+    if (hold > animHoldUntilUs) animHoldUntilUs = hold;
+    uiAnimating.store(true, std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -115,6 +115,7 @@ int bili_http_post_response(const char *url, const char *form, BiliHttpResponse 
 void bili_http_set_session(const char *cookies);
 int bili_http_get_text(const char *url,char **out,size_t max_bytes);
 int bili_http_download(const char *url,const char *path,size_t max_bytes);
+int bili_http_download_memory(const char *url,unsigned char **out,size_t *out_bytes,size_t max_bytes);
 void bili_http_free(void *memory);
 #ifdef __cplusplus
 }

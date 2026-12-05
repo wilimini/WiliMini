@@ -159,10 +159,13 @@ The atlases are allocated on first use and freed by `ui_prepare_playback()` (tog
 the covers and the feed image) so playback has the memory; the next frame rebuilds them.
 About 0.3 MiB in total at peak.
 
-At startup the body font reader loads the existing `wqy.bmf` index in batches.
-It stores one offset and advance per glyph, with size and dimensions shared across
-contiguous codepoint ranges. The bundled font uses about 445 KiB of heap for this
-index. The reader loads glyph pixels from the font file on demand.
+At startup the body font reader loads the `wqy.bmf` index in batches, prewarms ASCII
+and common UI glyphs, and maintains an 8-way set-associative glyph bitmap cache
+(2,048 glyphs on extended-memory PSPs, 512 on PSP-1000). Background API workers
+prewarm page glyphs sorted by file offset before publishing new feeds, details, or
+comments so scrolling and page transitions do not block on Memory Stick seeks.
+Display buffer swaps use hardware VBlank latching (`PSP_DISPLAY_SETBUF_NEXTFRAME`)
+guarded by `sceDisplayGetVcount()` before starting the next `GU_DIRECT` frame.
 
 ## Diagnostics
 

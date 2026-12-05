@@ -12,7 +12,13 @@ struct BitmapGlyph {
 };
 bool bitmapFontInit(const char* path);
 void bitmapFontShutdown();
+void bitmapFontSetCacheSets(unsigned sets);
+void bitmapPrewarmBegin();
+void bitmapPrewarmAdd(std::string_view text, int size);
+void bitmapPrewarmCommit();
+void bitmapPrewarmAscii();
 const BitmapGlyph* bitmapGlyph(uint32_t codepoint, int size);
+bool bitmapGlyphCopy(uint32_t codepoint, int size, BitmapGlyph& out);
 int bitmapAdvance(uint32_t codepoint, int size);
 uint32_t bitmapNext(std::string_view text, size_t& position);
 int bitmapMeasure(std::string_view text, int size);

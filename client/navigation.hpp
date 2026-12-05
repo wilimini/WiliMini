@@ -17,7 +17,7 @@
 namespace pspapp {
 
 enum class Tab { Recommend, Hots, Search, Mine, Discover };
-enum class Screen { Home, Detail, Comments, Mine, Login, Settings, Storage, About, Licenses, LicenseText, Update, Browse, Music };
+enum class Screen { Home, Detail, Comments, Mine, Login, Settings, About, Licenses, LicenseText, Update, Browse, Music };
 enum class FocusArea { Content, Navigation, Categories };
 enum class SearchView { Landing, History, Results };
 
@@ -159,10 +159,6 @@ struct SettingsRoute {
     size_t selection = 0;
     size_t scroll = 0;
 };
-struct StorageRoute {
-    static constexpr Screen kind = Screen::Storage;
-    bool clearing = false;
-};
 // Music mode: which panel fills the right half of the Now Playing screen.
 enum class MusicPanel { Controls, Lyrics, Queue };
 struct MusicRoute {
@@ -182,7 +178,7 @@ struct LicenseTextRoute {
     int scroll = 0, scrollLimit = 0;
 };
 using RouteState = std::variant<RootRoute, DetailRoute, CommentsRoute, BrowseRoute,
-                                LoginRoute, SettingsRoute, StorageRoute,
+                                LoginRoute, SettingsRoute,
                                 AboutRoute, LicensesRoute, LicenseTextRoute, UpdateRoute, MusicRoute>;
 struct RouteEntry {
     uint64_t id;

@@ -19,7 +19,6 @@ enum class SettingItem : std::size_t {
     LogLevel,
     LogFiles,
     Wifi,
-    CoverCache,
     Update,
     About,
     Count

@@ -672,6 +672,23 @@ int bili_http_download(const char *url,const char *path,size_t max_bytes) {
     if(network_connect()<0)return -1;
     return get_file(url,path,max_bytes,0);
 }
+int bili_http_download_memory(const char *url,unsigned char **out,size_t *out_bytes,size_t max_bytes) {
+    if(!url || !out || !out_bytes || max_bytes<64)return -1;
+    *out=NULL;
+    *out_bytes=0;
+    if(network_connect()<0)return -1;
+    Sink sink={.spill_on=1};
+    if(bili_http_spill_init(&sink.spill,max_bytes,0,NULL)<0)return -1;
+    sink.limit=bili_http_spill_effective_limit(&sink.spill);
+    int result=request(url,&sink);
+    if(result<0 || bili_http_spill_finish(&sink.spill)<0 || sink.spill.used<64){
+        bili_http_spill_abort(&sink.spill);
+        return -1;
+    }
+    *out=(unsigned char *)sink.spill.text;
+    *out_bytes=sink.spill.used;
+    return 0;
+}
 void bili_http_free(void *memory) { free(memory); }
 int bili_home(int page,BiliHome *out) {
     char url[256],*json=0;

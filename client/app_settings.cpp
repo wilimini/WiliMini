@@ -26,14 +26,6 @@ std::string readSettingsText(const char* path, size_t limit) {
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     return text;
 }
-bool coverEntry(const SceIoDirent& entry) {
-    if (!FIO_S_ISREG(entry.d_stat.st_mode)) return false;
-    const std::string name = entry.d_name;
-    if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".jpg")) return false;
-    for (size_t i = 0; i < name.size() - 4; ++i)
-        if (!std::isalnum(static_cast<unsigned char>(name[i])) && name[i] != '_' && name[i] != '-') return false;
-    return true;
-}
 } // namespace
 
 void applyLogPreferences(const Preferences& preferences) {
@@ -195,24 +187,6 @@ void App::changeUpdateChannel() {
     update_->setSource(preferences_.updateChannel == 1 ? 1 : 0);
 }
 
-void App::updateStorage() {
-    coverFiles_ = 0;
-    coverBytes_ = 0;
-    const SceUID directory = sceIoDopen("cache");
-    if (directory < 0) {
-        status_ = "无法读取封面缓存";
-        return;
-    }
-    SceIoDirent entry{};
-    int result;
-    while ((result = sceIoDread(directory, &entry)) > 0) {
-        if (coverEntry(entry)) { ++coverFiles_; coverBytes_ += entry.d_stat.st_size; }
-        std::memset(&entry, 0, sizeof(entry));
-    }
-    sceIoDclose(directory);
-    if (result < 0) status_ = "缓存目录读取未完成";
-}
-
 std::string App::buildVersion() const {
     return pspapp::buildVersion;
 }
@@ -221,10 +195,7 @@ std::string App::buildVersion() const {
 void App::activateUtility() {
     if (screen() == Screen::Settings) {
         if (navigation_.get<SettingsRoute>().selection < static_cast<size_t>(SettingItem::Wifi)) changeSetting();
-        else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::CoverCache)) {
-            navigation_.push<StorageRoute>();
-            updateStorage();
-        } else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::Update)) openUpdate();
+        else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::Update)) openUpdate();
         else if (navigation_.get<SettingsRoute>().selection == static_cast<size_t>(SettingItem::About)) navigation_.push<AboutRoute>();
     } else if (screen() == Screen::Update) {
         const UpdateSnapshot snap = updateSnapshot();
@@ -250,33 +221,6 @@ void App::activateUtility() {
         LicenseTextRoute page;
         page.text = std::move(text);
         navigation_.push(std::move(page));
-    } else if (screen() == Screen::Storage) {
-        if (!navigation_.get<StorageRoute>().clearing) {
-            updateStorage();
-            if (coverFiles_) navigation_.get<StorageRoute>().clearing = true;
-            else status_ = "没有可清理的封面缓存";
-            return;
-        }
-        navigation_.get<StorageRoute>().clearing = false;
-        const SceUID directory = sceIoDopen("cache");
-        if (directory < 0) { status_ = "无法读取封面缓存"; return; }
-        bool failed = false;
-        SceIoDirent entry{};
-        int result;
-        while ((result = sceIoDread(directory, &entry)) > 0) {
-            if (coverEntry(entry)) {
-                const std::string path = std::string("cache/") + entry.d_name;
-                if (sceIoRemove(path.c_str()) < 0) failed = true;
-            }
-            std::memset(&entry, 0, sizeof(entry));
-        }
-        sceIoDclose(directory);
-        ++coverGeneration_;
-        completedCoverKey_.clear();
-        knownCachedCovers_.clear();
-        coverDirty_ = true;
-        updateStorage();
-        status_ = failed || result < 0 ? "部分缓存未能清理 · 可重试" : "封面缓存已清理";
     }
 }
 } // namespace pspapp
