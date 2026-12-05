@@ -248,6 +248,7 @@ PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`�
 
 - [播放器说明](decoder/README.md)：播放器 API、音视频格式和 Media Engine 生命周期
 - [播放控制与弹幕](docs/playback-controls.md)：快捷键、画质菜单、跳转和叠加绘制
+- [原生电视输出（TV-Out）](docs/tv-out.md)：PSP-2000/3000/Go 原生 720×480 输出、系统显示比例跟随与显存布局
 - [客户端服务说明](docs/client-services.md)：网络服务和客户端模块
 - [界面渲染](docs/ui-rendering.md)：全部由 GE 绘制的精灵批处理、字形图集和页面转场
 - [内置拼音输入法](docs/pinyin-ime.md)：独立全拼输入引擎、词库与 UI 交互
