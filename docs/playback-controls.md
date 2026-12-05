@@ -58,7 +58,7 @@ GE 先从主内存的 YUV 平面绘制干净视频页（`client/ge_yuv_renderer.
 等待 GE 完成及垂直同步后换页。暂停重绘也从干净页开始，避免文字残留。
 渲染期间不从磁盘加载字体；字幕字形和弹幕纹理由首帧后的后台线程准备，再交给渲染线程。
 
-### 原生电视输出（TV-Out）
+### 原生电视输出（TV-Out，实验性）
 
 在支持电视输出的扩展机型（PSP-2000 / PSP-3000 / PSP Go，`wili_mini.prx`）上，客户端通过内核桥接导出的
 `wiliSysCheckTvCable`（动态解析 `sceHprm_driver`，无静态驱动导入，不影响 PSP-1000 / PSP Street 加载）检测视频线缆并支持热插拔，
