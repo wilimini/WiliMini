@@ -34,6 +34,11 @@ int wiliSysCheckTvCable(void);
  * before enabling 720x480 output. Returns >= 0 on success, < 0 on failure. */
 int wiliSysSetTvOut(int tv_mode);
 
+/* Sets an optional absolute file path for synchronous kernel-side TV-out
+ * diagnostic tracing (opened/appended/closed per step so a hard freeze
+ * preserves the last reached checkpoint). Pass NULL or "" to disable. */
+void wiliSysSetTvTracePath(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

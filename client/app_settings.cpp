@@ -8,8 +8,10 @@
 #include <nlohmann/json.hpp>
 #include <pspiofilemgr.h>
 #include <psppower.h>
+#include <unistd.h>
 #include "services/update_curl.hpp"
 #include <wili_log.h>
+#include <wili_sys.h>
 
 namespace pspapp {
 namespace {
@@ -35,9 +37,16 @@ void applyLogPreferences(const Preferences& preferences) {
         // Whole-session log, kept as wili.log and wili.log.1 (about 256 KiB each at most).
         sceIoMkdir("logs", 0777);
         wili_log_sink_start(WILI_LOG_SINK_SESSION, "logs/wili.log", 0, 256 * 1024);
+        char cwd[200];
+        if (getcwd(cwd, sizeof(cwd)) != nullptr) {
+            char tracePath[256];
+            std::snprintf(tracePath, sizeof(tracePath), "%s/logs/tv-out-trace.log", cwd);
+            wiliSysSetTvTracePath(tracePath);
+        }
     } else {
         wili_log_sink_stop(WILI_LOG_SINK_SESSION);
         wili_log_sink_stop(WILI_LOG_SINK_RUN);
+        wiliSysSetTvTracePath("");
     }
     wili_log_set_all(static_cast<WiliLogLevel>(preferences.logLevel));
     if (!preferences.logChannels.empty()) wili_log_configure(preferences.logChannels.c_str());
