@@ -47,32 +47,12 @@ static void *find_export_in_module(SceModule *mod, const char *libname,
 /* Dynamically resolves a kernel library export without adding static PRX stub
  * imports (which would prevent loading on PSP-1000 / PSP Street where dve.prx
  * does not exist). Tries both 6.60/6.61 randomized NIDs and legacy NIDs. */
-static void *find_kernel_export(const char *hint_modname, const char *libname,
+static void *find_kernel_export(const char *modname, const char *libname,
                                 const unsigned int *nids, int nid_count)
 {
-    if (hint_modname) {
-        SceModule *mod = sceKernelFindModuleByName(hint_modname);
-        void *fn = find_export_in_module(mod, libname, nids, nid_count);
-        if (fn) return fn;
-    }
-    SceUID ids[512];
-    int count = 0;
-    memset(ids, 0, sizeof(ids));
-    if (sceKernelGetModuleIdList(ids, 128 * (int)sizeof(SceUID), &count) >= 0) {
-        if (count > 128) count = 128;
-        for (int i = 0; i < count; ++i) {
-            void *fn = find_export_in_module(sceKernelFindModuleByUID(ids[i]),
-                                             libname, nids, nid_count);
-            if (fn) return fn;
-        }
-    }
-    /* Fallback: walk the kernel SceModule linked list from SysMem if needed. */
-    SceModule *cur = sceKernelFindModuleByName("sceSystemMemoryManager");
-    for (int guard = 0; cur && guard < 256; cur = cur->next, ++guard) {
-        void *fn = find_export_in_module(cur, libname, nids, nid_count);
-        if (fn) return fn;
-    }
-    return NULL;
+    if (!modname) return NULL;
+    return find_export_in_module(sceKernelFindModuleByName(modname),
+                                 libname, nids, nid_count);
 }
 
 static int load_start_kernel_prx(const char *path)
