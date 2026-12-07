@@ -94,15 +94,15 @@ static int dve_set_video_out(int u, int mode, int width, int height,
     static const unsigned int nids_a265b504[] = {0x253B69B6u, 0xA265B504u};
 
     int (*fn_dve1)(int) = (int (*)(int))find_kernel_export(
-        "sceDve_Driver", "sceDve_driver", nids_deb2f80c, 2);
+        "sceDisplay_Service", "sceDve_driver", nids_deb2f80c, 2);
     int (*fn_impose)(int, int, int) = (int (*)(int, int, int))find_kernel_export(
         "sceImpose_Driver", "sceImpose_driver", nids_impose_vo, 2);
     int (*fn_dve3)(int) = (int (*)(int))find_kernel_export(
-        "sceDve_Driver", "sceDve_driver", nids_93828323, 2);
+        "sceDisplay_Service", "sceDve_driver", nids_93828323, 2);
     int (*fn_dve4)(int) = (int (*)(int))find_kernel_export(
-        "sceDve_Driver", "sceDve_driver", nids_0b85524c, 2);
+        "sceDisplay_Service", "sceDve_driver", nids_0b85524c, 2);
     int (*fn_dve5)(int, int, int) = (int (*)(int, int, int))find_kernel_export(
-        "sceDve_Driver", "sceDve_driver", nids_a265b504, 2);
+        "sceDisplay_Service", "sceDve_driver", nids_a265b504, 2);
 
     if (!fn_dve1 || !fn_impose || !fn_dve3 || !fn_dve4 || !fn_dve5)
         return -10;
@@ -198,10 +198,10 @@ int wiliSysSetTvOut(int tv_mode)
         fn_edram_set_size(0x400000);
 
     static const unsigned int nids_dve_probe[] = {0x48005974u, 0xDEB2F80Cu};
-    if (!find_kernel_export("sceDve_Driver", "sceDve_driver", nids_dve_probe, 2)) {
+    if (!find_kernel_export("sceDisplay_Service", "sceDve_driver", nids_dve_probe, 2)) {
         if (model == 4)
             load_start_kernel_prx("flash0:/kd/dve_05g.prx");
-        if (!find_kernel_export("sceDve_Driver", "sceDve_driver", nids_dve_probe, 2))
+        if (!find_kernel_export("sceDisplay_Service", "sceDve_driver", nids_dve_probe, 2))
             load_start_kernel_prx("flash0:/kd/dve.prx");
     }
 
