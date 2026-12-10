@@ -125,19 +125,19 @@ public:
     bool commentPage() const;
     int commentSelectedRow() const;
     bool commentExpanded() const;
+    bool commentCanOpenReplies() const;
     int commentInner() const;
     void commentSetInner(int line);
     bool commentMenuOpen() const;
     int commentMenuIndex() const;
     std::vector<CommentTile> commentMenuTiles() const;
     void commentMoveSelection(int dy);
-    void commentToggle();
+    void commentConfirm();
+    void commentCollapse();
     void commentOpenMenu();
     void commentMenuMove(int dx);
     void commentMenuClose();
     void commentMenuActivate();
-    void commentQuickLike();
-    void commentQuickReplies();
     void beginMessage();
     void submitCommunityInput(const std::string &text);
     bool communityInputPending() const { return communityInputPending_; }

@@ -1024,6 +1024,16 @@ bool App::commentExpanded() const {
   const auto *ui = commentUi();
   return ui && ui->expanded;
 }
+bool App::commentCanOpenReplies() const {
+  if (!commentPage())
+    return false;
+  const bool thread = hasBrowse() && browseState().page.request.kind == BrowseKind::Replies;
+  if (thread)
+    return false;
+  CommunityComment c;
+  BrowseItem item;
+  return selectedCommentData(c, item) && c.replies > 0;
+}
 int App::commentInner() const {
   const auto *ui = commentUi();
   return ui ? ui->inner : 0;
@@ -1099,7 +1109,7 @@ void App::commentMoveSelection(int dy) {
     browseMove(0, dy);
   }
 }
-void App::commentToggle() {
+void App::commentConfirm() {
   auto *ui = commentUi();
   if (!ui || busy())
     return;
@@ -1107,8 +1117,24 @@ void App::commentToggle() {
   BrowseItem item;
   if (!selectedCommentData(c, item))
     return;
-  ui->expanded = !ui->expanded;
+  if (!ui->expanded) {
+    ui->expanded = true;
+    ui->inner = 0;
+    return;
+  }
+  const bool thread = hasBrowse() && browseState().page.request.kind == BrowseKind::Replies;
+  if (!thread && c.replies > 0) {
+    commentOpenReplies(c, item.next);
+    return;
+  }
+  ui->expanded = false;
   ui->inner = 0;
+}
+void App::commentCollapse() {
+  if (auto *ui = commentUi()) {
+    ui->expanded = false;
+    ui->inner = 0;
+  }
 }
 void App::commentOpenMenu() {
   auto *ui = commentUi();
@@ -1176,19 +1202,6 @@ void App::commentMenuActivate() {
   case CommentTile::Replies: commentOpenReplies(c, item.next); break;
   case CommentTile::More: pushCommentActions(item); break;
   }
-}
-void App::commentQuickLike() {
-  CommunityComment c;
-  BrowseItem item;
-  if (!busy() && commentPage() && selectedCommentData(c, item))
-    commentVote(c, item.next);
-}
-void App::commentQuickReplies() {
-  CommunityComment c;
-  BrowseItem item;
-  const bool thread = hasBrowse() && browseState().page.request.kind == BrowseKind::Replies;
-  if (!busy() && commentPage() && !thread && selectedCommentData(c, item) && c.replies > 0)
-    commentOpenReplies(c, item.next);
 }
 
 #ifdef BILI_UI_FIXTURE

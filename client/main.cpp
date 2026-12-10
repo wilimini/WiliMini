@@ -427,19 +427,20 @@ int main(int argc, char** argv) {
             else if (pressed & PSP_CTRL_LTRIGGER) app.shoulder(-1);
             else if (pressed & PSP_CTRL_RTRIGGER) app.shoulder(1);
             else if (app.commentPage()) {
-                // Comments and reply threads: up/down move between comments, confirm expands one
-                // in place, triangle opens the action card, left/right are like and reply list.
+                // Comments and reply threads: up/down move between comments, confirm expands
+                // in place and enters replies on a second press, back collapses or returns,
+                // triangle opens the action card (reply, like, replies, more).
                 if (app.commentMenuOpen()) {
                     if (pressed & (backButton | PSP_CTRL_TRIANGLE)) app.commentMenuClose();
                     else if (pressed & confirmButton) app.commentMenuActivate();
                     else if (pressed & PSP_CTRL_LEFT) app.commentMenuMove(-1);
                     else if (pressed & PSP_CTRL_RIGHT) app.commentMenuMove(1);
-                } else if (pressed & backButton) app.back();
-                else if (pressed & confirmButton) app.commentToggle();
+                } else if (pressed & backButton) {
+                    if (app.commentExpanded()) app.commentCollapse();
+                    else app.back();
+                } else if (pressed & confirmButton) app.commentConfirm();
                 else if (pressed & PSP_CTRL_TRIANGLE) app.commentOpenMenu();
                 else if (pressed & PSP_CTRL_SQUARE) app.beginComment();
-                else if (pressed & PSP_CTRL_LEFT) app.commentQuickLike();
-                else if (pressed & PSP_CTRL_RIGHT) app.commentQuickReplies();
                 else if (pressed & PSP_CTRL_UP) ui_comment_move(app, -1);
                 else if (pressed & PSP_CTRL_DOWN) ui_comment_move(app, 1);
             } else if (app.screen() == pspapp::Screen::Browse) {

@@ -1848,9 +1848,12 @@ void drawFooter(const pspapp::App& app) {
     } else if (app.commentPage()) {
         const bool thread = app.screen() == pspapp::Screen::Browse &&
                             app.browsePage().request.kind == pspapp::BrowseKind::Replies;
-        hint = uiText(app, app.commentMenuOpen() ? pspapp::TextId::hint_comment_menu
-                           : thread ? pspapp::TextId::hint_reply_list : pspapp::TextId::hint_comment_list,
-                      {{"confirm", confirm}, {"back", back}});
+        const auto id = app.commentMenuOpen() ? pspapp::TextId::hint_comment_menu
+                      : app.commentExpanded()
+                          ? (app.commentCanOpenReplies() ? pspapp::TextId::hint_comment_expanded_replies
+                                                         : pspapp::TextId::hint_comment_expanded)
+                      : thread ? pspapp::TextId::hint_reply_list : pspapp::TextId::hint_comment_list;
+        hint = uiText(app, id, {{"confirm", confirm}, {"back", back}});
     } else if (app.focusArea() == pspapp::FocusArea::Navigation) {
         hint = uiText(app, pspapp::TextId::hint_navigation, {{"confirm", confirm}});
     } else if (app.focusArea() == pspapp::FocusArea::Categories) {
