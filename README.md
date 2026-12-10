@@ -474,5 +474,11 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 # Star History
 
 <p align="center">
-  <a href="https://star-history.com/#wilimini/WiliMini&amp;Date"><img src="https://api.star-history.com/svg?repos=wilimini/WiliMini&amp;type=Date" alt="Star History Chart"/></a>
+  <a href="https://www.star-history.com/?repos=wilimini%2Fwilimini&type=date&releases=&legend=bottom-right">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=wilimini/wilimini&type=date&theme=dark&legend=bottom-right" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=wilimini/wilimini&type=date&legend=bottom-right" />
+      <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=wilimini/wilimini&type=date&legend=bottom-right" />
+    </picture>
+  </a>
 </p>
