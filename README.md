@@ -103,46 +103,43 @@ WiliMini 让 PSP 也可以直接浏览 B站内容：
 - **语言选项**：设置页和按键提示支持简体中文与英文
 - **全型号支持**：支持 PSP-1000, PSP-2000, PSP-3000, PSP Go
 
-## 性能优化架构
+## 视频播放架构
 
-视频播放采用 **SC + ME + GE 三核异步流水线**，将熵解码、像素重建与色彩转换/界面合成拆分到三个硬件单元并行执行：
+视频播放由主处理器、媒体引擎（ME）和图形引擎（GE）分工处理：主处理器解封装音视频并解码，ME 重建视频图像，GE 完成色彩空间转换、缩放和画面合成。音频播放时钟用于同步视频帧的显示：
 
 ```mermaid
 flowchart LR
-    A["网络下载与缓存"] --> B
-    A --> C
+    NET["网络下载与缓存"] --> DEMUX["解封装"]
 
-    subgraph SC["主 CPU（SC + VFPU）"]
+    subgraph CPU["主处理器（CPU）"]
         direction TB
-        B["解复用 &amp; H.264 熵解码<br/>CABAC / CAVLC"]
-        C["AAC 解码<br/>与音频播放时钟"]
-        Q["YUV420P 呈像队列<br/>按音频时钟同步"]
-        B --> Q
+        DEMUX --> H264["H.264 熵解码<br/>CABAC / CAVLC"]
+        DEMUX --> AAC["AAC 音频解码"]
+        AAC --> AUDIO["音频输出"]
     end
 
-    subgraph ME["Media Engine（ME）"]
+    subgraph ME["媒体引擎（ME）"]
         direction TB
-        E["整帧 H.264 重建<br/>帧内预测 / 6-tap MC / 整数 IDCT"]
+        RECON["H.264 图像重建<br/>帧内预测 / 运动补偿 / 反离散余弦变换"]
     end
 
     subgraph GE["图形引擎（GE）"]
         direction TB
-        G1["5-Pass CLUT<br/>YUV420P → RGBA8888 与缩放"]
-        G2["弹幕 / 字幕 / OSD 叠加"]
-        G1 --> G2
+        CONVERT["YUV 4:2:0（YUV420P）→ RGBA8888<br/>色彩空间转换与缩放"]
+        OVERLAY["播放控制栏、字幕与弹幕叠加"]
+        CONVERT --> OVERLAY
     end
 
-    B -- "宏块命令环形队列" --> E
-    E -- "就绪序号同步" --> Q
-    C -- "音频时钟" --> Q
-    C --> H["音频输出"]
-    Q --> G1
-    G2 --> I["显存 &amp; PSP 屏幕"]
+    H264 -- "宏块预测信息与残差" --> RECON
+    RECON -- "重建后的 YUV 4:2:0 图像" --> FRAMES["视频帧队列<br/>按音频时钟同步"]
+    AUDIO -- "音频播放时钟" --> FRAMES
+    FRAMES --> CONVERT
+    OVERLAY --> SCREEN["显存 → PSP 屏幕"]
 ```
 
-- **主 CPU（SC + VFPU）**：负责网络流读取、解复用、AAC 音频解码与播放时钟，以及 H.264 熵解码（CABAC/CAVLC），通过 FFmpeg 钩子捕获紧凑的整帧宏块命令并写入环形队列；呈像线程按音频时钟从有界队列取出已就绪的 YUV420P 帧。
-- **Media Engine（ME）**：常驻工作核异步消费命令队列，完成帧内预测、精确 6-tap 运动补偿（Allegrex SWAR）与整数 IDCT，将重建后的 YUV420P 平面写回按 64 字节 cache line 隔离的帧缓冲。
-- **图形引擎（GE）**：通过 5-Pass CLUT 硬件管线将 YUV420P 直接转色并缩放到显存（RGBA8888），再叠加弹幕、字幕与控制栏后等待 VBlank 翻页显示。三核并行流水，避免主 CPU 阻塞在像素重建与软件转色上。
+- **主处理器（CPU）**：负责解封装、AAC 音频解码和 H.264 熵解码（CABAC/CAVLC）；将每个宏块的预测信息与残差写入环形缓冲区，交给 ME 重建。视频帧按音频播放时钟同步显示。
+- **媒体引擎（ME）**：根据主处理器提交的数据完成帧内预测、6 抽头运动补偿和整数反离散余弦变换（IDCT），生成 YUV 4:2:0（YUV420P）图像。
+- **图形引擎（GE）**：通过五遍 CLUT（颜色查找表）绘制，将 YUV420P 图像转换为 RGBA8888 并缩放；再叠加播放控制栏、字幕和弹幕，在垂直同步（VBlank）时显示。
 
 注意，目前视频播放默认跳过非参考帧，帧率在 15fps 左右。
 
