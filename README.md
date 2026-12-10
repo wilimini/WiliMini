@@ -38,7 +38,7 @@ WiliMini 是一个面向 PSP 的原生 Bilibili 客户端。网络请求、界�
 ||PSP 1000|PSP 2000/PSP 3000/PSP Go|
 |---|---|---|
 |支持情况|支持|支持|
-|视频转色|GE（YUV420P→RGBA8888）|GE（YUV420P→RGBA8888）|
+|色彩空间转换|GE|GE|
 |堆大小|12MB|24MB|
 |帧缓冲|2|2/4/6/8|
 
@@ -86,15 +86,16 @@ WiliMini 让 PSP 也可以直接浏览 B站内容：
 
 - **原生运行**：使用 PSP 网络连接，在设备本地渲染和解码
 - **内容浏览**：推荐、热门、搜索、动态、用户空间、番剧、影视和收藏
-- **视频播放**：支持 360p H.264/AAC（扩展机型支持 480p/720p），支持 DASH 和 MP4；扩展机型接入分量/D 端子/HDMI 转接线或复合 AV 线时，提供**实验性原生 `720×480` 电视输出**（跟随 PSP 系统「外接显示设定」的 `16:9 / 4:3` 电视类型与 `逐行 / 隔行` 扫描，界面硬件缩放、视频原生直绘，支持热插拔零黑屏切换）
-- **播放体验**：全屏控制栏、画质选择、弹幕、可用字幕轨道、观看历史与播放进度
-- **硬件加速渲染**：界面全面由 PSP 图形硬件引擎（GE）批处理绘制，动效流畅不卡顿
-- **在线自动更新**：支持在 PSP 检查更新并一键自动升级，支持 GitHub 与 Codeberg 双来源、断点续传与失败回滚
-- **内置拼音输入法**：内置轻量全拼输入法，非中文系统固件无需切换系统语言即可便捷进行搜索和发表评论
+- **视频播放**：支持 360p H.264/AAC DASH（PSP-2000+ 支持 480p/720p）；
+- **TV 输出**：PSP-2000+ 支持 `720×480` 电视全屏输出，跟随 PSP 系统 `16:9 / 4:3` 与 `逐行 / 隔行` 设置。
+- **播放体验**：进度控制、画质、弹幕、字幕、观看历史与播放进度
+- **硬件加速渲染**：由 PSP 图形硬件引擎（GE）批处理绘制，动效流畅不卡顿
+- **在线自动更新**：支持在 PSP 检查更新并一键自动升级，支持 GitHub 与 Codeberg 来源、断点续传与失败回滚
+- **内置拼音输入法**：内置轻量全拼输入法，可便捷进行搜索和发表评论
 - **PSP 优化**：使用 VFPU、DMA 和 Media Engine 优化性能
 - **模拟器支持**：可以在启用 Media Engine 的 PPSSPP 中运行和验证
-- **主题切换**：支持深色与浅色主题，支持经典、磁贴与 Metro 多种主页风格
-- **语言选项**：设置页和按键提示支持简体中文与 English
+- **主题切换**：支持深色与浅色主题，支持经典、磁贴、 Metro 与 Material 等多种主页风格
+- **语言选项**：设置页和按键提示支持简体中文与英文
 - **全型号支持**：支持 PSP-1000, PSP-2000, PSP-3000, PSP Go
 
 ## 性能优化架构
@@ -137,6 +138,8 @@ flowchart LR
 - **主 CPU（SC + VFPU）**：负责网络流读取、解复用、AAC 音频解码与播放时钟，以及 H.264 熵解码（CABAC/CAVLC），通过 FFmpeg 钩子捕获紧凑的整帧宏块命令并写入环形队列；呈像线程按音频时钟从有界队列取出已就绪的 YUV420P 帧。
 - **Media Engine（ME）**：常驻工作核异步消费命令队列，完成帧内预测、精确 6-tap 运动补偿（Allegrex SWAR）与整数 IDCT，将重建后的 YUV420P 平面写回按 64 字节 cache line 隔离的帧缓冲。
 - **图形引擎（GE）**：通过 5-Pass CLUT 硬件管线将 YUV420P 直接转色并缩放到显存（RGBA8888），再叠加弹幕、字幕与控制栏后等待 VBlank 翻页显示。三核并行流水，避免主 CPU 阻塞在像素重建与软件转色上。
+
+注意，目前视频播放默认跳过非参考帧，帧率在 15fps 左右。
 
 ## 界面截图
 
@@ -272,8 +275,7 @@ PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`�
 | 番剧、影视和分集列表 | 已接入 |
 | 收藏夹、稍后观看和观看历史 | 已接入 |
 | 登录和扫码会话 | 已接入 |
-| 360p DASH 播放 | 已接入 |
-| 渐进式 MP4 自动回退 | 默认关闭，DASH 失败明确提示 |
+| DASH 播放 | 已接入 |
 | 音频播放 | 已接入 |
 | 直播播放 | 暂不支持 |
 | 续播和退出恢复 | 部分完成 |
@@ -282,7 +284,7 @@ PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`�
 | 内置拼音输入法 | 已接入 |
 | 在线自动更新（OTA） | 已接入 |
 
-当前主要针对 360p H.264/AAC 内容进行验证。复杂画面可能出现跳帧或停顿。
+当前主要针对 360p H.264/AAC 内容进行验证。复杂画面可能出现跳帧。
 
 # 操作说明
 
@@ -481,7 +483,7 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 | [curl](https://curl.se/) | PSP 网络请求 | curl license（MIT-like） |
 | [PSP Media Engine MIST](https://github.com/mcidclan/psp-media-engine-mist) | Media Engine 集成 | MIT |
 | [PSP Media Engine Custom Core](https://github.com/mcidclan/psp-media-engine-custom-core) | Media Engine core mapper 与辅助库 | MIT |
-| [Wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API/result 代码及界面资源 | GPL-3.0-only |
+| [wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API/result 代码及界面资源 | GPL-3.0-only |
 | [WenQuanYi Micro Hei](https://sourceforge.net/projects/wqy/) | 客户端正文与标题字体 | Apache-2.0 |
 | [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 音乐播放器歌词字体（Heavy 字重） | OFL-1.1 |
 | [rime-ice](https://github.com/iDvel/rime-ice) | 拼音输入法词库 | GPL-3.0-only |
