@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 40" fill="none">
+  <rect x="3" y="6" width="62" height="28" rx="14" stroke="#57606a" stroke-width="2"/>
+  <rect x="75" y="6" width="62" height="28" rx="14" stroke="#57606a" stroke-width="2"/>
+  <text x="34" y="24" fill="#24292f" font-family="sans-serif" font-size="10" font-weight="600" text-anchor="middle">START</text>
+  <text x="106" y="24" fill="#24292f" font-family="sans-serif" font-size="10" font-weight="600" text-anchor="middle">SELECT</text>
+</svg>
