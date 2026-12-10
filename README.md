@@ -484,18 +484,17 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 | --- | --- | --- |
 | [FFmpeg](https://ffmpeg.org/) | 音视频解码与容器解析 | LGPL-2.1-or-later |
 | [curl](https://curl.se/) | PSP 网络请求 | curl license（MIT-like） |
+| [二维码生成器（Project Nayuki）](https://github.com/nayuki/QR-Code-generator) | 登录二维码生成 | MIT |
 | [PSP Media Engine MIST](https://github.com/mcidclan/psp-media-engine-mist) | Media Engine 集成 | MIT |
 | [PSP Media Engine Custom Core](https://github.com/mcidclan/psp-media-engine-custom-core) | Media Engine core mapper 与辅助库 | MIT |
-| [wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API/result 代码及界面资源 | GPL-3.0-only |
+| [rime-ice](https://github.com/iDvel/rime-ice) | 拼音输入法词库 | GPL-3.0-or-later |
+| [wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API、结果数据代码和界面资源 | GPL-3.0-only |
 | [WenQuanYi Micro Hei](https://sourceforge.net/projects/wqy/) | 客户端正文与标题字体 | Apache-2.0 |
+| [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 中文标题和音乐歌词字体 | SIL OFL-1.1 |
+| [Google Noto Fonts](https://fonts.google.com/noto) | Emoji、符号及其他字符的备用字形 | SIL OFL-1.1 |
 
 # Star History
 
 <p align="center">
   <a href="https://star-history.com/#wilimini/WiliMini&amp;Date"><img src="https://api.star-history.com/svg?repos=wilimini/WiliMini&amp;type=Date" alt="Star History Chart"/></a>
 </p>
-| [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 音乐播放器歌词字体（Heavy 字重） | OFL-1.1 |
-| [rime-ice](https://github.com/iDvel/rime-ice) | 拼音输入法词库 | GPL-3.0-only |
-| [nlohmann/json](https://github.com/nlohmann/json) | JSON 解析 | MIT |
-| [QR Code generator](https://github.com/nayuki/QR-Code-generator/tree/v1.8.0/c) | 登录二维码生成 | MIT |
-| [PSPSDK](https://github.com/pspdev/pspsdk) | PSP SDK 兼容代码 | BSD-3-Clause |
