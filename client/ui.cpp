@@ -1419,6 +1419,7 @@ constexpr uint16_t pack565(unsigned r, unsigned g, unsigned b) {
 
 // The image shown on a feed image page (a 5650 texture, fitted to the content area).
 std::string imageKey;
+unsigned imageGeneration = 0;
 CoverTexture imageTexture;
 int imageWidth = 0, imageHeight = 0;
 
@@ -5328,8 +5329,10 @@ void drawBrowse(const pspapp::App& app) {
         fillRect(12, 26, 456, 1, kLine);
     }
     if (page.request.kind == pspapp::BrowseKind::Image) {
-        if (imageKey != page.description) {
+        const unsigned gen = app.coverGeneration();
+        if (imageKey != page.description || (!imageTexture.buffer.data && imageGeneration != gen)) {
             imageKey = page.description;
+            imageGeneration = gen;
             geBarrier();  // sprites queued with the previous texture must finish before it is freed
             imageTexture = CoverTexture{};
             imageWidth = imageHeight = 0;

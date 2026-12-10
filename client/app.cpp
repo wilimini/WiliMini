@@ -1536,6 +1536,18 @@ void App::updateCoverQueue() {
             enqueue(card.bvid, normalizePicture(card.picture, true));
         }
     } else if (hasBrowse()) {
+        if (browseState().page.request.kind == BrowseKind::Image) {
+            const auto &page = browseState().page;
+            const auto &ctx = browseState().context;
+            if (!page.description.empty() && !ctx.picture.empty()) {
+                auto url = normalizePicture(ctx.picture, false);
+                const auto suffix = url.find('@');
+                if (suffix != std::string::npos) url.resize(suffix);
+                url += "@480w_480h.jpg";
+                enqueue(page.description, std::move(url));
+            }
+            return;
+        }
         const auto &items = browseState().page.items;
         for (size_t i = first; i < items.size() && i < first + (posters ? 4 : kPageSize); ++i) {
             const auto &item = items[i];
@@ -2263,7 +2275,7 @@ void App::runJob() {
                 if(item.next.kind==BrowseKind::Image && !item.picture.empty()) {
                     std::string url=normalizePicture(item.picture,false);
                     const auto suffix=url.find('@'); if(suffix!=std::string::npos)url.resize(suffix);
-                    url+="@480w_480h_0e_1l.jpg";
+                    url+="@480w_480h.jpg";
                     unsigned char *raw=nullptr;
                     size_t rawBytes=0;
                     if(bili_http_download_memory(url.c_str(),&raw,&rawBytes,320*1024)==0 && raw) {
