@@ -9,6 +9,12 @@ WiliMini
   <a href="https://www.bilibili.com">B站</a> 客户端
 </p>
 <p align="center">
+  <a href="https://github.com/wilimini/WiliMini/releases"><img src="https://img.shields.io/github/v/release/wilimini/WiliMini" alt="GitHub release"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/wilimini/WiliMini" alt="GitHub license"/></a>
+  <img src="https://img.shields.io/badge/PlayStation-Portable-003791?style=flat&amp;logo=PlayStation" alt="PSP"/>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&amp;logo=cplusplus" alt="C++17"/>
+</p>
+<p align="center">
   <b><a href="#特点">特点</a></b>
   |
   <b><a href="#安装">安装</a></b>
@@ -21,11 +27,6 @@ WiliMini
 - - -
 
 > 如果喜欢本项目，可以点个免费的 Start 🌟
-
-[![GitHub release](https://img.shields.io/github/v/release/wilimini/WiliMini)](https://github.com/wilimini/WiliMini/releases)
-[![GitHub license](https://img.shields.io/github/license/wilimini/WiliMini)](LICENSE)
-![PSP](https://img.shields.io/badge/PlayStation-Portable-003791?style=flat&logo=PlayStation)
-![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&logo=cplusplus)
 
 WiliMini 是一个面向 PSP 的原生 Bilibili 客户端。网络请求、界面渲染、视频下载、
 音视频解码和显示都在 PSP 本机完成，不依赖外部串流设备。
@@ -487,6 +488,12 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 | [PSP Media Engine Custom Core](https://github.com/mcidclan/psp-media-engine-custom-core) | Media Engine core mapper 与辅助库 | MIT |
 | [wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API/result 代码及界面资源 | GPL-3.0-only |
 | [WenQuanYi Micro Hei](https://sourceforge.net/projects/wqy/) | 客户端正文与标题字体 | Apache-2.0 |
+
+# Star History
+
+<p align="center">
+  <a href="https://star-history.com/#wilimini/WiliMini&amp;Date"><img src="https://api.star-history.com/svg?repos=wilimini/WiliMini&amp;type=Date" alt="Star History Chart"/></a>
+</p>
 | [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 音乐播放器歌词字体（Heavy 字重） | OFL-1.1 |
 | [rime-ice](https://github.com/iDvel/rime-ice) | 拼音输入法词库 | GPL-3.0-only |
 | [nlohmann/json](https://github.com/nlohmann/json) | JSON 解析 | MIT |
