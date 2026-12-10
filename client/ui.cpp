@@ -4938,7 +4938,7 @@ void drawPgcEpisodes(const pspapp::App& app) {
         } else if (active) {
             fillRect(8, y - 3, 464, 56, kPanelRaised);
         }
-        drawCover(pspapp::pgcCoverKey(item), mat ? 16 : 12, y, 92, 48);
+        drawCover(item.bvid.empty() ? pspapp::pgcCoverKey(item) : item.bvid, mat ? 16 : 12, y, 92, 48);
         if (active && !mat) {
             fillRect(10, y - 2, 96, 2, kBlue);
             fillRect(10, y + 50, 96, 2, kBlue);
