@@ -146,40 +146,32 @@ flowchart LR
 
 ## 界面截图
 
+Material 界面（默认）
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/home-recommended-light.jpg" alt="首页推荐（经典浅色）" width="480"><br>首页推荐（经典浅色）</td>
-    <td align="center" width="50%"><img src="docs/screenshots/home-popular-light.jpg" alt="热门视频（经典浅色）" width="480"><br>热门视频（经典浅色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-light.png" alt="首页推荐（浅色）" width="480"><br>首页推荐（浅色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-dark.png" alt="首页推荐（深色）" width="480"><br>首页推荐（深色）</td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/search-results-light.jpg" alt="搜索结果" width="480"><br>搜索结果</td>
-    <td align="center" width="50%"><img src="docs/screenshots/pgc-light.jpg" alt="番剧列表" width="480"><br>番剧列表</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-home-popular-dark.png" alt="热门视频" width="480"><br>热门视频</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-video-detail-dark.png" alt="视频详情" width="480"><br>视频详情</td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/pgc-episodes-light.jpg" alt="番剧分集" width="480"><br>番剧分集</td>
-    <td align="center" width="50%"><img src="docs/screenshots/search-pinyin-light.jpg" alt="内置拼音输入法" width="480"><br>内置拼音输入法</td>
-  </tr>
-</table>
-
-
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/settings-light.jpg" alt="设置（浅色主题）" width="480"><br>设置（浅色主题）</td>
-    <td align="center" width="50%"><img src="docs/screenshots/settings-dark.jpg" alt="设置（深色主题）" width="480"><br>设置（深色主题）</td>
-  </tr>
-</table>
-
-Material Design 2 界面
-
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/home-material-light.png" alt="Material 首页（浅色）" width="480"><br>Material 首页（浅色）</td>
-    <td align="center" width="50%"><img src="docs/screenshots/home-material-dark.png" alt="Material 首页（深色）" width="480"><br>Material 首页（深色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-comments-dark.png" alt="评论区" width="480"><br>评论区</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-search-results-dark.png" alt="搜索结果" width="480"><br>搜索结果</td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/settings-material-light.png" alt="Material 设置（浅色）" width="480"><br>Material 设置（浅色）</td>
-    <td align="center" width="50%"><img src="docs/screenshots/settings-material-dark.png" alt="Material 设置（深色）" width="480"><br>Material 设置（深色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-search-pinyin-dark.png" alt="内置拼音输入法" width="480"><br>内置拼音输入法</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-pgc-dark.png" alt="番剧列表" width="480"><br>番剧列表</td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/material-pgc-episodes-light.png" alt="番剧分集" width="480"><br>番剧分集</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-pgc-filter-light.png" alt="番剧索引筛选" width="480"><br>番剧索引筛选</td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/material-settings-light.png" alt="设置（浅色主题）" width="480"><br>设置（浅色主题）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-settings-dark.png" alt="设置（深色主题）" width="480"><br>设置（深色主题）</td>
   </tr>
 </table>
 
@@ -200,8 +192,8 @@ Material Design 2 界面
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/playback-danmaku-settings.jpg" alt="视频播放与弹幕设置" width="480"><br>弹幕设置</td>
-    <td align="center" width="50%"><img src="docs/screenshots/playback-danmaku.jpg" alt="视频播放与弹幕显示" width="480"><br>视频播放与弹幕显示</td>
+    <td align="center" width="50%"><img src="docs/screenshots/playback-osd.png" alt="视频播放、弹幕与控制栏" width="480"><br>视频播放、弹幕与控制栏</td>
+    <td align="center" width="50%"><img src="docs/screenshots/playback-menu.png" alt="播放菜单（画质 / 倍速 / 字幕 / 弹幕）" width="480"><br>播放菜单（画质 / 倍速 / 字幕 / 弹幕）</td>
   </tr>
 </table>
 
