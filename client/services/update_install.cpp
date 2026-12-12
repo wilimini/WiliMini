@@ -30,14 +30,30 @@ std::string joinRoot(const std::string& root, const std::string& rel) {
 struct FileSource : ByteSource {
     FILE* f;
     uint64_t n = 0;
+    uint64_t pos_ = UINT64_MAX;
     explicit FileSource(const std::string& p) : f(std::fopen(p.c_str(), "rb")) {
-        if (f && std::fseek(f, 0, SEEK_END) == 0) { long l = std::ftell(f); n = l > 0 ? (uint64_t)l : 0; }
+        if (f) {
+            // Callers (sha256Hex, extractEntry) already read in 64 KiB chunks; disable stdio's
+            // tiny internal buffer to avoid double-copying and save RAM on PSP-1000.
+            std::setvbuf(f, nullptr, _IONBF, 0);
+            if (std::fseek(f, 0, SEEK_END) == 0) {
+                long l = std::ftell(f);
+                n = l > 0 ? (uint64_t)l : 0;
+                pos_ = n;
+            }
+        }
     }
     ~FileSource() override { if (f) std::fclose(f); }
     uint64_t size() const override { return n; }
     size_t read(uint64_t off, void* dst, size_t len) override {
-        if (!f || std::fseek(f, (long)off, SEEK_SET) != 0) return 0;
-        return std::fread(dst, 1, len, f);
+        if (!f) return 0;
+        if (off != pos_) {
+            if (std::fseek(f, (long)off, SEEK_SET) != 0) { pos_ = UINT64_MAX; return 0; }
+            pos_ = off;
+        }
+        size_t got = std::fread(dst, 1, len, f);
+        pos_ = (got == len) ? (pos_ + got) : UINT64_MAX;
+        return got;
     }
 };
 bool fileSize(const std::string& p, uint64_t& out) {
@@ -76,6 +92,8 @@ struct FileWrite : FileSink {
     std::string root, cur;
     FILE* f = nullptr;
     std::vector<std::string> names;
+    std::vector<char> ioBuf_;
+    FileWrite() : ioBuf_(64u * 1024u) {}
     bool begin(const std::string& path, uint64_t) override {
         if (path.compare(0, 9, "WiliMini/") != 0 || path.size() == 9) return false;
         std::string rel = path.substr(9);
@@ -84,6 +102,7 @@ struct FileWrite : FileSink {
         if (!mkdirs(cur)) return false;
         f = std::fopen(cur.c_str(), "wb");
         if (!f) return false;
+        std::setvbuf(f, ioBuf_.data(), _IOFBF, ioBuf_.size());
         names.push_back(rel);
         return true;
     }
@@ -143,6 +162,7 @@ UpdateResult downloadRelease(UpdateTransport& t, const ReleaseInfo& info, const 
         if (info.zipSize && have > info.zipSize) { std::remove(partPath.c_str()); have = 0; }
         bool restart = false, aborted = false, openFailed = false;
         FILE* f = nullptr;
+        std::vector<char> dlIoBuf(64u * 1024u);
         UpdateProgress prog{have, info.zipSize};
         if (have == 0 || have != info.zipSize) {
             bool ok = t.get(info.zipUrl, have,
@@ -155,6 +175,7 @@ UpdateResult downloadRelease(UpdateTransport& t, const ReleaseInfo& info, const 
                         if (a == ResumeAction::Restart) { restart = true; return false; }
                     }
                     f = std::fopen(partPath.c_str(), have ? "ab" : "wb");
+                    if (f) std::setvbuf(f, dlIoBuf.data(), _IOFBF, dlIoBuf.size());
                     openFailed = f == nullptr;
                     return f != nullptr;
                 },
@@ -189,10 +210,11 @@ UpdateResult downloadRelease(UpdateTransport& t, const ReleaseInfo& info, const 
     return UpdateResult::Network;
 }
 
-UpdateResult stageRelease(const std::string& zipPath, const std::string& expectedSha256, const std::string& root) {
+UpdateResult stageRelease(const std::string& zipPath, const std::string& expectedSha256, const std::string& root,
+                          bool alreadyVerified) {
     FileSource src(zipPath);
     if (!src.f) return UpdateResult::Storage;
-    if (sha256Hex(src) != expectedSha256) return UpdateResult::ChecksumMismatch;
+    if (!alreadyVerified && sha256Hex(src) != expectedSha256) return UpdateResult::ChecksumMismatch;
     std::vector<ZipEntry> entries;
     if (listZip(src, entries) != ZipError::Ok) return UpdateResult::Package;
     bool hasPrx = false, hasEboot = false;
