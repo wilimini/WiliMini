@@ -68,7 +68,7 @@ std::string Sha256::finishHex() {
 }
 std::string sha256Hex(ByteSource& src) {
     Sha256 h;
-    std::vector<uint8_t> buf(16384);
+    std::vector<uint8_t> buf(65536);
     for (uint64_t off = 0; off < src.size();) {
         size_t want = (size_t)std::min<uint64_t>(buf.size(), src.size() - off);
         size_t got = src.read(off, buf.data(), want);
@@ -148,7 +148,7 @@ ZipError extractEntry(ByteSource& src, const ZipEntry& e, FileSink& sink) {
     std::memset(&zs, 0, sizeof zs);
     bool inflating = e.method == 8;
     if (inflating && inflateInit2(&zs, -15) != Z_OK) { sink.end(false); return ZipError::Corrupt; }
-    std::vector<uint8_t> in(16384), outb(16384);
+    std::vector<uint8_t> in(65536), outb(65536);
     uint64_t consumed = 0, produced = 0;
     uLong crc = crc32(0, Z_NULL, 0);
     bool streamEnd = !inflating;

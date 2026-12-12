@@ -81,6 +81,7 @@ bool CurlUpdateTransport::get(const std::string& url, uint64_t rangeFrom,
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 512L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(h, CURLOPT_BUFFERSIZE, 65536L);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, onHeaderLine);
     curl_easy_setopt(h, CURLOPT_HEADERDATA, &c);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, onBody);

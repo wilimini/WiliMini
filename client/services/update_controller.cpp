@@ -93,17 +93,9 @@ void UpdateController::runInstall() {
     if (r == UpdateResult::Cancelled || cancel_) { set(UpdateState::Available); return; } // .part kept for resume
     if (r != UpdateResult::Ok) { set(UpdateState::Failed, describe(r, transport.get())); return; }
     set(UpdateState::Staging);
-    // The zip was just verified by downloadRelease; stageRelease verifies once more from disk.
-    std::string sha = info.sha256;
-    if (sha.empty()) {
-        // SHA256SUMS path: recompute from the stored file so the staged bytes are what was checked.
-        std::string sums;
-        auto t2 = factory_(&cancel_);
-        bool ok = t2->get(info.sumsUrl, 0, [](int s, const std::string&) { return s == 200; },
-                          [&](const void* d, size_t n) { if (sums.size() + n > 16384) return false; sums.append((const char*)d, n); return true; });
-        if (!ok || !findChecksum(sums, info.zipName, sha)) { set(UpdateState::Failed, "bad release data"); return; }
-    }
-    r = stageRelease(zip, sha, root_);
+    // downloadRelease() just verified the zip's SHA-256 before renaming it to update.zip;
+    // skip the redundant second full-file hash (and duplicate SHA256SUMS HTTP fetch).
+    r = stageRelease(zip, info.sha256, root_, true);
     std::remove(zip.c_str());
     if (r != UpdateResult::Ok) { set(UpdateState::Failed, updateResultName(r)); return; }
     set(UpdateState::Ready);

@@ -42,9 +42,10 @@ extern const UpdateSource kUpdateSources[2];
 UpdateResult downloadRelease(UpdateTransport& t, const ReleaseInfo& info, const std::string& partPath,
                              const std::string& zipPath, const ProgressFn& progress);
 
-// Verifies again, extracts "WiliMini/..." into <root>/pending/ and writes
+// Verifies (unless alreadyVerified is true), extracts "WiliMini/..." into <root>/pending/ and writes
 // <root>/pending/MANIFEST last. Anything already in pending/ is removed first.
-UpdateResult stageRelease(const std::string& zipPath, const std::string& expectedSha256, const std::string& root);
+UpdateResult stageRelease(const std::string& zipPath, const std::string& expectedSha256, const std::string& root,
+                          bool alreadyVerified = false);
 
 // Space the update needs on the Memory Stick: zip + extracted + backups.
 uint64_t requiredFreeSpace(uint64_t zipSize);
