@@ -516,8 +516,7 @@ static int audio_open(const char *source, const PspVideoSource *stream,
     audio.channels = audio.codec->ch_layout.nb_channels;
     WLOG_I(WLC_PLAYER, "AUDIO codec=%s rate=%d channels=%d output_channels=2",
            decoder->name, audio.rate, audio.channels);
-    if ((audio.rate != 48000 && audio.rate != 44100) ||
-        (audio.channels != 1 && audio.channels != 2)) return AVERROR(EINVAL);
+    if (audio.channels != 1 && audio.channels != 2) return AVERROR(EINVAL);
 #if BILI_EXTENDED_FEATURES
     audio_speed_init(&audio.speed, audio.rate);
     audio.clock_speed_pct = 100;
