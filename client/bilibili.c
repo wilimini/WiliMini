@@ -790,6 +790,7 @@ struct BiliRangeStream {
     unsigned generation;
     unsigned power_generation;
     volatile int cancelled, failed, complete, restart, reads_interrupted;
+    volatile int last_http_status;
     char error[160];
     SceUID lock, wake, space, sized, thread;
     PspVideoSource source;
@@ -1037,7 +1038,10 @@ static int range_download_thread(SceSize args, void *argp) {
             moved = stream->generation != generation;
             const unsigned current_available = stream->available;
             const int progressed = !moved && current_available > start;
-            if (progressed) start = current_available;
+            if (progressed) {
+                start = current_available;
+                stream->last_http_status = 0;
+            }
             const int range_ok = status == 206 ? transfer.content_range &&
                                                    transfer.response_start == transfer.requested_start
                                  : status == 200 ? transfer.requested_start == 0 && !transfer.content_range
@@ -1046,7 +1050,8 @@ static int range_download_thread(SceSize args, void *argp) {
             successful = !transfer_cancel && !moved &&
                          ((range_ok && (code == CURLE_OK || status == 416)) || reached_eof);
             if (!successful && !moved && !transfer_cancel && !stream->cancelled &&
-                code != CURLE_WRITE_ERROR) {
+                (code != CURLE_WRITE_ERROR || !range_ok)) {
+                if (status > 0) stream->last_http_status = (int)status;
                 snprintf(stream->error, sizeof(stream->error),
                          "range_download media=%s source=%d/%d curl=%d http=%ld offset=%u",
                          stream->label, url_index + 1, stream->url_count, (int)code, status, start);
@@ -1765,6 +1770,17 @@ const PspVideoSource *bili_playback_audio_source(const BiliPlayback *playback) {
     if (playback && playback->live) return bili_live_source(playback->live,1);
     if (!playback || !playback->streaming || !playback->audio) return NULL;
     return &playback->audio->source;
+}
+
+int bili_playback_http_status(const BiliPlayback *playback) {
+    if (!playback) return 0;
+    int status = 0;
+    if (playback->video && playback->video->failed && playback->video->last_http_status > 0)
+        status = playback->video->last_http_status;
+    if (playback->audio && playback->audio->failed &&
+        (playback->audio->last_http_status == 403 || (status == 0 && playback->audio->last_http_status > 0)))
+        status = playback->audio->last_http_status;
+    return status;
 }
 
 int bili_finish_playback(BiliPlayback *playback) {
