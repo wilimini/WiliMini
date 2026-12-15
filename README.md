@@ -19,8 +19,6 @@ WiliMini
   |
   <b><a href="#安装">安装</a></b>
   |
-  <b><a href="#文档">文档</a></b>
-  |
   <b><a href="#开发">开发</a></b>
 </p>
 
@@ -246,45 +244,6 @@ ef0:/PSP/GAME/WiliMini/EBOOT.PBP
 PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`。
 使用原生 ME 播放路径时，还需要准备对应机型的 PSP `flash0` 固件目录。
 具体配置请参考 [PPSSPP 播放后端](docs/ppsspp-player.md)。
-
-# 文档
-
-- [播放器说明](decoder/README.md)：播放器 API、音视频格式和 Media Engine 生命周期
-- [播放控制与弹幕](docs/playback-controls.md)：快捷键、画质菜单、跳转和叠加绘制
-- [原生电视输出（TV-Out）](docs/tv-out.md)：PSP-2000/3000/Go 原生 720×480 输出、系统显示比例跟随与显存布局
-- [客户端服务说明](docs/client-services.md)：网络服务和客户端模块
-- [界面渲染](docs/ui-rendering.md)：全部由 GE 绘制的精灵批处理、字形图集和页面转场
-- [内置拼音输入法](docs/pinyin-ime.md)：独立全拼输入引擎、词库与 UI 交互
-- [自动更新与镜像机制](docs/auto-update.md)：OTA 流程、掉电安全原子替换与 Codeberg 同步
-- [Custom Core 执行后端](docs/custom-core-backend.md)：适用于全机型（含 PSP-1000）的轻量 ME 执行路径
-- [界面文案目录](docs/localization.md)：静态语言表和生成方式
-- [PPSSPP 播放后端](docs/ppsspp-player.md)：模拟器构建、固件和播放测试
-- [调试指南](docs/debug.md)：PSPLink、USBHostFS 和真机实验流程
-- [PSP SELECT 网络问题分析](docs/PSP-SELECT-NETWORK-BUG.md)
-- [PSP 解码优化记录](docs/psp-decode-optimization-journey.md)
-- [开发与验证工具](tools/README.md)
-- [Media Engine 实验](experiments/me/)
-
-# 功能状态
-
-| 模块 | 状态 |
-| --- | --- |
-| PSP 客户端构建与打包 | 可用 |
-| 推荐、热门和搜索 | 已接入 |
-| 视频详情、UP 主信息和评论 | 已接入 |
-| 番剧、影视和分集列表 | 已接入 |
-| 收藏夹、稍后观看和观看历史 | 已接入 |
-| 登录和扫码会话 | 已接入 |
-| DASH 播放 | 已接入 |
-| 音频播放 | 已接入 |
-| 直播播放 | 暂不支持 |
-| 续播和退出恢复 | 部分完成 |
-| Media Engine 加速 | 实验性 |
-| GE 硬件加速 UI 渲染 | 已接入 |
-| 内置拼音输入法 | 已接入 |
-| 在线自动更新（OTA） | 已接入 |
-
-当前主要针对 360p H.264/AAC 内容进行验证。复杂画面可能出现跳帧。
 
 # 操作说明
 
