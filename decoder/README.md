@@ -80,6 +80,8 @@ HOME 退出由宿主注册回调并调用 `psp_video_stop()`。返回前会等�
 分配，不改动固件的 eDRAM 布局，也不占用 Partition 5。MIST 路径在整个播放期间占用固件的 ME 处理函数；
 播放器音频为软件解码，不依赖固件 ME 服务。MIST 上的流水线尚未在真机验证。
 
+MIST 的原理见 mcidclan 的[上游说明](https://github.com/mcidclan/psp-media-engine-safe-task/blob/main/MIST.md)。
+
 `BILI_DEVICE_PLAYBACK_CPU_RENDER=ON`（仅诊断构建）关闭 ME 流水线，所有帧由 SC 重建，
 仍经帧队列和 GE 呈现，用于没有 ME 固件的环境。
 
