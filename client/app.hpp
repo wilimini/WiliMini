@@ -1,5 +1,6 @@
 #pragma once
 
+#include "playback_ui_state.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>

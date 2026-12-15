@@ -1,5 +1,4 @@
 #include <pspkernel.h>
-#include <pspctrl.h>
 #include <pspdebug.h>
 #include <pspdisplay.h>
 #include <pspge.h>
@@ -26,8 +25,22 @@ static volatile int quit_requested;
 static const volatile int *host_cancel_requested;
 static int playback_cleanup_error;
 #include "psp_video.h"
-#include "playback_controls.h"
-static PlaybackControls controls;
+/* Playback engine state only. UI state belongs to the presenter host. */
+static struct {
+    int paused, seekable;
+    int64_t position_ms, duration_ms, paused_at, paused_total;
+} controls;
+static void clock_init(int paused) {
+    memset(&controls, 0, sizeof(controls));
+    controls.paused = !!paused;
+    controls.paused_at = sceKernelGetSystemTimeWide();
+}
+static void clock_set_paused(int paused, int64_t now) {
+    if (controls.paused == !!paused) return;
+    if (controls.paused) controls.paused_total += now - controls.paused_at;
+    else controls.paused_at = now;
+    controls.paused = !!paused;
+}
 static SceUID controls_lock = -1;
 static const PspVideoPresenter *presenter;
 static int seek_requested;
@@ -35,7 +48,6 @@ static volatile int playback_seeking;
 static volatile int seek_pending; /* re-target requested while a seek runs; guarded by controls_lock */
 static unsigned playback_seeks;
 static int native_seek_enabled;
-static int quality_requested;
 static void begin_playback_seek(void);
 static int64_t seek_target_ms;
 static int seek_paused;
@@ -57,7 +69,7 @@ static int64_t playback_now_us(void) {
     int64_t now = sceKernelGetSystemTimeWide();
     if (controls_lock < 0) return now;
     sceKernelWaitSema(controls_lock, 1, NULL);
-    int64_t value = pc_clock(&controls, now);
+    int64_t value = (controls.paused ? controls.paused_at : now) - controls.paused_total;
     sceKernelSignalSema(controls_lock, 1);
     return value;
 }
@@ -75,17 +87,7 @@ static void playback_metadata(int64_t duration_ms, int seekable) {
     controls.duration_ms = duration_ms > 0 ? duration_ms : 0;
     controls.seekable = seekable && duration_ms > 0;
 #if BILI_EXTENDED_FEATURES
-    controls.speed_enabled = controls.seekable;
-    if (!controls.speed_enabled) {
-        controls.settings.speed_pct = 100;
-        __atomic_store_n(&playback_speed_pct, 100, __ATOMIC_RELEASE);
-    } else {
-        controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
-        __atomic_store_n(&playback_speed_pct, controls.settings.speed_pct, __ATOMIC_RELEASE);
-    }
-#else
-    controls.speed_enabled = 0;
-    controls.settings.speed_pct = 100;
+    if (!controls.seekable) __atomic_store_n(&playback_speed_pct, 100, __ATOMIC_RELEASE);
 #endif
     sceKernelSignalSema(controls_lock, 1);
 }
@@ -98,7 +100,6 @@ static const char *video_log_root = ".";
 static const PspVideoSource *video_io_source;
 static const PspVideoSource *audio_io_source;
 static int client_playback;
-static unsigned cancel_button = PSP_CTRL_CIRCLE;
 static int64_t playback_start_ms, playback_position_us, video_origin_us;
 static int64_t first_video_us;
 extern int avpriv_psp_cabac_mode(void) __attribute__((weak));
@@ -117,6 +118,16 @@ const char *psp_video_stage_name(PspVideoStage stage) {
     default: return "none";
     }
 }
+static PspVideoStatus playback_status_locked(void) {
+    return (PspVideoStatus){
+        .position_ms = controls.position_ms, .duration_ms = controls.duration_ms,
+        .paused = controls.paused, .seekable = controls.seekable,
+        .buffering = playback_seeking, .ready = video_stage == PSP_VIDEO_STAGE_PLAY,
+        .speed_pct = playback_current_speed_pct(),
+        .speed_supported = BILI_EXTENDED_FEATURES && controls.seekable,
+        .startup_stage = video_stage,
+    };
+}
 static int poll_controller;
 static int video_cancel_thread(SceSize size, void *arg) {
     (void)size; (void)arg;
@@ -126,68 +137,45 @@ static int video_cancel_thread(SceSize size, void *arg) {
             psp_video_stop();
             break;
         }
-        SceCtrlData pad = {0};
-        sceCtrlPeekBufferPositive(&pad, 1);
-        /* Playback has no button input for long stretches; reset the idle
-         * timers so the backlight and auto-suspend do not kick in. Paused
-         * playback is left to sleep normally. */
-        uint64_t now = sceKernelGetSystemTimeWide();
-        if (!controls.paused && now - last_tick >= 5000000) {
+        const uint64_t now = sceKernelGetSystemTimeWide();
+        if (!playback_is_paused() && now - last_tick >= 5000000) {
             scePowerTick(PSP_POWER_TICK_ALL);
             last_tick = now;
         }
-        if (controls_lock >= 0) {
-            unsigned keys = 0;
-            if (pad.Buttons & cancel_button) keys |= PC_BACK;
-            if (pad.Buttons & (cancel_button == PSP_CTRL_CIRCLE ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE)) keys |= PC_CONFIRM;
-            if (pad.Buttons & PSP_CTRL_START) keys |= PC_PAUSE;
-            if (pad.Buttons & PSP_CTRL_TRIANGLE) keys |= PC_PANEL;
-            if (pad.Buttons & PSP_CTRL_LEFT) keys |= PC_LEFT;
-            if (pad.Buttons & PSP_CTRL_RIGHT) keys |= PC_RIGHT;
-            if (pad.Buttons & PSP_CTRL_UP) keys |= PC_UP;
-            if (pad.Buttons & PSP_CTRL_DOWN) keys |= PC_DOWN;
-            if (pad.Buttons & PSP_CTRL_SQUARE) keys |= PC_DANMAKU;
-            if (pad.Buttons & PSP_CTRL_LTRIGGER) keys |= PC_REWIND;
-            if (pad.Buttons & PSP_CTRL_RTRIGGER) keys |= PC_FORWARD;
-            /* Seek keys stay live while a native seek is in flight so repeated
-             * presses accumulate; only the pre-play stages ignore them. */
-            const int seek_allowed = video_stage == PSP_VIDEO_STAGE_PLAY &&
-                                     !(playback_seeking && !native_seek_enabled);
-            if (!seek_allowed)
-                keys &= ~(PC_LEFT | PC_RIGHT | PC_REWIND | PC_FORWARD);
-            int chained = 0;
+        if (presenter && presenter->poll_commands) {
             sceKernelWaitSema(controls_lock, 1, NULL);
-            if (presenter && presenter->update_settings) presenter->update_settings(presenter->opaque, &controls.settings);
-            const int64_t input_now = sceKernelGetSystemTimeWide();
-            if (seek_allowed) pc_analog(&controls, pad.Lx, pad.Ly, input_now);
-            else pc_analog(&controls, 128, 128, input_now);
-            int action = pc_input(&controls, keys, input_now);
+            const PspVideoStatus status = playback_status_locked();
+            sceKernelSignalSema(controls_lock, 1);
+            PspVideoCommand command = { .paused = status.paused, .speed_pct = status.speed_pct };
+            presenter->poll_commands(presenter->opaque, &status, &command);
+            if (command.stop) {
+                psp_video_stop();
+                break;
+            }
+            int seek = 0, chained = 0;
+            sceKernelWaitSema(controls_lock, 1, NULL);
+            clock_set_paused(command.paused, sceKernelGetSystemTimeWide());
 #if BILI_EXTENDED_FEATURES
-            __atomic_store_n(&playback_speed_pct,
-                             controls.speed_enabled ? pc_speed_normalize(controls.settings.speed_pct) : 100,
-                             __ATOMIC_RELEASE);
+            const int pct = command.speed_pct;
+            if (controls.seekable && pct >= 50 && pct <= 200)
+                __atomic_store_n(&playback_speed_pct, pct, __ATOMIC_RELEASE);
 #endif
-            if (action == PC_QUALITY) quality_requested = controls.settings.qualities[controls.quality_index];
-            if (action == PC_SEEK) {
-                seek_target_ms = controls.preview_ms;
+            if (command.seek && controls.seekable && video_stage == PSP_VIDEO_STAGE_PLAY) {
+                seek = 1;
+                seek_target_ms = command.seek_ms < 0 ? 0 : command.seek_ms;
+                if (seek_target_ms > controls.duration_ms) seek_target_ms = controls.duration_ms;
                 seek_paused = controls.paused;
                 seek_requested = 1;
-                /* A seek is already running: the player thread re-targets
-                 * it instead of starting a second one. */
                 if (native_seek_enabled && playback_seeking) {
-                    chained = 1;
-                    seek_pending = 1;
-                    controls.seeking = 0;
+                    chained = seek_pending = 1;
                     controls.position_ms = seek_target_ms;
-                    controls.visible = 1;
                 }
             }
             sceKernelSignalSema(controls_lock, 1);
-            if (action == PC_SEEK && !chained) {
+            if (seek && !chained) {
                 if (native_seek_enabled) begin_playback_seek(); else psp_video_stop();
             }
-            else if (action == PC_EXIT || action == PC_QUALITY) psp_video_stop();
-        } else if (pad.Buttons & cancel_button) psp_video_stop();
+        }
         sceKernelDelayThreadCB(10000);
     }
     return 0;
@@ -250,9 +238,7 @@ static void begin_playback_seek(void) {
     audio.stop = 1;
     interrupt_source_reads(1);
     sceKernelWaitSema(controls_lock, 1, NULL);
-    controls.seeking = 0;
     controls.position_ms = seek_target_ms;
-    controls.visible = 1;
     sceKernelSignalSema(controls_lock, 1);
 }
 static int present_video(const void *pixels, PspVideoPixelFormat format) {
@@ -264,11 +250,7 @@ static int present_video(const void *pixels, PspVideoPixelFormat format) {
     }
     sceKernelWaitSema(controls_lock, 1, NULL);
     if (!controls.paused && !playback_seeking) controls.position_ms = position;
-    PspVideoStatus status = {controls.position_ms, controls.duration_ms, controls.preview_ms,
-        controls.paused, controls.visible, controls.seeking, controls.seekable, playback_seeking,
-        controls.menu_open, controls.menu_row,
-        controls.settings.quality_count > 0 ? controls.settings.qualities[controls.quality_index] : 0,
-        controls.settings, video_stage, controls.menu_value};
+    const PspVideoStatus status = playback_status_locked();
     sceKernelSignalSema(controls_lock, 1);
     return presenter->present(presenter->opaque, pixels, format, &status);
 }
@@ -301,14 +283,14 @@ static int seek_in_session(AVFormatContext *format, AVCodecContext *codec,
     if (ret < 0) return ret;
     sceKernelWaitSema(controls_lock, 1, NULL);
     const int again = seek_pending;
-    if (!again) controls.position_ms = playback_start_ms;
-    controls.visible = 1;
-    controls.hide_at = sceKernelGetSystemTimeWide() + 3000000;
-    if (!again) playback_seeking = 0; /* cleared under the lock so a late press cannot be lost */
+    if (!again) {
+        controls.position_ms = playback_start_ms;
+        seek_requested = 0;
+        playback_seeking = 0; /* cleared under the lock so a late press cannot be lost */
+    }
     sceKernelSignalSema(controls_lock, 1);
     ++pacer_generation;
     pacer_seek_preview = 1;
-    if (!again) seek_requested = 0;
     ++playback_seeks;
     WLOG_I(WLC_PLAYER, "seek=%u target_ms=%lld session=retained%s", playback_seeks,
            (long long)playback_start_ms, again ? " retarget=1" : "");
@@ -970,15 +952,12 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         /* Native playback presents every frame through the GE presenter. */
         (options->backend == PSP_VIDEO_BACKEND_NATIVE_ME &&
          (!options->presenter || !options->presenter->present)) ||
-        (options->cancel_button != PSP_VIDEO_CANCEL_CIRCLE &&
-         options->cancel_button != PSP_VIDEO_CANCEL_CROSS) ||
         (options->path && strlen(options->path)>1017) ||
         (options->source && (!options->source->read_at || (options->source->size==0 || options->source->size < -1))) ||
         (options->audio_source && (!options->audio_source->read_at || (options->audio_source->size==0 || options->audio_source->size < -1)))) return -1;
     if (options->cancel_requested && __atomic_load_n(options->cancel_requested, __ATOMIC_ACQUIRE)) {
         if (result) {
             *result = (PspVideoResult){.cancelled = 1, .position_ms = options->start_ms};
-            if (options->settings) result->settings = *options->settings;
         }
         return 0;
     }
@@ -986,33 +965,22 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     playback_cleanup_error = 0;
     presenter = options->presenter && options->presenter->present ? options->presenter : NULL;
     seek_requested = seek_paused = 0;
-    playback_seeking = 0; playback_seeks = 0;
-    quality_requested = 0;
+    playback_seeking = 0; seek_pending = 0; playback_seeks = 0;
+    video_stage = PSP_VIDEO_STAGE_SETUP;
     native_seek_enabled = options->backend == PSP_VIDEO_BACKEND_NATIVE_ME;
     seek_target_ms = 0;
     if (presenter) {
         controls_lock = sceKernelCreateSema("player_controls", 0, 1, 1, NULL);
         if (controls_lock < 0) return controls_lock;
-        pc_init(&controls, sceKernelGetSystemTimeWide(), options->start_paused);
+        clock_init(options->start_paused);
         controls.position_ms = options->start_ms > 0 ? options->start_ms : 0;
-        if (options->settings) controls.settings = *options->settings;
-#if BILI_EXTENDED_FEATURES
-        controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
-        __atomic_store_n(&playback_speed_pct, controls.settings.speed_pct, __ATOMIC_RELEASE);
-#else
-        controls.settings.speed_pct = 100;
-#endif
-        if (controls.settings.quality_count < 0 || controls.settings.quality_count > 3) controls.settings.quality_count = 0;
-        for (int i = 0; i < controls.settings.quality_count; ++i)
-            if (controls.settings.qualities[i] == controls.settings.quality) controls.quality_index = i;
-    } else {
-#if BILI_EXTENDED_FEATURES
-        __atomic_store_n(&playback_speed_pct, 100, __ATOMIC_RELEASE);
-#endif
     }
+#if BILI_EXTENDED_FEATURES
+    const int pct = options->start_speed_pct;
+    __atomic_store_n(&playback_speed_pct, presenter && pct >= 50 && pct <= 200 ? pct : 100, __ATOMIC_RELEASE);
+#endif
     video_io_source=options->source;
     audio_io_source=options->audio_source;
-    cancel_button = options->cancel_button == PSP_VIDEO_CANCEL_CROSS ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
     playback_start_ms = options->start_ms > 0 ? options->start_ms : 0;
     playback_position_us = 0;
     first_video_us = -1;
@@ -1078,8 +1046,6 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         result->seek_requested = seek_requested;
         result->seek_ms = seek_target_ms;
         result->seek_paused = controls_lock >= 0 ? controls.paused : seek_paused;
-        result->quality_requested = quality_requested;
-        if (controls_lock >= 0) result->settings = controls.settings;
     }
     if (controls_lock >= 0) sceKernelDeleteSema(controls_lock);
     controls_lock = -1; presenter = NULL;

@@ -8,21 +8,22 @@
 
 namespace {
 struct PlaybackTestPresentation {
-    struct Sample { uint64_t time; PspVideoStatus status; } samples[512]{};
+    struct Sample { uint64_t time; PlaybackUiStatus status; } samples[512]{};
     unsigned count = 0;
     uint64_t last = 0, firstFrame = 0;
+    pspapp::PlaybackOsd* osd = nullptr;
     const PspVideoPresenter* target = nullptr;
     PspVideoPresenter presenter{this, [](void* opaque, const void* pixels, PspVideoPixelFormat format, const PspVideoStatus* status) {
         auto* self = static_cast<PlaybackTestPresentation*>(opaque);
         uint64_t now = sceKernelGetSystemTimeWide();
         if (pixels && !self->firstFrame) self->firstFrame = now;
         if (self->count < 512 && now - self->last >= 100000) {
-            self->samples[self->count++] = {now, *status}; self->last = now;
+            self->samples[self->count++] = {now, self->osd->uiStatus(*status)}; self->last = now;
         }
         return self->target->present(self->target->opaque, pixels, format, status);
-    }, [](void* opaque, PspVideoSettings* settings) {
+    }, [](void* opaque, const PspVideoStatus* status, PspVideoCommand* command) {
         auto* self = static_cast<PlaybackTestPresentation*>(opaque);
-        if (self->target->update_settings) self->target->update_settings(self->target->opaque, settings);
+        self->target->poll_commands(self->target->opaque, status, command);
     }};
 };
 struct PlaybackTestSource {
@@ -154,7 +155,6 @@ int controlledPlaybackTest() {
                 pspapp::Preferences prefs;
                 prefs.locale = config.value("english", false) ? pspapp::Locale::EnUs : pspapp::Locale::ZhHans;
                 prefs.confirmWithCircle = config.value("circle_confirm", false);
-                options.cancel_button = prefs.confirmWithCircle ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
                 std::vector<pspapp::DanmakuComment> comments;
                 if (config.value("danmaku", false)) comments = pspapp::parseDanmaku(
                     "<i><d p=\"0,5,25,16777215,0\">PSP 固定弹幕测试</d>"
@@ -195,19 +195,21 @@ int controlledPlaybackTest() {
                         return r;
                     });
                 }
-                options.settings = &settings;
             } else {
                 // Native playback always presents through the GE; without
                 // controls the OSD only shows the video page.
                 pspapp::Preferences prefs;
                 osd = std::make_unique<pspapp::PlaybackOsd>("", prefs);
             }
+            if (osd->prepareControls(settings, options.start_paused) < 0) break;
             presentation = std::make_unique<PlaybackTestPresentation>();
+            presentation->osd = osd.get();
             presentation->target = osd->presenter();
             options.presenter = &presentation->presenter;
             const auto before = mallinfo();
             PspVideoResult result{};
             code = psp_video_play(&options, &result);
+            const int requestedQuality = osd->requestedQuality();
             osd.reset(); // Join optional resource worker before inspecting requests.
             for (const auto& request : overlayRequests) output["overlay_requests"].push_back({{"kind", request.first}, {"time_us", request.second}});
             if (mode == "range") {
@@ -240,7 +242,7 @@ int controlledPlaybackTest() {
             output["error_stage"] = psp_video_stage_name(result.error_stage);
             output["seek_count"] = seekCount + result.seeks;
             output["last_seek_ms"] = result.seek_ms;
-            output["quality_requested"] = result.quality_requested;
+            output["quality_requested"] = requestedQuality;
             if (result.seek_requested && seekCount < 4) {
                 requestedStart = result.seek_ms;
                 requestedPaused = result.seek_paused;
