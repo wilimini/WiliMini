@@ -471,6 +471,8 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 | [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 中文标题和音乐歌词字体 | SIL OFL-1.1 |
 | [Google Noto Fonts](https://fonts.google.com/noto) | Emoji、符号及其他字符的备用字形 | SIL OFL-1.1 |
 
+PSP GE 的 YUV 转 RGB 技术参考：J. Dorie and M. Melanson, [“Using Advanced 3D Texturing Hardware to Convert Planar YUV to RGB”](https://multimedia.cx/yuv-3d-rgb.txt), ver. 1.0, Aug. 20, 2003.
+
 # Star History
 
 <p align="center">
