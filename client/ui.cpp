@@ -378,9 +378,9 @@ void configureUiDisplay() {
 void presentUiSurface() {
 #if BILI_EXTENDED_FEATURES
     if (uiTvMode != WILI_TV_OUT_OFF) {
-        if (hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
-            sceDisplayWaitVblankStart();
         const bool interlaced = isUiTvInterlaced(uiTvMode);
+        if (!interlaced && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+            sceDisplayWaitVblankStart();
         const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
         // Scale the 16:9 (480x272) UI surface using the exact same aspect-ratio
         // rule as playing a 16:9 video: 720x480 full-frame on a 16:9 TV, or
@@ -434,16 +434,6 @@ void presentUiSurface() {
         sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
                        2 * kStrips, nullptr, verts);
 
-        if (interlaced) {
-            sceGuTexSync();
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
-            sceGuTexSync();
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
-            sceGuTexSync();
-        }
-
         // Restore the 480x272 offscreen target for the next UI or sceUtility frame.
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
         sceGuOffset(2048 - 240, 2048 - 136);
@@ -453,6 +443,14 @@ void presentUiSurface() {
         sceGuSync(0, 0);
 
         if (interlaced) {
+            sceDisplayWaitVblankStart();
+            sceGuStart(GU_DIRECT, commands);
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
+            sceGuFinish();
+            sceGuSync(0, 0);
             if (!hasSwapped) {
                 sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
                                       PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
