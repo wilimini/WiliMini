@@ -213,7 +213,8 @@ public:
     bool detailReady() const { return detailState().loaded; }
     int64_t detailStartMs() const { return selectedDetailCard().startMs; }
     void finishPlayback(int error, unsigned frames, int eof, int cancelled,
-                        PspVideoStage stage = PSP_VIDEO_STAGE_NONE, int64_t positionMs = 0);
+                        PspVideoStage stage = PSP_VIDEO_STAGE_NONE, int64_t positionMs = 0,
+                        bool allowUrlRefresh = false);
     void seekPlayback(int64_t positionMs, bool paused, int quality = 0);
     const VideoCard& playbackCard() const { return playbackCard_; }
     PspVideoSettings playerSettings() const { return playerSettings_; }
@@ -429,6 +430,7 @@ private:
     BiliPlayback playback_{};
     bool playbackReady_ = false;
     bool playbackPaused_ = false;
+    bool urlRefreshed_ = false;
     int playbackQuality_ = 16;
     uint64_t playbackOverlayCid_ = 0;
     PspVideoSettings playerSettings_{16, 1, {16, 0, 0}, 1, 1, 75, 0, 0, 100};

@@ -314,7 +314,7 @@ int main(int argc, char** argv) {
                 app.seekPlayback(result.position_ms, result.seek_paused != 0, result.quality_requested);
             else if (result.seek_requested && !exiting && !sleepPending() && error >= 0)
                 app.seekPlayback(result.seek_ms, result.seek_paused != 0);
-            else app.finishPlayback(error, result.frames, result.eof, result.cancelled, result.error_stage, result.position_ms);
+            else app.finishPlayback(error, result.frames, result.eof, result.cancelled, result.error_stage, result.position_ms, !exiting && !sleepPending());
             if (sleepPending()) {
                 network_poll_power();
                 ui_render(app);

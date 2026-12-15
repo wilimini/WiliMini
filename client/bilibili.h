@@ -55,6 +55,7 @@ int bili_prepare_range_playback(const BiliVideo *video, const BiliMediaUrl *vide
 int bili_prepare_audio_playback(const BiliMediaUrl *audio_url, BiliPlayback *out);
 const PspVideoSource *bili_playback_source(const BiliPlayback *playback);
 const PspVideoSource *bili_playback_audio_source(const BiliPlayback *playback);
+int bili_playback_http_status(const BiliPlayback *playback);
 int bili_finish_playback(BiliPlayback *playback);
 int network_init(void);
 int network_connect(void);

@@ -2565,6 +2565,7 @@ void App::runJob() {
 
 void App::seekPlayback(int64_t positionMs, bool paused, int quality) {
     if (quality) playbackQuality_ = quality;
+    urlRefreshed_ = false;
     // Decoder and all source readers have joined. Cancelled range sources
     // cannot be reused; prepare fresh ones through the existing worker.
     bili_finish_playback(&playback_);
@@ -2580,7 +2581,18 @@ void App::seekPlayback(int64_t positionMs, bool paused, int quality) {
     }
 }
 
-void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, PspVideoStage stage, int64_t positionMs) {
+void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, PspVideoStage stage,
+                         int64_t positionMs, bool allowUrlRefresh) {
+    const int streamHttpStatus = bili_playback_http_status(&playback_);
+    if (frames > 0) urlRefreshed_ = false;
+    if (allowUrlRefresh && !cancelled && error < 0 && streamHttpStatus == 403 && !urlRefreshed_) {
+        WLOG_W(WLC_CLIENT, "stream expired (HTTP 403) at %lld ms; refreshing playurl",
+               static_cast<long long>(positionMs));
+        seekPlayback(positionMs, false);
+        urlRefreshed_ = true;
+        return;
+    }
+    urlRefreshed_ = false;
     playbackPaused_ = false;
     playbackOverlayCid_ = 0;
     const int cacheResult = bili_finish_playback(&playback_);
@@ -2590,9 +2602,15 @@ void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, Psp
         error = cacheResult;
         stage = PSP_VIDEO_STAGE_CLEANUP;
     }
+    // FFmpeg can report AVERROR_INVALIDDATA (-1094995529) when a network stream
+    // fails mid-box or mid-packet; surface the underlying stream I/O failure.
+    if (!cancelled && error == -1094995529 && cacheResult < 0)
+        error = -5;
     navigation_.current().playbackFailed = error < 0 && !cancelled;
     if (navigation_.current().playbackFailed) {
         navigation_.current().error = pspapp::playbackError(error, stage);
+        if (streamHttpStatus > 0)
+            navigation_.current().error.httpStatus = streamHttpStatus;
         status_ = errorMessage(navigation_.current().error);
         logError("last-error.txt", navigation_.current().error);
         if (FILE *out = std::fopen("last-playback-error.txt", "w")) {
