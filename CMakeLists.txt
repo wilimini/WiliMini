@@ -134,9 +134,11 @@ add_library(pspvideo_common OBJECT
     decoder/me/me_entry.S
     "${ME_CORE_ROOT}/me-core-mapping.c")
 if(NOT BILI_DEVICE_PLAYBACK_CPU_RENDER)
-    target_sources(pspvideo_common PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c)
+    target_sources(pspvideo_common PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c decoder/src/me_avc_mc.c)
     set_source_files_properties(decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c
         PROPERTIES COMPILE_OPTIONS "-O3")
+    set_source_files_properties(decoder/src/me_avc_mc.c
+        PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns;-fno-builtin")
 endif()
 set(PSPVIDEO_INCLUDE_DIRS
     "${CMAKE_BINARY_DIR}/generated"
