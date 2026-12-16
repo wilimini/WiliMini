@@ -740,7 +740,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (client_playback) codec->max_pixels = 1280 * 720;
     codec->pkt_timebase = format->streams[video_index]->time_base;
     stats->media_time_base = codec->pkt_timebase;
-    codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+    codec->skip_frame = AVDISCARD_DEFAULT;
     codec->skip_loop_filter = (enum AVDiscard)PSP_SKIP_LOOP_FILTER;
 #if PSP_ME_PIPELINE
     codec->get_buffer2 = mefp_get_buffer2;
@@ -796,11 +796,9 @@ decode_again:
          * no longer has enough time before its audio-clock presentation. */
         const int speed = playback_current_speed_pct();
 #if BILI_EXTENDED_FEATURES
-        /* Slow playback has extra decode headroom: decode all frames unless
-         * falling behind, while >=1.0x keeps the production skip_frame default. */
-        codec->skip_frame = speed < 100 ? AVDISCARD_DEFAULT : (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = AVDISCARD_DEFAULT;
 #else
-        codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = AVDISCARD_DEFAULT;
 #endif
         if (!client_playback && packet->pts != AV_NOPTS_VALUE &&
             (uint64_t)sceKernelGetSystemTimeWide() + PSP_AUDIO_VIDEO_LEAD_US >
@@ -818,10 +816,6 @@ decode_again:
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
-            if (!catchup_to_key && codec->skip_frame == AVDISCARD_DEFAULT && behind_wall_us > 50000) {
-                codec->skip_frame = AVDISCARD_NONREF;
-                ++audio.adaptive_packets;
-            }
             if (!catchup_to_key && behind_wall_us > 400000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
