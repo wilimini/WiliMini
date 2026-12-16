@@ -7,7 +7,7 @@
  * Custom Core ME worker. Uses verified ME EDRAM dual-bank tiled layout
  * (bank_stride = 0x080000, byte_addr = slot_16b * 8 + bank * 0x080000). */
 
-typedef struct {
+typedef struct __attribute__((aligned(64))) {
     int      active;
     uint32_t old50, old54, old5c;
     uint32_t oldbc30, oldbc34, oldbc38, oldbc40, oldbc44;
@@ -30,6 +30,8 @@ typedef struct {
     /* Per-MB bitmask of Inter MBs completed by hardware MC in the current frame */
     uint32_t       mb_done_bits[(MEFP_MAX_MBS + 31) / 32];
 } MeAvcMcState;
+
+_Static_assert(sizeof(MeAvcMcState) % 64 == 0, "MeAvcMcState must occupy full 64-byte cache lines");
 
 static inline int me_avc_mc_mb_done(const MeAvcMcState *st, unsigned idx)
 {
