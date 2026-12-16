@@ -16,8 +16,37 @@
 PSP_MODULE_INFO("WiliMini Custom Core", 0x1006, 1, 0);
 PSP_NO_CREATE_MAIN_THREAD();
 
-static int ready, owned, poisoned;
+extern int sceSysconCtrlAvcPower(int power);
+
+static int ready, owned, poisoned, avc_powered;
 static int ready_table;
+
+static void avc_power_on(void)
+{
+    if (avc_powered) return;
+    sceSysconCtrlAvcPower(1);
+    int intr = sceKernelCpuSuspendIntr();
+    hw(0xbc100070) |= 0x04u;
+    __asm__ volatile("sync" ::: "memory");
+    hw(0xbc10004c) &= ~0x20u;
+    __asm__ volatile("sync" ::: "memory");
+    sceKernelCpuResumeIntr(intr);
+    sceKernelDelayThread(1000);
+    avc_powered = 1;
+}
+
+static void avc_power_off(void)
+{
+    if (!avc_powered) return;
+    int intr = sceKernelCpuSuspendIntr();
+    hw(0xbc10004c) |= 0x20u;
+    __asm__ volatile("sync" ::: "memory");
+    hw(0xbc100070) &= ~0x04u;
+    __asm__ volatile("sync" ::: "memory");
+    sceKernelCpuResumeIntr(intr);
+    sceSysconCtrlAvcPower(0);
+    avc_powered = 0;
+}
 static MeJob *pending;
 static unsigned diagnostic_jobs;
 static MeJob probe;
@@ -120,9 +149,10 @@ int meLabInit(uint32_t entry)
         pspSdkSetK1(k1); return ret;
     }
     me_diagnostic(ME_DIAG_PROFILE, 0, table, 0, witness);
+    avc_power_on();
     CustomCoreBoot boot;
     int ret = customCoreStart(entry, &boot);
-    if (ret < 0) { pspSdkSetK1(k1); return ret; }
+    if (ret < 0) { avc_power_off(); pspSdkSetK1(k1); return ret; }
     owned = 1;
     me_diagnostic(ME_DIAG_BOOTSTRAP, 0, boot.ram, boot.high, boot.low);
     me_diagnostic(ME_DIAG_CORE_BOOT, 0, boot.image_bytes, entry | 0x80000000u, boot.reset);
@@ -130,6 +160,7 @@ int meLabInit(uint32_t entry)
     me_diagnostic(ME_DIAG_CORE_READY, ret, customCoreStatus().state, customCoreStatus().command, 0);
     if (ret < 0) {
         customCoreRestore();
+        avc_power_off();
         owned = ready = 0;
         poisoned = 1;
         pspSdkSetK1(k1); return ret;
@@ -165,6 +196,7 @@ int meLabShutdown(void)
         }
         me_diagnostic(ME_DIAG_RESTORE_BEGIN, 0, 0, 0, 0);
         customCoreRestore();
+        avc_power_off();
         owned = ready = 0;
         me_diagnostic(ME_DIAG_RESTORED, 0, 0, 0, 0);
     }

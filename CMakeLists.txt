@@ -213,7 +213,7 @@ endfunction()
 add_me_bridge(me_bridge me_bridge
     decoder/me/bridge.c decoder/me/mist_backend.c "${ME_MIST_ROOT}/me-mist-utils.c")
 add_me_bridge(me_bridge_custom_core me_bridge_custom_core
-    decoder/me/custom_core_bridge.c decoder/me/custom_core_runtime.c "${ME_CORE_ROOT}/me-lib.c")
+    decoder/me/custom_core_bridge.c decoder/me/custom_core_runtime.c decoder/me/syscon_avc_stub.S "${ME_CORE_ROOT}/me-lib.c")
 # Keep PSP export roots while discarding the upstream user-mode kcall loader.
 target_link_options(me_bridge_custom_core PRIVATE -Wl,--gc-sections -Wl,-u,__library_exports)
 target_link_libraries(me_bridge_custom_core PRIVATE psppower)
