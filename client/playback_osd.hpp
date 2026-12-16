@@ -1,5 +1,6 @@
 #pragma once
 #include "psp_video.h"
+#include "playback_controls.h"
 #include "preferences.hpp"
 #include "services/danmaku.hpp"
 #include "services/subtitles.hpp"
@@ -19,8 +20,17 @@ public:
     ~PlaybackOsd();
     void enableNetwork(const std::string& bvid, uint64_t cid, uint64_t aid, HttpClient::Transport transport = {});
     int subtitleCount() const { return static_cast<int>(subtitles_.size()); }
+    int prepareControls(const PspVideoSettings& settings, bool paused);
+    PspVideoSettings settings() const { return controls_.settings; } // after play returns
+    int requestedQuality() const { return requestedQuality_; } // after play returns
+    PlaybackUiStatus uiStatus(const PspVideoStatus& status);
     const PspVideoPresenter* presenter() const { return &presenter_; }
 private:
+    PlaybackControls controls_{};
+    SceUID controlLock_ = -1;
+    int requestedQuality_ = 0;
+    bool wasBuffering_ = false;
+    void pollCommands(const PspVideoStatus& status, PspVideoCommand& command);
     Preferences preferences_;
     HttpClient::Transport overlayTransport_;
     std::string bvid_;
@@ -52,7 +62,7 @@ private:
     std::vector<Comment> comments_;
     alignas(16) unsigned int commentPalette_[16]{};
     void cacheComments(const std::vector<DanmakuComment>& comments);
-    void drawComments(const PspVideoStatus& status);
+    void drawComments(const PlaybackUiStatus& status);
     void commentSprite(int x, int y, int width, unsigned color);
     std::vector<SubtitleTrack> subtitles_;
     std::vector<BitmapGlyph> subtitleGlyphs_;
@@ -60,7 +70,7 @@ private:
     bool subtitleNarrow_ = false;
     int subtitleTrack_ = -1, subtitleCue_ = -1;
     void cacheSubtitles(const std::vector<SubtitleTrack>& tracks);
-    void drawSubtitles(const PspVideoStatus& status);
+    void drawSubtitles(const PlaybackUiStatus& status);
     int tvOutMode_ = 0;
     bool tvAspect43_ = false;
     int screenW_ = 480, screenH_ = 272;
@@ -88,6 +98,6 @@ private:
     void text(int x, int y, std::string_view text, unsigned color, int right = 464, int size = 16);
     void rectangle(int x, int y, int w, int h, unsigned color);
     void gradient(int y, int height, unsigned topAlpha, unsigned bottomAlpha);
-    int draw(const void* pixels, PspVideoPixelFormat format, const PspVideoStatus& status);
+    int draw(const void* pixels, PspVideoPixelFormat format, const PlaybackUiStatus& status);
 };
 }

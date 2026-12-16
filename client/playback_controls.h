@@ -2,10 +2,11 @@
 #define WILI_PLAYBACK_CONTROLS_H
 #include <stdint.h>
 #include <math.h>
+#include "playback_ui_state.h"
 #include "psp_video.h"
 #include <string.h>
 
-/* Platform-independent input and virtual clock. Caller serializes access. */
+/* Platform-independent host UI state and input. Caller serializes access. */
 enum { PC_CONFIRM=1, PC_BACK=2, PC_PAUSE=4, PC_PANEL=8, PC_LEFT=16, PC_RIGHT=32, PC_REWIND=64, PC_FORWARD=128, PC_UP=256, PC_DOWN=512, PC_DANMAKU=1024 };
 enum { PC_NONE, PC_EXIT, PC_SEEK, PC_QUALITY };
 enum { PC_PLAYING, PC_FOOTER, PC_MENU, PC_VALUES };
@@ -27,19 +28,11 @@ typedef struct {
     int menu_open, menu_row, quality_index, menu_value;
     PspVideoSettings settings;
     int64_t position_ms, duration_ms, preview_ms;
-    int64_t paused_at, paused_total, hide_at, repeat_at, commit_at;
+    int64_t hide_at, repeat_at, commit_at;
     int jog_engaged, jog_active;
     float jog_angle, jog_accum, jog_speed;
     int64_t jog_last_us;
 } PlaybackControls;
-static inline int64_t pc_clock(const PlaybackControls *s, int64_t now) {
-    return (s->paused ? s->paused_at : now) - s->paused_total;
-}
-static inline void pc_pause(PlaybackControls *s, int64_t now) {
-    if (s->paused) s->paused_total += now - s->paused_at;
-    else s->paused_at = now;
-    s->paused = !s->paused;
-}
 static inline void pc_init(PlaybackControls *s, int64_t now, int paused) {
     memset(s, 0, sizeof(*s));
     s->previous = ~0u; /* Ignore the button that launched playback. */
@@ -51,7 +44,7 @@ static inline void pc_init(PlaybackControls *s, int64_t now, int paused) {
     s->settings.danmaku_opacity = 75;
     s->settings.speed_pct = 100;
     s->hide_at = now + 3000000;
-    if (paused) pc_pause(s, now);
+    s->paused = !!paused;
 }
 static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
     if (!s->armed) {
@@ -103,7 +96,7 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
             for (int i = 0; i < s->settings.quality_count; ++i)
                 if (s->settings.qualities[i] == s->settings.quality) s->quality_index = i;
         }
-        if (pressed & PC_PAUSE) pc_pause(s, now);
+        if (pressed & PC_PAUSE) s->paused = !s->paused;
         s->direction = 0;
         return PC_NONE;
     }
@@ -149,13 +142,13 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
                 }
             }
         }
-        if (pressed & PC_PAUSE) pc_pause(s, now);
+        if (pressed & PC_PAUSE) s->paused = !s->paused;
         s->direction = 0;
         return PC_NONE;
     }
     if (pressed & (PC_CONFIRM | PC_PAUSE)) {
         if (s->seeking) return PC_SEEK;
-        pc_pause(s, now);
+        s->paused = !s->paused;
         s->visible = 1; s->hide_at = now + 3000000;
     }
     if (s->seekable && (pressed & (PC_REWIND | PC_FORWARD))) {
@@ -260,5 +253,25 @@ static inline void pc_analog(PlaybackControls *s, int lx, int ly, int64_t now) {
         s->visible = 1;
         s->commit_at = 0;
     }
+}
+/* Only playback commands cross the decoder boundary. A selected quality
+ * stays with the host, which stops this stream before opening another. */
+static inline int pc_command(PlaybackControls *s, int action, int64_t now,
+                             PspVideoCommand *command) {
+    command->paused = s->paused;
+    command->speed_pct = s->settings.speed_pct;
+    if (action == PC_SEEK && s->seekable) {
+        command->seek = 1;
+        command->seek_ms = s->preview_ms;
+        s->seeking = 0;
+        s->visible = 1;
+        s->hide_at = now + 3000000;
+    } else if (action == PC_QUALITY) {
+        command->stop = 1;
+        return s->settings.qualities[s->quality_index];
+    } else if (action == PC_EXIT) {
+        command->stop = 1;
+    }
+    return 0;
 }
 #endif

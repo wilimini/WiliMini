@@ -9,6 +9,7 @@
 #include <cstring>
 #include <set>
 #include <pspdisplay.h>
+#include <pspctrl.h>
 #include <malloc.h>
 #include <pspdmac.h>
 #include <pspgu.h>
@@ -100,14 +101,89 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
             std::memset(vram(2 * frameBytes), 0, frameBytes);
         }
     }
+    pc_init(&controls_, sceKernelGetSystemTimeWide(), 0);
     presenter_ = {this, [](void* opaque, const void* pixels, PspVideoPixelFormat format,
                            const PspVideoStatus* status) {
-        return static_cast<PlaybackOsd*>(opaque)->draw(pixels, format, *status);
-    }, [](void* opaque, PspVideoSettings* settings) {
-        static_cast<PlaybackOsd*>(opaque)->updateSettings(*settings);
+        auto& self = *static_cast<PlaybackOsd*>(opaque);
+        return self.draw(pixels, format, self.uiStatus(*status));
+    }, [](void* opaque, const PspVideoStatus* status, PspVideoCommand* command) {
+        static_cast<PlaybackOsd*>(opaque)->pollCommands(*status, *command);
     }};
 }
+
+int PlaybackOsd::prepareControls(const PspVideoSettings& settings, bool paused) {
+    if (controlLock_ < 0)
+        controlLock_ = sceKernelCreateSema("playback_ui", 0, 1, 1, nullptr);
+    if (controlLock_ < 0) return controlLock_;
+    pc_init(&controls_, sceKernelGetSystemTimeWide(), paused);
+    controls_.settings = settings;
+    controls_.settings.speed_pct = pc_speed_normalize(settings.speed_pct);
+    if (controls_.settings.quality_count < 0 || controls_.settings.quality_count > 3)
+        controls_.settings.quality_count = 0;
+    for (int i = 0; i < controls_.settings.quality_count; ++i)
+        if (controls_.settings.qualities[i] == controls_.settings.quality)
+            controls_.quality_index = i;
+    requestedQuality_ = 0;
+    wasBuffering_ = false;
+    return 0;
+}
+
+void PlaybackOsd::pollCommands(const PspVideoStatus& status, PspVideoCommand& command) {
+    if (controlLock_ < 0) return;
+    SceCtrlData pad{};
+    sceCtrlPeekBufferPositive(&pad, 1);
+    const auto back = preferences_.confirmWithCircle ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+    const auto confirm = preferences_.confirmWithCircle ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+    unsigned keys = 0;
+    if (pad.Buttons & back) keys |= PC_BACK;
+    if (pad.Buttons & confirm) keys |= PC_CONFIRM;
+    if (pad.Buttons & PSP_CTRL_START) keys |= PC_PAUSE;
+    if (pad.Buttons & PSP_CTRL_TRIANGLE) keys |= PC_PANEL;
+    if (pad.Buttons & PSP_CTRL_LEFT) keys |= PC_LEFT;
+    if (pad.Buttons & PSP_CTRL_RIGHT) keys |= PC_RIGHT;
+    if (pad.Buttons & PSP_CTRL_UP) keys |= PC_UP;
+    if (pad.Buttons & PSP_CTRL_DOWN) keys |= PC_DOWN;
+    if (pad.Buttons & PSP_CTRL_SQUARE) keys |= PC_DANMAKU;
+    if (pad.Buttons & PSP_CTRL_LTRIGGER) keys |= PC_REWIND;
+    if (pad.Buttons & PSP_CTRL_RTRIGGER) keys |= PC_FORWARD;
+    if (!status.ready) keys &= ~(PC_LEFT | PC_RIGHT | PC_REWIND | PC_FORWARD);
+
+    sceKernelWaitSema(controlLock_, 1, nullptr);
+    auto& s = controls_;
+    const int64_t now = sceKernelGetSystemTimeWide();
+    if (wasBuffering_ && !status.buffering) {
+        s.visible = 1;
+        s.hide_at = now + 3000000;
+    }
+    wasBuffering_ = status.buffering;
+    s.position_ms = status.position_ms;
+    s.duration_ms = status.duration_ms;
+    s.seekable = status.seekable && status.ready;
+    s.speed_enabled = status.speed_supported;
+    if (!s.speed_enabled && status.ready) s.settings.speed_pct = 100;
+    updateSettings(s.settings);
+    pc_analog(&s, status.ready ? pad.Lx : 128, status.ready ? pad.Ly : 128, now);
+    const int action = pc_input(&s, keys, now);
+    const int quality = pc_command(&s, action, now, &command);
+    if (quality) requestedQuality_ = quality;
+    sceKernelSignalSema(controlLock_, 1);
+}
+
+PlaybackUiStatus PlaybackOsd::uiStatus(const PspVideoStatus& status) {
+    if (controlLock_ >= 0) sceKernelWaitSema(controlLock_, 1, nullptr);
+    const auto& s = controls_;
+    PlaybackUiStatus ui{status.position_ms, status.duration_ms, s.preview_ms,
+        status.paused, s.visible, s.seeking, status.seekable, status.buffering,
+        s.menu_open, s.menu_row,
+        s.settings.quality_count > 0 ? s.settings.qualities[s.quality_index] : 0,
+        s.settings, status.startup_stage, s.menu_value};
+    ui.settings.speed_pct = status.speed_pct;
+    if (controlLock_ >= 0) sceKernelSignalSema(controlLock_, 1);
+    return ui;
+}
+
 PlaybackOsd::~PlaybackOsd() {
+    if (controlLock_ >= 0) sceKernelDeleteSema(controlLock_);
     overlayStop_ = 1;
     if (overlayThread_ >= 0) {
         if (overlayStarted_) sceKernelWaitThreadEnd(overlayThread_, nullptr);
@@ -323,7 +399,7 @@ void PlaybackOsd::cacheSubtitles(const std::vector<SubtitleTrack>& tracks) {
         if (const auto* glyph = bitmapGlyph(cp, 16)) subtitleGlyphs_.push_back(*glyph);
     }
 }
-void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
+void PlaybackOsd::drawSubtitles(const PlaybackUiStatus& status) {
     const int track = status.settings.subtitle_track - 1;
     if (track < 0 || track >= static_cast<int>(subtitles_.size()) || status.buffering || !haveFrame_) return;
     const auto& cues = subtitles_[track].cues;
@@ -451,7 +527,7 @@ void PlaybackOsd::commentSprite(int x, int y, int width, unsigned color) {
     sceGuColor(color);
     sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, vertices);
 }
-void PlaybackOsd::drawComments(const PspVideoStatus& status) {
+void PlaybackOsd::drawComments(const PlaybackUiStatus& status) {
     if (!status.settings.danmaku_enabled || status.buffering || !haveFrame_) return;
     const bool tv = tvOutMode_ > 0;
     const int topY = tv ? 46 : 36;
@@ -550,7 +626,7 @@ void PlaybackOsd::gradient(int y, int height, unsigned topAlpha, unsigned bottom
     sceGuShadeModel(GU_SMOOTH);
     sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, nullptr, v);
 }
-int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspVideoStatus& status) {
+int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PlaybackUiStatus& status) {
     const uint64_t now = sceKernelGetSystemTimeWide();
     receiveOverlays();
     if (!pixels && now - lastDraw_ < 14000) return 0;

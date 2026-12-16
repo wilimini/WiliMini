@@ -9,10 +9,6 @@ typedef enum {
     PSP_VIDEO_BACKEND_NATIVE_ME = 0,
     PSP_VIDEO_BACKEND_PPSSPP_SCE_MPEG = 1
 } PspVideoBackend;
-typedef enum {
-    PSP_VIDEO_CANCEL_CIRCLE = 0,
-    PSP_VIDEO_CANCEL_CROSS = 1
-} PspVideoCancelButton;
 /* Native playback presents YUV420P frames, converted by the presenter's GE
  * path. RGBA8888 is only produced by the PPSSPP sceMpeg diagnostic backend. */
 typedef enum {
@@ -41,19 +37,16 @@ typedef struct {
     void (*interrupt_reads)(void *opaque, int interrupted);
 } PspVideoSource;
 typedef struct {
-    int quality, quality_count, qualities[3];
-    int danmaku_enabled, danmaku_density, danmaku_opacity;
-    int subtitle_track, subtitle_count; /* 0 is off; tracks are 1-based. */
-    int speed_pct; /* Playback speed percent (50, 75, 100, 125, 150, 200; 0 -> 100). */
-} PspVideoSettings;
-typedef struct {
-    int64_t position_ms, duration_ms, preview_ms;
-    int paused, controls_visible, seeking, seekable, buffering;
-    int menu_open, menu_row, quality_preview;
-    PspVideoSettings settings;
+    int64_t position_ms, duration_ms;
+    int paused, seekable, buffering, ready;
+    int speed_pct, speed_supported;
     int startup_stage;
-    int menu_value; /* Preview only; settings retain applied values until confirmation. */
 } PspVideoStatus;
+typedef struct {
+    int stop, seek;
+    int64_t seek_ms;
+    int paused, speed_pct; /* In/out: initialized to the engine state. */
+} PspVideoCommand;
 typedef struct {
     void *opaque;
     /* Called only by the presentation owner, after ME has finished the frame.
@@ -64,7 +57,11 @@ typedef struct {
      * disk I/O. */
     int (*present)(void *opaque, const void *pixels, PspVideoPixelFormat format,
                    const PspVideoStatus *status);
-    void (*update_settings)(void *opaque, PspVideoSettings *settings);
+    /* Optional, polled on the control worker, including while paused or
+     * buffering. Return promptly; do not call into the decoder here.
+     * The host serializes state shared with present(). */
+    void (*poll_commands)(void *opaque, const PspVideoStatus *status,
+                          PspVideoCommand *command);
 } PspVideoPresenter;
 typedef struct {
     const char *path;     /* seekable local MP4, unused when source is set */
@@ -79,13 +76,12 @@ typedef struct {
      * otherwise 2, 4 or 8. Each queued frame keeps its decoder picture. */
     int buffer_frames;
     PspVideoBackend backend;
-    PspVideoCancelButton cancel_button; /* 0 keeps Circle as the default. */
     int diagnostic_profile; /* Nonzero enables sampled H.264 timings; adds overhead. */
     const PspVideoPresenter *presenter; /* required by the native backend */
     int start_paused;
-    const PspVideoSettings *settings;
+    int start_speed_pct; /* zero uses normal speed */
     /* Optional host cancellation flag; remains valid until play returns.
-     * Publish with an atomic store. Controller thread owns source cancellation. */
+     * Publish with an atomic store. The playback control thread owns source cancellation. */
     const volatile int *cancel_requested;
 } PspVideoOptions;
 typedef enum {
@@ -104,11 +100,9 @@ typedef struct {
     int seek_requested; /* legacy backend fallback; native seeks in session */
     int64_t seek_ms;
     int seek_paused;
-    int quality_requested;
     /* Negative when ME teardown could not establish safe firmware restoration.
      * This error survives cancellation; the host must not permit suspend. */
     int cleanup_error;
-    PspVideoSettings settings;
 } PspVideoResult;
 int psp_video_play(const PspVideoOptions *options, PspVideoResult *result);
 void psp_video_stop(void);

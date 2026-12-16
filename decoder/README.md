@@ -22,7 +22,8 @@ PSP 上的 H.264 / AAC 播放依赖。客户端只包含
 PspVideoOptions options = {
     .path = "ms0:/PSP/GAME/WiliMini/cache/video.mp4",
     .log_root = "ms0:/PSP/GAME/WiliMini",
-    .backend = PSP_VIDEO_BACKEND_NATIVE_ME
+    .backend = PSP_VIDEO_BACKEND_NATIVE_ME,
+    .presenter = &host_presenter  /* 由宿主提供 */
 };
 PspVideoResult result;
 int error = psp_video_play(&options, &result);
@@ -32,9 +33,9 @@ int error = psp_video_play(&options, &result);
 也可以设置 `PspVideoOptions.source`，由宿主提供随机读取、取消和大小回调，
 播放器会等待尚未到达的区间。路径或 source 二者必须提供其一。
 根目录必须存在。真机播放器独占 ME、音频 SRC 和视频帧缓冲。同一时刻仅允许一个实例。
-`PspVideoOptions.cancel_button` 控制取消键，零值默认为圆圈；客户端会传入设置中的返回键。
+手柄映射由宿主管理；播放器不读取手柄。
 HOME 退出由宿主注册回调并调用 `psp_video_stop()`。返回前会等待音频、
-视频呈现和控制器线程结束，释放 FFmpeg 对象并恢复 ME，之后可再次调用。
+视频呈现和控制线程结束，释放 FFmpeg 对象并恢复 ME，之后可再次调用。
 播放器不退出游戏、不连接网络、不管理 B 站或下载缓存。
 
 宿主也可通过 `PspVideoOptions.cancel_requested` 提供在调用期间有效的
@@ -240,7 +241,10 @@ FFmpeg 固定版本、补丁和 LGPL 条款见主项目文档；ME 上游来源�
 
 ## 播放控制与显示回调
 
-`PspVideoOptions.presenter` 接收 `PspVideoYuvFrame`（YUV420P）和控制状态；空帧表示重绘上一帧。
+`PspVideoOptions.presenter` 接收 `PspVideoYuvFrame`（YUV420P）和播放状态；空帧表示重绘上一帧。
+控制线程通过可选的 `poll_commands` 获取宿主的暂停、跳转、倍速或停止命令，
+包括暂停和缓冲期间。命令回调需要尽快返回，不应访问磁盘或网络。
+菜单、画质、弹幕和字幕状态由宿主管理，不跨 decoder 接口；切画质时宿主停止并打开新流。
 PPSSPP sceMpeg 诊断后端改为传入 RGBA8888 图像。宿主负责 GE 同步及换页，
 返回前必须读完平面。
 原生 ME 跳转保留视频/ME 实例；音频管线会重新打开。源的
