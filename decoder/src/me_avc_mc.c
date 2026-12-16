@@ -1,10 +1,17 @@
 #include "me_avc_mc.h"
 #include <me-core-mapper/me-core-mapper.h>
 
-/* ME code must never call user-mode libc (memset/memcpy); keep zeroing inline. */
+/* ME code must never call user-mode libc (memset/memcpy); keep zeroing inline.
+ * Compiled with -fno-tree-loop-distribute-patterns -fno-builtin so GCC will not
+ * turn this into a memset() call. */
+static void avc_zero32(uint32_t *p, size_t nwords)
+{
+    for (size_t i = 0; i < nwords; ++i) p[i] = 0;
+}
+
 static void avc_zero(void *p, size_t n)
 {
-    volatile uint8_t *b = (volatile uint8_t *)p;
+    uint8_t *b = (uint8_t *)p;
     for (size_t i = 0; i < n; ++i) b[i] = 0;
 }
 
@@ -271,49 +278,109 @@ static inline uint32_t pack_mv(int16_t mvx, int16_t mvy)
     return (((uint32_t)(uint16_t)mvy) << 16) | ((uint32_t)(uint16_t)mvx);
 }
 
-/* Choose single list (0 or 1) for a partition. Returns -1 if this
- * partition requires bi-pred or non-identity explicit weighted pred (handled exact in SW). */
-static inline int pick_single_list(const MefpFrameSlot *s, const MefpSliceInfo *sl,
-                                   const MefpMbCmd *mb, const MefpMcPart *mp)
+/* Return 1 if partition `mp` can be executed bit-exact by Bank 0x04xx HW MC
+ * (L0-only, L1-only, or unweighted/equal-weight L0+L1 bi-prediction). */
+static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
+                                   const MefpMcPart *mp)
 {
-    (void)s; (void)mb;
     const int l0 = mp->dir_mask & 1u;
     const int l1 = (mp->dir_mask >> 1) & 1u;
-    int list;
-    if (l0 && !l1) list = 0;
-    else if (l1 && !l0) list = 1;
-    else return -1;
+    if (!l0 && !l1) return 0;
 
     if (sl->use_weight == 1) {
-        uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
         int16_t unit = (int16_t)(1 << sl->luma_log2_denom);
-        if (sl->luma_weight[ridx][list][0] != unit || sl->luma_weight[ridx][list][1] != 0)
-            return -1;
+        if (l0) {
+            uint8_t r0 = mp->ref0 & 15u;
+            if (sl->luma_weight[r0][0][0] != unit || sl->luma_weight[r0][0][1] != 0)
+                return 0;
+        }
+        if (l1) {
+            uint8_t r1 = mp->ref1 & 15u;
+            if (sl->luma_weight[r1][1][0] != unit || sl->luma_weight[r1][1][1] != 0)
+                return 0;
+        }
+    } else if (sl->use_weight == 2 && l0 && l1) {
+        if (sl->implicit_weight[mp->ref0 & 15u][mp->ref1 & 15u][mb->mb_y & 1] != 32)
+            return 0;
     }
-    return list;
+    return 1;
 }
 
 /* Map all MefpMcParts of one Inter MB into Bank 0x04xx's verified 4x(8x8)
- * quad layout and return the verified 0x0431 partition mode value. */
-static uint32_t write_mb_mvs(const MefpFrameSlot *s, const MefpSliceInfo *sl,
-                             const MefpMbCmd *mb, const MefpMcPart *parts,
+ * quad layout (L0, L1, and L0+L1 bi-prediction) and return 0x0431 mode. */
+static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
                              const uint8_t ref_map[2][16])
 {
-    uint32_t mv0[16];
-    uint8_t  r0[4] = {0, 0, 0, 0};
-    uint8_t  qsub[4] = {0, 0, 0, 0};
-    avc_zero(mv0, sizeof(mv0));
-
-    uint32_t reg431 = 0x0000u; /* default 16x16 */
+    /* Fast path 1: 16x16 (most common MB) — only Q0 registers are read by HW */
     if (mb->mc_count == 1 && parts[0].shape == MEFP_PART_16x16) {
-        reg431 = 0x0000u;
-    } else if (mb->mc_count == 2 && parts[0].shape == MEFP_PART_16x8) {
-        reg431 = 0x0010u;
-    } else if (mb->mc_count == 2 && parts[0].shape == MEFP_PART_8x16) {
-        reg431 = 0x0020u;
-    } else {
-        reg431 = 0x0030u;
+        const MefpMcPart *mp = &parts[0];
+        const int l0 = mp->dir_mask & 1u;
+        const int l1 = (mp->dir_mask >> 1) & 1u;
+        const uint32_t d = (uint32_t)((l1 << 1) | l0);
+        const uint32_t s0 = l0 ? ((uint32_t)ref_map[0][mp->ref0 & 15u] << 1) : 0u;
+        const uint32_t s1 = l1 ? ((uint32_t)ref_map[1][mp->ref1 & 15u] << 1) : 0u;
+        const uint32_t v0 = l0 ? pack_mv(mp->mv[0][0], mp->mv[0][1]) : 0u;
+        const uint32_t v1 = l1 ? pack_mv(mp->mv[1][0], mp->mv[1][1]) : 0u;
+        AVC_WR(0x0440, (s1 << 8) | s0);
+        AVC_WR(0x0441, d | (d << 2) | (d << 4) | (d << 6));
+        AVC_WR(0x0442, v0);
+        AVC_WR(0x0443, v1);
+        return 0x0000u;
     }
+
+    /* Fast path 2: 16x8 — top = Q0 (0x0442/0x0443), bot = Q2 (0x0462/0x0463) */
+    if (mb->mc_count == 2 && parts[0].shape == MEFP_PART_16x8) {
+        const MefpMcPart *pt = (parts[0].y_off == 0) ? &parts[0] : &parts[1];
+        const MefpMcPart *pb = (parts[0].y_off == 0) ? &parts[1] : &parts[0];
+        const int t0 = pt->dir_mask & 1u, t1 = (pt->dir_mask >> 1) & 1u;
+        const int b0 = pb->dir_mask & 1u, b1 = (pb->dir_mask >> 1) & 1u;
+        const uint32_t dt = (uint32_t)((t1 << 1) | t0);
+        const uint32_t db = (uint32_t)((b1 << 1) | b0);
+        const uint32_t st0 = t0 ? ((uint32_t)ref_map[0][pt->ref0 & 15u] << 1) : 0u;
+        const uint32_t st1 = t1 ? ((uint32_t)ref_map[1][pt->ref1 & 15u] << 1) : 0u;
+        const uint32_t sb0 = b0 ? ((uint32_t)ref_map[0][pb->ref0 & 15u] << 1) : 0u;
+        const uint32_t sb1 = b1 ? ((uint32_t)ref_map[1][pb->ref1 & 15u] << 1) : 0u;
+        AVC_WR(0x0440, (sb1 << 24) | (sb0 << 16) | (st1 << 8) | st0);
+        AVC_WR(0x0450, (sb1 << 24) | (sb0 << 16) | (sb1 << 8) | sb0);
+        AVC_WR(0x0441, dt | (db << 2) | (db << 4) | (db << 6));
+        AVC_WR(0x0442, t0 ? pack_mv(pt->mv[0][0], pt->mv[0][1]) : 0u);
+        AVC_WR(0x0443, t1 ? pack_mv(pt->mv[1][0], pt->mv[1][1]) : 0u);
+        AVC_WR(0x0462, b0 ? pack_mv(pb->mv[0][0], pb->mv[0][1]) : 0u);
+        AVC_WR(0x0463, b1 ? pack_mv(pb->mv[1][0], pb->mv[1][1]) : 0u);
+        return 0x0010u;
+    }
+
+    /* Fast path 3: 8x16 — left = Q0 (0x0442/0x0443), right = Q1 (0x0452/0x0453) */
+    if (mb->mc_count == 2 && parts[0].shape == MEFP_PART_8x16) {
+        const MefpMcPart *pl = (parts[0].x_off == 0) ? &parts[0] : &parts[1];
+        const MefpMcPart *pr = (parts[0].x_off == 0) ? &parts[1] : &parts[0];
+        const int l0 = pl->dir_mask & 1u, l1 = (pl->dir_mask >> 1) & 1u;
+        const int r0 = pr->dir_mask & 1u, r1 = (pr->dir_mask >> 1) & 1u;
+        const uint32_t dl = (uint32_t)((l1 << 1) | l0);
+        const uint32_t dr = (uint32_t)((r1 << 1) | r0);
+        const uint32_t sl0 = l0 ? ((uint32_t)ref_map[0][pl->ref0 & 15u] << 1) : 0u;
+        const uint32_t sl1 = l1 ? ((uint32_t)ref_map[1][pl->ref1 & 15u] << 1) : 0u;
+        const uint32_t sr0 = r0 ? ((uint32_t)ref_map[0][pr->ref0 & 15u] << 1) : 0u;
+        const uint32_t sr1 = r1 ? ((uint32_t)ref_map[1][pr->ref1 & 15u] << 1) : 0u;
+        AVC_WR(0x0440, (sr1 << 24) | (sr0 << 16) | (sl1 << 8) | sl0);
+        AVC_WR(0x0450, (sr1 << 24) | (sr0 << 16) | (sl1 << 8) | sl0);
+        AVC_WR(0x0441, dl | (dr << 2) | (dl << 4) | (dr << 6));
+        AVC_WR(0x0442, l0 ? pack_mv(pl->mv[0][0], pl->mv[0][1]) : 0u);
+        AVC_WR(0x0443, l1 ? pack_mv(pl->mv[1][0], pl->mv[1][1]) : 0u);
+        AVC_WR(0x0452, r0 ? pack_mv(pr->mv[0][0], pr->mv[0][1]) : 0u);
+        AVC_WR(0x0453, r1 ? pack_mv(pr->mv[1][0], pr->mv[1][1]) : 0u);
+        return 0x0020u;
+    }
+
+    uint32_t mv0[16], mv1[16];
+    uint8_t  r0[4] = {0, 0, 0, 0};
+    uint8_t  r1[4] = {0, 0, 0, 0};
+    uint8_t  qdir[4] = {1, 1, 1, 1};
+    uint8_t  qsub[4] = {0, 0, 0, 0};
+    avc_zero32(mv0, 16);
+    avc_zero32(mv1, 16);
+
+    uint32_t reg431 = 0x0030u;
 
     for (unsigned p = 0; p < mb->mc_count; ++p) {
         const MefpMcPart *mp = &parts[p];
@@ -331,12 +398,14 @@ static uint32_t write_mb_mvs(const MefpFrameSlot *s, const MefpSliceInfo *sl,
             case MEFP_PART_4x4:   bw = 1; bh = 1; sm = 3; break;
             default:              bw = 2; bh = 2; sm = 0; break;
         }
-        int list = pick_single_list(s, sl, mb, mp);
-        if (list < 0) list = 0;
-        uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
-        uint32_t v   = pack_mv(mp->mv[list][0], mp->mv[list][1]);
-        /* Hardware 0x0440 takes (slot << 1): bit 0 is ignored/field bit */
-        uint8_t  sl_enc = (uint8_t)(ref_map[list][ridx] << 1);
+        const int l0 = mp->dir_mask & 1u;
+        const int l1 = (mp->dir_mask >> 1) & 1u;
+        const uint8_t d = (uint8_t)((l1 << 1) | l0);
+        const uint32_t v0 = l0 ? pack_mv(mp->mv[0][0], mp->mv[0][1]) : 0u;
+        const uint32_t v1 = l1 ? pack_mv(mp->mv[1][0], mp->mv[1][1]) : 0u;
+        /* Hardware 0x0440/0x0450 take (slot << 1): bit 0 is field bit */
+        const uint8_t s0 = l0 ? (uint8_t)(ref_map[0][mp->ref0 & 15u] << 1) : 0u;
+        const uint8_t s1 = l1 ? (uint8_t)(ref_map[1][mp->ref1 & 15u] << 1) : 0u;
 
         for (int dy = 0; dy < bh; ++dy) {
             for (int dx = 0; dx < bw; ++dx) {
@@ -344,52 +413,46 @@ static uint32_t write_mb_mvs(const MefpFrameSlot *s, const MefpSliceInfo *sl,
                 int quad = ((by >> 1) << 1) | (bx >> 1);
                 int sub  = ((by & 1) << 1) | (bx & 1);
                 int idx  = (quad << 2) | sub;
-                mv0[idx] = v;
-                r0[quad] = sl_enc;
+                mv0[idx]   = v0;
+                mv1[idx]   = v1;
+                r0[quad]   = s0;
+                r1[quad]   = s1;
+                qdir[quad] = d;
                 if (sm > qsub[quad]) qsub[quad] = sm;
             }
         }
     }
 
-    if (reg431 == 0x0030u) {
-        reg431 |= ((uint32_t)qsub[0] << 8)  | ((uint32_t)qsub[1] << 10) |
-                  ((uint32_t)qsub[2] << 12) | ((uint32_t)qsub[3] << 14);
-    }
+    reg431 |= ((uint32_t)qsub[0] << 8)  | ((uint32_t)qsub[1] << 10) |
+              ((uint32_t)qsub[2] << 12) | ((uint32_t)qsub[3] << 14);
 
-    /* Bank 0x04xx ref layout (hardware verified on PSP-3000):
-     *   0x0440: [P1_L1<<24 | P1_L0<<16 | P0_L1<<8 | P0_L0]
-     *   0x0450: [Q3_L1<<24 | Q3_L0<<16 | Q2_L1<<8 | Q2_L0]
-     * For 16x8 (0x0010), Part 1 is bottom (Q2); for 8x16/8x8, Part 1 is Q1. */
-    uint32_t reg_r0_0 = (reg431 == 0x0010u)
-        ? (((uint32_t)r0[2] << 16) | (uint32_t)r0[0])
-        : (((uint32_t)r0[1] << 16) | (uint32_t)r0[0]);
-    uint32_t reg_r0_1 = ((uint32_t)r0[3] << 16) | (uint32_t)r0[2];
+    const uint32_t reg_r0_0 =
+        ((uint32_t)r1[1] << 24) | ((uint32_t)r0[1] << 16) | ((uint32_t)r1[0] << 8) | (uint32_t)r0[0];
+    const uint32_t reg_r0_1 =
+        ((uint32_t)r1[3] << 24) | ((uint32_t)r0[3] << 16) | ((uint32_t)r1[2] << 8) | (uint32_t)r0[2];
+    const uint32_t reg_dir =
+        (uint32_t)qdir[0] | ((uint32_t)qdir[1] << 2) | ((uint32_t)qdir[2] << 4) | ((uint32_t)qdir[3] << 6);
 
-    AVC_WR(0x043f, 3);
-    AVC_WR(0x0440, reg_r0_0); AVC_WR(0x0450, reg_r0_1); AVC_WR(0x0441, 0x55);
-    AVC_WR(0x0442, mv0[0]);  AVC_WR(0x0443, 0);
-    AVC_WR(0x0444, mv0[1]);  AVC_WR(0x0445, 0);
-    AVC_WR(0x0446, mv0[2]);  AVC_WR(0x0447, 0);
-    AVC_WR(0x0448, mv0[3]);  AVC_WR(0x0449, 0);
-    AVC_WR(0x044a, 0x0101);  AVC_WR(0x044b, 0x0101);  AVC_WR(0x044c, 0x0101);
+    AVC_WR(0x0440, reg_r0_0); AVC_WR(0x0450, reg_r0_1); AVC_WR(0x0441, reg_dir);
+    AVC_WR(0x0442, mv0[0]);  AVC_WR(0x0443, mv1[0]);
+    AVC_WR(0x0444, mv0[1]);  AVC_WR(0x0445, mv1[1]);
+    AVC_WR(0x0446, mv0[2]);  AVC_WR(0x0447, mv1[2]);
+    AVC_WR(0x0448, mv0[3]);  AVC_WR(0x0449, mv1[3]);
 
-    AVC_WR(0x0452, mv0[4]);  AVC_WR(0x0453, 0);
-    AVC_WR(0x0454, mv0[5]);  AVC_WR(0x0455, 0);
-    AVC_WR(0x0456, mv0[6]);  AVC_WR(0x0457, 0);
-    AVC_WR(0x0458, mv0[7]);  AVC_WR(0x0459, 0);
-    AVC_WR(0x045a, 0x0101);  AVC_WR(0x045b, 0x0101);  AVC_WR(0x045c, 0x0101);
+    AVC_WR(0x0452, mv0[4]);  AVC_WR(0x0453, mv1[4]);
+    AVC_WR(0x0454, mv0[5]);  AVC_WR(0x0455, mv1[5]);
+    AVC_WR(0x0456, mv0[6]);  AVC_WR(0x0457, mv1[6]);
+    AVC_WR(0x0458, mv0[7]);  AVC_WR(0x0459, mv1[7]);
 
-    AVC_WR(0x0462, mv0[8]);  AVC_WR(0x0463, 0);
-    AVC_WR(0x0464, mv0[9]);  AVC_WR(0x0465, 0);
-    AVC_WR(0x0466, mv0[10]); AVC_WR(0x0467, 0);
-    AVC_WR(0x0468, mv0[11]); AVC_WR(0x0469, 0);
-    AVC_WR(0x046a, 0x0101);  AVC_WR(0x046b, 0x0101);  AVC_WR(0x046c, 0x0101);
+    AVC_WR(0x0462, mv0[8]);  AVC_WR(0x0463, mv1[8]);
+    AVC_WR(0x0464, mv0[9]);  AVC_WR(0x0465, mv1[9]);
+    AVC_WR(0x0466, mv0[10]); AVC_WR(0x0467, mv1[10]);
+    AVC_WR(0x0468, mv0[11]); AVC_WR(0x0469, mv1[11]);
 
-    AVC_WR(0x0472, mv0[12]); AVC_WR(0x0473, 0);
-    AVC_WR(0x0474, mv0[13]); AVC_WR(0x0475, 0);
-    AVC_WR(0x0476, mv0[14]); AVC_WR(0x0477, 0);
-    AVC_WR(0x0478, mv0[15]); AVC_WR(0x0479, 0);
-    AVC_WR(0x047a, 0x0101);  AVC_WR(0x047b, 0x0101);  AVC_WR(0x047c, 0x0101);
+    AVC_WR(0x0472, mv0[12]); AVC_WR(0x0473, mv1[12]);
+    AVC_WR(0x0474, mv0[13]); AVC_WR(0x0475, mv1[13]);
+    AVC_WR(0x0476, mv0[14]); AVC_WR(0x0477, mv1[14]);
+    AVC_WR(0x0478, mv0[15]); AVC_WR(0x0479, mv1[15]);
     return reg431;
 }
 
@@ -445,13 +508,14 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
         int mb_ok = 1, mb_qpel = 0;
         for (unsigned p = 0; p < mb->mc_count; ++p) {
             const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
-            int list = pick_single_list(s, sl, mb, mp);
-            if (list < 0) { mb_ok = 0; break; }
-            uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
-            if (!sl->ref_data[list][ridx][0]) { mb_ok = 0; break; }
-            int16_t mx = mp->mv[list][0];
-            int16_t my = mp->mv[list][1];
-            if ((mx & 3) || (my & 3)) mb_qpel = 1;
+            if (!part_hw_eligible(sl, mb, mp)) { mb_ok = 0; break; }
+            const int l0 = mp->dir_mask & 1u;
+            const int l1 = (mp->dir_mask >> 1) & 1u;
+            if (l0 && !sl->ref_data[0][mp->ref0 & 15u][0]) { mb_ok = 0; break; }
+            if (l1 && !sl->ref_data[1][mp->ref1 & 15u][0]) { mb_ok = 0; break; }
+            if (l0 && l1) mb_qpel = 1; /* bi-pred is always faster on HW */
+            if (l0 && ((mp->mv[0][0] & 3) || (mp->mv[0][1] & 3))) mb_qpel = 1;
+            if (l1 && ((mp->mv[1][0] & 3) || (mp->mv[1][1] & 3))) mb_qpel = 1;
         }
         if (mb_ok) {
             ++elig_mb_cnt;
@@ -459,7 +523,7 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
         }
     }
     /* Only dispatch hardware MC when >= 50% of MBs are HW-eligible and >= 25%
-     * require sub-pixel interpolation (integer-pel frames are faster via SW copy). */
+     * require sub-pixel interpolation or bi-prediction. */
     if (elig_mb_cnt * 2u < s->mb_count || qpel_mb_cnt * 4u < s->mb_count)
         return 0;
 
@@ -489,27 +553,29 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
         int mb_ok = 1;
         for (unsigned p = 0; p < mb->mc_count; ++p) {
             const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
-            int list = pick_single_list(s, sl, mb, mp);
-            if (list < 0) { mb_ok = 0; continue; }
-            uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
-            if (ref_map[sidx][list][ridx] != 0xffu) continue;
-            const uint8_t *ry = sl->ref_data[list][ridx][0];
-            if (!ry) { mb_ok = 0; continue; }
-            int slot = alloc_ref_slot(st, ry, out_slot, pinned, n_pinned);
-            if (slot < 0) { mb_ok = 0; continue; }
-            if (st->slot_y[slot] != ry) {
-                upload_ref_slot(st, slot, ry,
-                                sl->ref_data[list][ridx][1],
-                                sl->ref_data[list][ridx][2],
-                                s->linesize, s->uvlinesize);
-                st->slot_y[slot] = ry;
-                st->slot_age[slot] = ++st->age_counter;
-                ++up_cnt;
+            if (!part_hw_eligible(sl, mb, mp)) { mb_ok = 0; continue; }
+            for (int list = 0; list < 2; ++list) {
+                if (!((mp->dir_mask >> list) & 1u)) continue;
+                uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
+                if (ref_map[sidx][list][ridx] != 0xffu) continue;
+                const uint8_t *ry = sl->ref_data[list][ridx][0];
+                if (!ry) { mb_ok = 0; continue; }
+                int slot = alloc_ref_slot(st, ry, out_slot, pinned, n_pinned);
+                if (slot < 0) { mb_ok = 0; continue; }
+                if (st->slot_y[slot] != ry) {
+                    upload_ref_slot(st, slot, ry,
+                                    sl->ref_data[list][ridx][1],
+                                    sl->ref_data[list][ridx][2],
+                                    s->linesize, s->uvlinesize);
+                    st->slot_y[slot] = ry;
+                    st->slot_age[slot] = ++st->age_counter;
+                    ++up_cnt;
+                }
+                ref_map[sidx][list][ridx] = (uint8_t)slot;
+                int already = 0;
+                for (int k = 0; k < n_pinned; ++k) if (pinned[k] == ry) already = 1;
+                if (!already && n_pinned < 8) pinned[n_pinned++] = ry;
             }
-            ref_map[sidx][list][ridx] = (uint8_t)slot;
-            int already = 0;
-            for (int k = 0; k < n_pinned; ++k) if (pinned[k] == ry) already = 1;
-            if (!already && n_pinned < 8) pinned[n_pinned++] = ry;
         }
         if (mb_ok) {
             st->mb_done_bits[i >> 5] |= (1u << (i & 31u));
@@ -542,6 +608,17 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0);
     for (int i = 0; i < 4; ++i) { AVC_WR(0x0550, 0); AVC_WR(0x0551, 0); }
     AVC_WR(0x0501, 2); AVC_WR(0x0500, 0);
+    /* Set constant per-frame weights & control registers once instead of per-MB */
+    AVC_WR(0x0433, 0x00500514u);
+    AVC_WR(0x0480, 5);
+    AVC_WR(0x0432, 0); AVC_WR(0x0434, 0);
+    AVC_WR(0x0436, 0); AVC_WR(0x0437, 0);
+    AVC_WR(0x043f, 3);
+    AVC_WR(0x044a, 0x0101); AVC_WR(0x044b, 0x0101); AVC_WR(0x044c, 0x0101);
+    AVC_WR(0x045a, 0x0101); AVC_WR(0x045b, 0x0101); AVC_WR(0x045c, 0x0101);
+    AVC_WR(0x046a, 0x0101); AVC_WR(0x046b, 0x0101); AVC_WR(0x046c, 0x0101);
+    AVC_WR(0x047a, 0x0101); AVC_WR(0x047b, 0x0101); AVC_WR(0x047c, 0x0101);
+    AVC_WR(0x0481, 0);
 
     const uint32_t mb_w = (uint32_t)s->mb_width;
     const uint32_t mb_h = (uint32_t)s->mb_height;
@@ -562,30 +639,17 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
 
         uint32_t fl = (y == 0 ? 0x11u : 0u) | (y == mb_h - 1u ? 0x22u : 0u) |
                       (x == 0 ? 4u : 0u)    | (x == mb_w - 1u ? 8u : 0u);
-        AVC_WR(0x0433, 0x00500514u);
-        AVC_WR(0x0480, 5);
         AVC_WR(0x0430, (fl << 16) | (y << 8) | x);
-        AVC_WR(0x0432, 0); AVC_WR(0x0434, 0);
-        AVC_WR(0x0436, 0); AVC_WR(0x0437, 0);
 
         uint32_t reg431 = 0;
         if (mb && me_avc_mc_mb_done(st, mb_idx)) {
             unsigned sidx = (mb->flags >> 1) & 7u;
-            reg431 = write_mb_mvs(s, &s->slices[sidx], mb, &mc_parts[mb->mc_start], ref_map[sidx]);
+            reg431 = write_mb_mvs(mb, &mc_parts[mb->mc_start], ref_map[sidx]);
         } else {
-            AVC_WR(0x043f, 3);
-            AVC_WR(0x0440, 0); AVC_WR(0x0450, 0); AVC_WR(0x0441, 0x55);
-            AVC_WR(0x0442, 0); AVC_WR(0x0444, 0); AVC_WR(0x0446, 0); AVC_WR(0x0448, 0);
-            AVC_WR(0x0452, 0); AVC_WR(0x0454, 0); AVC_WR(0x0456, 0); AVC_WR(0x0458, 0);
-            AVC_WR(0x0462, 0); AVC_WR(0x0464, 0); AVC_WR(0x0466, 0); AVC_WR(0x0468, 0);
-            AVC_WR(0x0472, 0); AVC_WR(0x0474, 0); AVC_WR(0x0476, 0); AVC_WR(0x0478, 0);
-            AVC_WR(0x044a, 0x0101); AVC_WR(0x044b, 0x0101); AVC_WR(0x044c, 0x0101);
-            AVC_WR(0x045a, 0x0101); AVC_WR(0x045b, 0x0101); AVC_WR(0x045c, 0x0101);
-            AVC_WR(0x046a, 0x0101); AVC_WR(0x046b, 0x0101); AVC_WR(0x046c, 0x0101);
-            AVC_WR(0x047a, 0x0101); AVC_WR(0x047b, 0x0101); AVC_WR(0x047c, 0x0101);
+            AVC_WR(0x0440, 0); AVC_WR(0x0441, 0x55);
+            AVC_WR(0x0442, 0); AVC_WR(0x0443, 0);
         }
         AVC_WR(0x0431, reg431);
-        AVC_WR(0x0481, 0);
         AVC_WR(0x04ff, 1);
     }
 
