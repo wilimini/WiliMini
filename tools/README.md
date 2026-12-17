@@ -162,7 +162,10 @@ python3 -I tools/h264-requant/requant_check.py --samples 200
 python3 -I tools/h264-requant/requant_check.py --samples 200 --hard
 ```
 
-结果与用途见 [ME AVC 全硬件重建可行性](../docs/me-avc-full-hw-reconstruction.md)。只用合成块，不代表真实片源。
+`ffmpeg-mbdump.patch` 给 FFmpeg 6.1.2 加逐宏块转储，`mbstats.py` 统计真实码流的宏块类型、P/B 帧中
+Intra 8×8 的修复量，以及每个 8×8 变换宏块能否精确改写。构建和用法见 [README](h264-requant/README.md)。
+
+结果与用途见 [ME AVC 全硬件重建可行性](../docs/me-avc-full-hw-reconstruction.md)。媒体和转储文件不得提交。
 
 ## 热门视频性能数据集
 

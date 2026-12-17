@@ -19,6 +19,7 @@ changes, and pairs of +-1 changes.
 Usage: requant_check.py [--samples N] [--seed S] [--hard]
 """
 import argparse
+import itertools
 import random
 
 import numpy as np
@@ -201,6 +202,31 @@ def requant_chroma(rs, qp, minv):
             return tot
         dc2 = best[1]
     return total(dc2, acs)
+
+
+def requant_chroma_strong(rs, qp, minv):
+    """Slower fallback: try every 2x2 DC level offset in [-2, 2] around the
+    rounded guess, then solve each block's AC levels with pair moves."""
+    acs0 = [np.rint(minv @ r.reshape(16).astype(float)).astype(np.int64).reshape(4, 4) for r in rs]
+    want = np.array([deq4(np.pad(a[:1, :1], ((0, 3), (0, 3))), qp)[0, 0] for a in acs0], dtype=float)
+    f = want.reshape(2, 2) * 32.0 / (LS4[qp % 6][0, 0] * (1 << (qp // 6)))
+    h = np.array([[1, 1], [1, -1]], dtype=float)
+    dc0 = np.rint(h @ f @ h / 4).astype(np.int64)
+    for d in itertools.product((0, -1, 1, -2, 2), repeat=4):
+        dc2 = dc0 + np.array(d).reshape(2, 2)
+        acs = [a.copy() for a in acs0]
+        ok = True
+        for k in range(4):
+            def err_k(a, k=k):
+                t = list(acs); t[k] = a
+                return int(np.abs(chroma_rec(dc2, t, qp)[k] - rs[k]).sum())
+            e, acs[k] = greedy(acs[k], err_k, AC15, pairs=True, max_iter=60)
+            if e:
+                ok = False
+                break
+        if ok:
+            return 0
+    return 1
 
 
 def random_8x8(rnd, hard):

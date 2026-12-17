@@ -33,7 +33,8 @@ was made for this page. Tags: **[static]**, **[host]**, **[inferred]**, **[needs
 - **The 8×8 transform is no longer the blocker** **[host]**. 15.9% of the target
   clip's MBs use the 8×8 transform. Their residual can be rewritten as 4×4-transform
   residual at QP 0–2, and the result is bit-exact. Chroma, which changes QP along with
-  luma, is also exact.
+  luma, is also exact. On six stand-in 360p clips, every one of 331,831 such MBs was
+  rewritten exactly, with levels of at most 869 (section 4.5) **[host]**.
 - **What remains in software:**
   - CABAC decoding (as now) plus the CAVLC re-encoding;
   - Intra 8×8 MBs (section 4.4);
@@ -148,8 +149,8 @@ original QP 22–34, or 16–40 with `--hard`:
     for Intra 8×8 (4.4);
   - approximate: re-express it at a QP where the levels fit, and accept a pixel error
     that carries into the following frames until the next IDR.
-- **These are synthetic blocks.** The next step is to run the same check on the real
-  clip's 43,943 8×8 MBs (section 6).
+- **Real-stream check:** see 4.5. On six stand-in clips, no MB reached the level limit
+  and no MB needed a fallback.
 
 ### 4.3 Deblocking
 
@@ -180,10 +181,50 @@ neighbours, which the hardware produces only after the slice has been sent. Opti
   raster order, from the final pixels. It also redoes any intra MB that predicted from a
   placeholder, and so on along that chain. Inter MBs never read pixels from the same
   picture, so this cascade stays within intra MBs. That only works with deblocking off.
-- How often Intra 8×8 occurs in P/B frames decides whether this is cheap. It has not
-  been measured yet (section 6).
+- How often Intra 8×8 occurs in P/B frames decides whether this is cheap. On the
+  stand-in clips, 0.07–6.8% of P/B MBs need this repair (4.5).
 
-### 4.5 Reference frames and the DPB
+### 4.5 Measured on stand-in clips **[host]**
+
+The Bilibili corpus (`benchmarks/bilibili/`) could not be downloaded from the
+analysis machine: Bilibili's API answers HTTP 412 to it. So these numbers come from
+open sources encoded the way Bilibili's 360p streams look: 640×360 High Profile x264,
+a 500 kbps target (410–485 kbps actual), 3 B-frames with pyramid, 8×8 transform, flat matrices,
+`chroma_qp_offset = -2`, keyint 250. They were measured with
+`tools/h264-requant/` (an FFmpeg 6.1.2 per-MB dump plus `mbstats.py`). The dump's
+residuals matched FFmpeg's own IDCT on all 101 million checked pixels.
+
+| Clip (source, x264 preset, refs) | Inter MBs with 8×8 transform | Exact at QP 0 (QP 1) | Largest level | P/B MBs needing repair | Worst P/B picture | All MBs in software |
+| --- | --- | --- | --- | --- | --- | --- |
+| Xiph `old_town_cross`, medium, 3 | 23,849 | 100% (0) | 486 | 0.08% | 1.2% | 0.88% |
+| Xiph `old_town_cross`, slow, 5 | 17,739 | 100% (0) | 595 | 0.07% | 1.3% | 0.87% |
+| Xiph `park_joy`, medium, 3 | 31,943 | 100% (0) | 869 | 1.57% | 58.2% | 2.35% |
+| Xiph `park_joy`, slow, 5 | 24,259 | 100% (0) | 845 | 1.05% | 43.3% | 1.84% |
+| Sintel trailer, medium, 3 | 136,655 | 99.99% (7) | 740 | 6.81% | 84.0% | 7.97% |
+| Sintel trailer, slow, 5 | 97,388 | 99.99% (5) | 834 | 6.26% | 79.1% | 7.51% |
+
+How to read the columns:
+- **P/B MBs needing repair**: Intra 8×8 MBs in P/B pictures, plus intra MBs that
+  predict from them, directly or through other intra MBs.
+- **All MBs in software**: those repairs, plus every I picture that contains Intra 8×8.
+  All the I pictures here did, so I pictures run in software.
+
+What the measurement shows:
+- **8×8 re-expression is not a problem in practice.** Every inter MB with the 8×8
+  transform was exact. 12 needed QP 1 instead of 0. The largest level, 869, is far
+  under the CAVLC limit of 2063.
+  - The chroma step needs the slower search (`requant_chroma_strong`) for about 0.1% of
+    MBs. The plain greedy search missed them.
+- **Intra 8×8 decides the cost.** Camera clips need software for about 1–2.4% of MBs.
+  The Sintel trailer (many scene cuts) needs about 8%.
+  - The average is low, but single P pictures at scene cuts are up to 84% intra. Those
+    pictures cost about as much as software decoding, so the player needs enough frame
+    buffering to absorb them.
+- **Not measured:** the cost of writing CAVLC, and the real Bilibili streams, whose
+  encoder settings and scene-cut behaviour may differ. Run `benchmark.py collect` on a
+  machine Bilibili accepts, then `tools/h264-requant/` on the 20 clips.
+
+### 4.6 Reference frames and the DPB
 
 The clip uses **6 reference frames**. With chroma, PR #68's EDRAM layout fits about 3
 slots of 640×360.
@@ -202,7 +243,7 @@ Sony's drivers can put the DPB in a **4 MB main-RAM window** **[static + inferre
 A 640×368 frame (YUV 4:2:0) is about 353 KB, so about 11 pictures fit in 4 MB. If mode 1
 works as inferred, it also avoids PR #68's copies into EDRAM. **[needs HW]**
 
-### 4.6 Which driver runs the hardware
+### 4.7 Which driver runs the hardware
 
 - **`sceMpegAvcDecode` (Sony's driver).** It needs no new ME code, and its speed has
   been measured. But its DPB is opaque, which makes the Intra 8×8 fix-ups and
@@ -224,11 +265,9 @@ in the banks document settles this. **[needs HW]**
 
 ## 6. Next steps (in order)
 
-1. **Host: measure the real clip.** Hook FFmpeg's H.264 decoder to dump per-MB syntax
-   and levels. Then:
-   - run the re-expression on all 43,943 8×8 MBs (exactness and level range);
-   - count Intra 8×8 MBs in P/B frames and the length of the intra cascade;
-   - time a C CAVLC writer.
+1. **Host: measure real streams.** Done on six stand-in clips (4.5). Still open:
+   - the 20-clip Bilibili corpus;
+   - timing a C CAVLC writer.
 2. **Host: transcoder proof of concept.** Write Main-profile CAVLC slices, with
    deblocking off and Intra 8×8 MBs as I_PCM taken from the host decode. Decode them
    with FFmpeg and compare with the original decoded with `skip_loop_filter`. They
