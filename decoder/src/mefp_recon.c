@@ -9,6 +9,7 @@
 
 #include "me_bridge.h"
 #include "mefp_shared.h"
+#include "me_avc_mc.h"
 #include "me_qpel_exact.h"
 
 extern void __real_ff_h264qpel_init(H264QpelContext *, int);
@@ -627,7 +628,7 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
     const uint8_t *src_y = ref_y + full_mx + full_my * linesize;
     int bw = 16 >> qidx;
     if (!square && (delta == 8 || delta == 4)) bw <<= 1;
-    const int use_bilin = s->is_nonref && luma_xy != 0;
+    const int use_bilin = 0;
     const int pad_l = use_bilin ? 0 : ((mx & 3) ? 2 : 0);
     const int pad_r = use_bilin ? ((mx & 3) ? 1 : 0) : ((mx & 3) ? 3 : 0);
     const int pad_t = use_bilin ? 0 : ((my & 3) ? 2 : 0);
@@ -646,16 +647,18 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
         src_y = emu_buf + pad_l + pad_t * linesize;
     }
 
-    if (use_bilin) {
-        mefp_luma_bilin(dest_y, src_y, linesize, bw, height, (unsigned)(mx & 3), (unsigned)(my & 3), is_avg);
-    } else {
-        qpel_mc_func qfn = is_avg
-            ? dsp->qpel.avg_h264_qpel_pixels_tab[qidx][luma_xy]
-            : dsp->qpel.put_h264_qpel_pixels_tab[qidx][luma_xy];
-        qfn = (qpel_mc_func)((uintptr_t)qfn | 0x80000000u);
-        qfn(dest_y, src_y, linesize);
-        if (!square)
-            qfn(dest_y + delta, src_y + delta, linesize);
+    if (dest_y) {
+        if (use_bilin) {
+            mefp_luma_bilin(dest_y, src_y, linesize, bw, height, (unsigned)(mx & 3), (unsigned)(my & 3), is_avg);
+        } else {
+            qpel_mc_func qfn = is_avg
+                ? dsp->qpel.avg_h264_qpel_pixels_tab[qidx][luma_xy]
+                : dsp->qpel.put_h264_qpel_pixels_tab[qidx][luma_xy];
+            qfn = (qpel_mc_func)((uintptr_t)qfn | 0x80000000u);
+            qfn(dest_y, src_y, linesize);
+            if (!square)
+                qfn(dest_y + delta, src_y + delta, linesize);
+        }
     }
 
     const int cmx = s->is_nonref ? ((mx + 4) >> 3) : (mx >> 3);
@@ -722,30 +725,13 @@ static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
     else if (sh == MEFP_PART_8x4)  delta = 4;
     else if (sh == MEFP_PART_4x8)  delta = 4 * linesize;
 
-    uint8_t *dest_y  = mb_y_dst  + 2 * pt->x_off + 2 * pt->y_off * linesize;
+    uint8_t *dest_y  = mb_y_dst ? (mb_y_dst  + 2 * pt->x_off + 2 * pt->y_off * linesize) : NULL;
     uint8_t *dest_cb = mb_cb_dst + pt->x_off     + pt->y_off     * uvlinesize;
     uint8_t *dest_cr = mb_cr_dst + pt->x_off     + pt->y_off     * uvlinesize;
     const int x_full = pt->x_off + 8 * mb->mb_x;
     const int y_full = pt->y_off + 8 * mb->mb_y;
     const int list0  = pt->dir_mask & 1;
     const int list1  = (pt->dir_mask >> 1) & 1;
-
-    /* Zero-drift fast path for non-reference B-frames: for unweighted or
-     * implicit-weighted bipred, use the single closer reference list instead
-     * of running two full MC passes + biweight. Explicit weighted prediction
-     * (use_weight == 1, fades) stays exact. */
-    if (s->is_nonref && list0 && list1 && sl->use_weight != 1) {
-        int list = 0;
-        if (sl->use_weight == 2 &&
-            sl->implicit_weight[pt->ref0][pt->ref1][mb->mb_y & 1] < 32) {
-            list = 1;
-        }
-        int refn = list ? pt->ref1 : pt->ref0;
-        me_mc_dir_part(dsp, s, sl, list, refn, pt->mv[list][0], pt->mv[list][1],
-                       square, height, delta, dest_y, dest_cb, dest_cr,
-                       x_full, y_full, qidx, cidx, 0, emu_buf);
-        return;
-    }
 
     const int weighted =
         (sl->use_weight == 1) ||
@@ -778,7 +764,7 @@ static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
                        square, height, delta, dest_y, dest_cb, dest_cr,
                        x_full, y_full, qidx, cidx, 0, emu_buf);
         me_mc_dir_part(dsp, s, sl, 1, pt->ref1, pt->mv[1][0], pt->mv[1][1],
-                       square, height, delta, tmp_y, tmp_cb, tmp_cr,
+                       square, height, delta, dest_y ? tmp_y : NULL, tmp_cb, tmp_cr,
                        x_full, y_full, qidx, cidx, 0, emu_buf);
 
         h264_biweight_func lw_avg = (h264_biweight_func)((uintptr_t)dsp->h264dsp.biweight_h264_pixels_tab[widx] | 0x80000000u);
@@ -787,12 +773,12 @@ static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
         if (sl->use_weight == 2) {
             int w0 = sl->implicit_weight[pt->ref0][pt->ref1][mb->mb_y & 1];
             int w1 = 64 - w0;
-            lw_avg(dest_y, tmp_y, linesize, height, 5, w0, w1, 0);
+            if (dest_y) lw_avg(dest_y, tmp_y, linesize, height, 5, w0, w1, 0);
             cw_avg(dest_cb, tmp_cb, uvlinesize, ch, 5, w0, w1, 0);
             cw_avg(dest_cr, tmp_cr, uvlinesize, ch, 5, w0, w1, 0);
         } else {
             int r0 = pt->ref0, r1 = pt->ref1;
-            lw_avg(dest_y, tmp_y, linesize, height,
+            if (dest_y) lw_avg(dest_y, tmp_y, linesize, height,
                    sl->luma_log2_denom,
                    sl->luma_weight[r0][0][0], sl->luma_weight[r1][1][0],
                    sl->luma_weight[r0][0][1] + sl->luma_weight[r1][1][1]);
@@ -812,9 +798,11 @@ static void me_exec_mc_part(const MefpDsp *dsp, const MefpFrameSlot *s,
                        square, height, delta, dest_y, dest_cb, dest_cr,
                        x_full, y_full, qidx, cidx, 0, emu_buf);
 
-        h264_weight_func lw_op = (h264_weight_func)((uintptr_t)dsp->h264dsp.weight_h264_pixels_tab[widx] | 0x80000000u);
-        lw_op(dest_y, linesize, height,
-              sl->luma_log2_denom, sl->luma_weight[refn][list][0], sl->luma_weight[refn][list][1]);
+        if (dest_y) {
+            h264_weight_func lw_op = (h264_weight_func)((uintptr_t)dsp->h264dsp.weight_h264_pixels_tab[widx] | 0x80000000u);
+            lw_op(dest_y, linesize, height,
+                  sl->luma_log2_denom, sl->luma_weight[refn][list][0], sl->luma_weight[refn][list][1]);
+        }
         if (sl->use_weight_chroma) {
             h264_weight_func cw_op = (h264_weight_func)((uintptr_t)dsp->h264dsp.weight_h264_pixels_tab[widx + 1] | 0x80000000u);
             cw_op(dest_cb, uvlinesize, ch,
@@ -852,7 +840,7 @@ static void me_apply_chroma_residual(uint8_t *dest_cb, uint8_t *dest_cr,
     *cp_inout = cp;
 }
 
-static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile MefpRing *q)
+static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile MefpRing *q, MeAvcMcState *avc_mc)
 {
     uint8_t *cur_y  = (uint8_t *)((uintptr_t)s->cur_data[0] | 0x80000000u);
     uint8_t *cur_cb = (uint8_t *)((uintptr_t)s->cur_data[1] | 0x80000000u);
@@ -866,6 +854,10 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
     const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
     int16_t *coeff_base        = (int16_t *)((uintptr_t)s->coeff_pool | 0x80000000u);
 
+    const int hw_mc_ran = (avc_mc && avc_mc->active)
+        ? me_avc_mc_frame(avc_mc, dsp, s, cur_y, cur_cb, cur_cr, emu_buf, bipred_buf)
+        : 0;
+
     unsigned intra_cnt = 0, inter_cnt = 0;
 
     for (unsigned idx = 0; idx < s->mb_count; ++idx) {
@@ -877,10 +869,14 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
 
         if (mb->kind == MEFP_MB_INTER) {
             ++inter_cnt;
-            const MefpSliceInfo *sl = &s->slices[(mb->flags >> 1) & 7u];
-            for (unsigned p = 0; p < mb->mc_count; ++p) {
-                me_exec_mc_part(dsp, s, sl, mb, &mc_parts[mb->mc_start + p],
-                                dest_y, dest_cb, dest_cr, emu_buf, bipred_buf);
+            const int mb_hw_y = hw_mc_ran && me_avc_mc_mb_done(avc_mc, idx);
+            const int mb_hw_c = mb_hw_y && avc_mc->has_chroma;
+            if (!mb_hw_c) {
+                const MefpSliceInfo *sl = &s->slices[(mb->flags >> 1) & 7u];
+                for (unsigned p = 0; p < mb->mc_count; ++p) {
+                    me_exec_mc_part(dsp, s, sl, mb, &mc_parts[mb->mc_start + p],
+                                    mb_hw_y ? NULL : dest_y, dest_cb, dest_cr, emu_buf, bipred_buf);
+                }
             }
             if (mb->luma_res_mask) {
                 if (mb->flags & MEFP_FLAG_DCT8) {
@@ -1024,6 +1020,25 @@ void mefp_dsp_init(MefpDsp *dsp)
     dsp->h264dsp.biweight_h264_pixels_tab[2] = mefp_biweight4;
 }
 
+static MeAvcMcState g_avc_mc __attribute__((aligned(64)));
+
+extern int ff_psp_aac_me_decode(struct AVCodecContext *avctx, const uint8_t *buf,
+                                int buf_size, int16_t *pcm_out);
+
+/* Enable ME hardware FPU (CP0 Status CU1 bit 29) and clear FCSR. */
+static inline void me_enable_fpu(void)
+{
+    uint32_t st;
+    __asm__ volatile(
+        "mfc0 %0, $12\n\t"
+        "lui  $t0, 0x2000\n\t"
+        "or   %0, %0, $t0\n\t"
+        "mtc0 %0, $12\n\t"
+        "nop; nop; nop\n\t"
+        "ctc1 $zero, $31\n\t"
+        : "=&r"(st) :: "t0");
+}
+
 /* Persistent ME worker. One MeJob starts it; it then consumes the command
  * ring until SC sets `stop` and every requested command has completed. */
 int __attribute__((noinline)) mefp_me_worker(int index, void *param)
@@ -1038,16 +1053,35 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         return 0;
     }
 
+    me_enable_fpu();
+
     volatile MefpRing *q = (volatile MefpRing *)((uintptr_t)j->output | 0xA0000000u);
     const MefpDsp *dsp = (const MefpDsp *)((uintptr_t)&mefp_dsp | 0x80000000u);
+    MeAvcMcState *avc_mc = (MeAvcMcState *)((uintptr_t)&g_avc_mc | 0x80000000u);
+    const int use_hw_mc = (q->emu_buf == (uint8_t *)MEFP_EDRAM_EMU_BUF);
 
     meCoreDcacheWritebackInvalidateAll();
+    if (use_hw_mc)
+        me_avc_mc_init(avc_mc);
 
-    unsigned done = 0;
+    unsigned done = 0, aac_done = 0;
     q->ready = 1;
     __asm__ volatile("sync" ::: "memory");
 
-    while (!q->stop || done != q->requested) {
+    while (!q->stop || done != q->requested || aac_done != q->aac_req) {
+        if (aac_done != q->aac_req) {
+            struct AVCodecContext *actx = (struct AVCodecContext *)q->aac_avctx;
+            const uint8_t *in_buf =
+                (const uint8_t *)((uintptr_t)q->aac_in_buf | 0x80000000u);
+            int16_t *pcm_out =
+                (int16_t *)((uintptr_t)q->aac_pcm_out | 0x80000000u);
+            int rc = ff_psp_aac_me_decode(actx, in_buf, q->aac_in_size, pcm_out);
+            meCoreDcacheWritebackInvalidateAll();
+            __asm__ volatile("sync" ::: "memory");
+            q->aac_ret = rc;
+            q->aac_done = ++aac_done;
+            continue;
+        }
         if (done == q->requested) {
             __asm__ volatile(
                 "nop; nop; nop; nop; nop; nop; nop; nop;"
@@ -1063,7 +1097,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         MefpFrameSlot *slot_ptr = ucmd->slot;
         if (op == MEFP_OP_RECON) {
             MefpFrameSlot *slot = (MefpFrameSlot *)((uintptr_t)slot_ptr | 0x80000000u);
-            me_reconstruct_frame(dsp, slot, q);
+            me_reconstruct_frame(dsp, slot, q, use_hw_mc ? avc_mc : NULL);
             /* Publish the reconstructed planes before `completed` advances:
              * the GE presenter and SC may read them right after. */
             meCoreDcacheWritebackInvalidateAll();
@@ -1072,6 +1106,8 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         q->completed = ++done;
     }
 
+    if (use_hw_mc)
+        me_avc_mc_shutdown(avc_mc);
     meCoreDcacheWritebackInvalidateAll();
     q->exited = 1;
     j->value = 0x4d450001u;

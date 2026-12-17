@@ -526,6 +526,15 @@ static int request(const char *url,Sink *sink) {
     }
     if(headers)curl_easy_setopt(c,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(c,CURLOPT_CAINFO,"cacert.pem");
+    curl_easy_setopt(c,CURLOPT_SSL_CIPHER_LIST,
+                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
+                     "ECDHE-RSA-CHACHA20-POLY1305:"
+                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
+                     "ECDHE-RSA-AES128-GCM-SHA256:"
+                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
+                     "ECDHE-RSA-AES256-GCM-SHA384:"
+                     "ECDHE-ECDSA-AES128-SHA256:"
+                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,authenticated?0L:1L);
     if(sink->response && bili_http_login_host(url))curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
@@ -967,6 +976,17 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+    /* Prefer ChaCha20-Poly1305 on PSP Allegrex (no AES-NI / CLMUL): software
+     * ChaCha20-Poly1305 avoids slow GF(2^128) GHASH in AES-GCM. */
+    curl_easy_setopt(curl, CURLOPT_SSL_CIPHER_LIST,
+                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
+                     "ECDHE-RSA-CHACHA20-POLY1305:"
+                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
+                     "ECDHE-RSA-AES128-GCM-SHA256:"
+                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
+                     "ECDHE-RSA-AES256-GCM-SHA384:"
+                     "ECDHE-ECDSA-AES128-SHA256:"
+                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, write_data);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);

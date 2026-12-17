@@ -138,7 +138,7 @@ void mefp_release_vmem(void)
 
 /* Recently submitted target planes, so the presenter can find the sequence
  * number that finishes a decoded frame. */
-#define MEFP_RECON_HIST 16
+#define MEFP_RECON_HIST 32
 static const uint8_t *mefp_recon_y[MEFP_RECON_HIST];
 static uint32_t       mefp_recon_seq[MEFP_RECON_HIST];
 static unsigned       mefp_recon_hist_pos;
@@ -438,21 +438,16 @@ static inline void mefp_emit_mc(MefpFrameSlot *s, const H264SliceContext *sl,
     pt->y_off    = y_off;
     pt->shape    = shape;
     pt->dir_mask = (uint8_t)((list0 ? 1u : 0u) | (list1 ? 2u : 0u));
-    pt->pad0 = pt->pad1 = 0;
     const int s8 = scan8[n];
     if (list0) {
         pt->ref0     = (uint8_t)sl->ref_cache[0][s8];
         pt->mv[0][0] = sl->mv_cache[0][s8][0];
         pt->mv[0][1] = sl->mv_cache[0][s8][1];
-    } else {
-        pt->ref0 = 0; pt->mv[0][0] = 0; pt->mv[0][1] = 0;
     }
     if (list1) {
         pt->ref1     = (uint8_t)sl->ref_cache[1][s8];
         pt->mv[1][0] = sl->mv_cache[1][s8][0];
         pt->mv[1][1] = sl->mv_cache[1][s8][1];
-    } else {
-        pt->ref1 = 0; pt->mv[1][0] = 0; pt->mv[1][1] = 0;
     }
 }
 
@@ -586,30 +581,28 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
     sl->mb_uvlinesize = sl->uvlinesize;
 
     MefpMbCmd *mb = &s->mbs[s->mb_count++];
-    mb->mb_x              = (uint8_t)sl->mb_x;
-    mb->mb_y              = (uint8_t)sl->mb_y;
-    mb->flags             = (uint8_t)((mefp_open_slice_idx & 7) << 1);
-    mb->chroma_pred_mode  = (uint8_t)sl->chroma_pred_mode;
-    mb->intra16_pred_mode = (uint8_t)sl->intra16x16_pred_mode;
-    mb->mc_start          = (uint16_t)s->mc_count;
-    mb->mc_count          = 0;
-    mb->tl_avail          = (uint16_t)sl->topleft_samples_available;
-    mb->tr_avail          = (uint16_t)sl->topright_samples_available;
-    mb->intra4_start      = (uint16_t)s->intra4_count;
-    mb->coeff_start       = s->coeff_count;
-    mb->luma_res_mask     = 0;
-    mb->chroma_res_mask   = 0;
-    mb->pad0 = 0; mb->pad1 = 0;
+    mb->mb_x        = (uint8_t)sl->mb_x;
+    mb->mb_y        = (uint8_t)sl->mb_y;
+    mb->flags       = (uint8_t)((mefp_open_slice_idx & 7) << 1);
+    mb->coeff_start = s->coeff_count;
 
-    if (IS_INTRA_PCM(mb_type)) {
-        mb->kind = MEFP_MB_PCM;
-        uint8_t *dst_pcm = (uint8_t *)(s->coeff_pool + s->coeff_count);
-        memcpy(dst_pcm, sl->intra_pcm_ptr, 384);
-        s->coeff_count += 192;
-        return 1;
-    }
-
-    if (IS_INTRA(mb_type)) {
+    if (__builtin_expect(IS_INTRA(mb_type), 0)) {
+        mb->chroma_pred_mode  = (uint8_t)sl->chroma_pred_mode;
+        mb->intra16_pred_mode = (uint8_t)sl->intra16x16_pred_mode;
+        mb->mc_start          = (uint16_t)s->mc_count;
+        mb->mc_count          = 0;
+        mb->tl_avail          = (uint16_t)sl->topleft_samples_available;
+        mb->tr_avail          = (uint16_t)sl->topright_samples_available;
+        mb->intra4_start      = (uint16_t)s->intra4_count;
+        mb->luma_res_mask     = 0;
+        mb->chroma_res_mask   = 0;
+        if (IS_INTRA_PCM(mb_type)) {
+            mb->kind = MEFP_MB_PCM;
+            uint8_t *dst_pcm = (uint8_t *)(s->coeff_pool + s->coeff_count);
+            memcpy(dst_pcm, sl->intra_pcm_ptr, 384);
+            s->coeff_count += 192;
+            return 1;
+        }
         if (IS_INTRA4x4(mb_type)) {
             if (IS_8x8DCT(mb_type)) {
                 mb->kind = MEFP_MB_INTRA8;
@@ -692,6 +685,8 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
     /* INTER macroblock */
     mb->kind = MEFP_MB_INTER;
     unsigned mc0 = s->mc_count;
+    mb->mc_start = (uint16_t)mc0;
+    mb->luma_res_mask = 0;
     if (IS_16X16(mb_type)) {
         mefp_emit_mc(s, sl, 0, MEFP_PART_16x16, 0, 0,
                      IS_DIR(mb_type, 0, 0), IS_DIR(mb_type, 0, 1));
@@ -977,6 +972,8 @@ static void mefp_free_slots(void)
     }
 }
 
+static void mefp_aac_start_locked(void);
+
 int mefp_start(void)
 {
     const int backend = meLabBackend();
@@ -1082,6 +1079,7 @@ int mefp_start(void)
     avpriv_psp_mefp_slice_begin = mefp_hook_slice_begin;
     avpriv_psp_mefp_capture_mb  = mefp_hook_capture_mb;
     avpriv_psp_mefp_frame_end   = mefp_hook_frame_end;
+    mefp_aac_start_locked();
     return 0;
 
 oom:
@@ -1094,8 +1092,91 @@ fail:
     return ret;
 }
 
+static uint8_t  *mefp_aac_in_buf;
+static int16_t  *mefp_aac_pcm_out;
+static unsigned  mefp_aac_req_seq;
+static int       mefp_aac_ctx_flushed;
+static volatile int mefp_aac_enabled;
+static volatile int mefp_aac_in_flight;
+
+static void mefp_aac_start_locked(void)
+{
+    mefp_aac_req_seq = 0;
+    mefp_aac_ctx_flushed = 0;
+    mefp_aac_in_flight = 0;
+    if (!mefp_aac_in_buf)
+        mefp_aac_in_buf = memalign(64, MEFP_AAC_MAX_PACKET);
+    if (!mefp_aac_pcm_out)
+        mefp_aac_pcm_out = memalign(64, MEFP_AAC_MAX_SAMPLES * 2 * sizeof(int16_t));
+    mefp_aac_enabled = (mefp_aac_in_buf && mefp_aac_pcm_out) ? 1 : 0;
+}
+
+void mefp_aac_disable(void)
+{
+    mefp_aac_enabled = 0;
+    __asm__ volatile("" ::: "memory");
+    unsigned t0 = sceKernelGetSystemTimeLow();
+    while (mefp_aac_in_flight && (sceKernelGetSystemTimeLow() - t0) < 200000u)
+        sceKernelDelayThread(500);
+    if (mefp_aac_ctx_flushed)
+        sceKernelDcacheWritebackInvalidateAll();
+}
+
+int mefp_aac_decode(struct AVCodecContext *avctx, const uint8_t *buf,
+                    int size, int16_t *pcm_out)
+{
+    if (!mefp_aac_enabled || !mefp_running || !avctx || !buf || !pcm_out ||
+        size <= 0 || size > MEFP_AAC_MAX_PACKET)
+        return 0;
+    mefp_aac_in_flight = 1;
+    __asm__ volatile("" ::: "memory");
+    if (!mefp_aac_enabled || !mefp_running) {
+        mefp_aac_in_flight = 0;
+        return 0;
+    }
+
+    if (!mefp_aac_ctx_flushed) {
+        sceKernelDcacheWritebackAll();
+        mefp_aac_ctx_flushed = 1;
+    }
+    memcpy(mefp_aac_in_buf, buf, (size_t)size);
+    sceKernelDcacheWritebackRange(mefp_aac_in_buf, (unsigned)((size + 63) & ~63));
+
+    volatile MefpRing *c = mefp_sc_ctrl();
+    c->aac_avctx   = avctx;
+    c->aac_in_buf  = mefp_aac_in_buf;
+    c->aac_pcm_out = mefp_aac_pcm_out;
+    c->aac_in_size = size;
+    __asm__ volatile("sync" ::: "memory");
+    unsigned seq = ++mefp_aac_req_seq;
+    c->aac_req = seq;
+    __asm__ volatile("sync" ::: "memory");
+
+    unsigned t0 = sceKernelGetSystemTimeLow();
+    while (c->aac_done != seq) {
+        if ((sceKernelGetSystemTimeLow() - t0) > MEFP_WAIT_TIMEOUT) {
+            mefp_aac_enabled = 0;
+            mefp_aac_in_flight = 0;
+            return -99;
+        }
+        sceKernelDelayThread(500);
+    }
+
+    int rc = c->aac_ret;
+    if (rc > 0 && rc <= MEFP_AAC_MAX_SAMPLES) {
+        unsigned bytes = (unsigned)rc * 2u * sizeof(int16_t);
+        sceKernelDcacheInvalidateRange(mefp_aac_pcm_out, (bytes + 63u) & ~63u);
+        memcpy(pcm_out, mefp_aac_pcm_out, bytes);
+    } else if (rc < 0) {
+        sceKernelDcacheWritebackInvalidateAll();
+    }
+    mefp_aac_in_flight = 0;
+    return rc;
+}
+
 int mefp_stop(void)
 {
+    mefp_aac_disable();
     avpriv_psp_mefp_slice_begin = NULL;
     avpriv_psp_mefp_capture_mb  = NULL;
     avpriv_psp_mefp_frame_end   = NULL;
@@ -1112,6 +1193,10 @@ int mefp_stop(void)
     if (ret < 0) return ret;
 
     mefp_running = 0;
+    free(mefp_aac_in_buf);
+    free(mefp_aac_pcm_out);
+    mefp_aac_in_buf = NULL;
+    mefp_aac_pcm_out = NULL;
     free(mefp_scratch);
     mefp_scratch = NULL;
     mefp_free_slots();

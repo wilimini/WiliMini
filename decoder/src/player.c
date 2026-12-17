@@ -740,7 +740,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (client_playback) codec->max_pixels = 1280 * 720;
     codec->pkt_timebase = format->streams[video_index]->time_base;
     stats->media_time_base = codec->pkt_timebase;
-    codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+    codec->skip_frame = AVDISCARD_DEFAULT;
     codec->skip_loop_filter = (enum AVDiscard)PSP_SKIP_LOOP_FILTER;
 #if PSP_ME_PIPELINE
     codec->get_buffer2 = mefp_get_buffer2;
@@ -796,11 +796,9 @@ decode_again:
          * no longer has enough time before its audio-clock presentation. */
         const int speed = playback_current_speed_pct();
 #if BILI_EXTENDED_FEATURES
-        /* Slow playback has extra decode headroom: decode all frames unless
-         * falling behind, while >=1.0x keeps the production skip_frame default. */
-        codec->skip_frame = speed < 100 ? AVDISCARD_DEFAULT : (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = speed > 100 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 #else
-        codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = AVDISCARD_DEFAULT;
 #endif
         if (!client_playback && packet->pts != AV_NOPTS_VALUE &&
             (uint64_t)sceKernelGetSystemTimeWide() + PSP_AUDIO_VIDEO_LEAD_US >
@@ -818,10 +816,6 @@ decode_again:
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
-            if (!catchup_to_key && codec->skip_frame == AVDISCARD_DEFAULT && behind_wall_us > 50000) {
-                codec->skip_frame = AVDISCARD_NONREF;
-                ++audio.adaptive_packets;
-            }
             if (!catchup_to_key && behind_wall_us > 400000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
@@ -908,6 +902,9 @@ done:
         stats->measured_us = pacer_last_us - pacer_warmup_us;
     if (ret >= 0) video_stage = PSP_VIDEO_STAGE_CLEANUP;
     {
+#if PSP_ME_PIPELINE
+        mefp_aac_disable();
+#endif
         int shutdown = video_output_shutdown();
         playback_diagnostic("video_output_shutdown_end", shutdown);
         if (shutdown < 0) {
@@ -966,7 +963,8 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     if (result) *result = (PspVideoResult){.error = -1, .error_stage = PSP_VIDEO_STAGE_SETUP};
     if (!options || !options->log_root || (!options->source && !options->path) ||
         (options->buffer_frames != 0 && options->buffer_frames != 2 &&
-         options->buffer_frames != 4 && options->buffer_frames != 8) ||
+         options->buffer_frames != 4 && options->buffer_frames != 8 &&
+         options->buffer_frames != 16) ||
         /* Native playback presents every frame through the GE presenter. */
         (options->backend == PSP_VIDEO_BACKEND_NATIVE_ME &&
          (!options->presenter || !options->presenter->present)) ||

@@ -180,14 +180,64 @@ static int audio_receive(void)
     }
 }
 
+#if PSP_ME_PIPELINE
+#include "me_frame_pipeline.h"
+extern int ff_psp_aac_me_ready(AVCodecContext *avctx);
+
+static int audio_push_me_pcm(const int16_t *pcm, int nb_samples)
+{
+    for (int i = 0; i < nb_samples; ) {
+        if (!audio.fill && audio_wait(audio.space) < 0) return -1;
+        unsigned count = AUDIO_SAMPLES - audio.fill;
+        if (count > (unsigned)(nb_samples - i)) count = (unsigned)(nb_samples - i);
+        int16_t *dst = audio.pcm[audio.produced % AUDIO_BLOCKS] + audio.fill * 2;
+        memcpy(dst, pcm + i * 2, count * 2 * sizeof(int16_t));
+        audio.fill += count;
+        audio.source_samples += count;
+        i += (int)count;
+        if (audio.fill == AUDIO_SAMPLES) audio_publish();
+    }
+    return 0;
+}
+#endif
+
 static int audio_decode_thread(SceSize size, void *arg)
 {
     (void)size; (void)arg;
     int ret = 0;
+#if PSP_ME_PIPELINE
+    static int16_t me_aac_pcm[1024 * 2] __attribute__((aligned(64)));
+    int me_aac_ok = 1;
+    unsigned me_aac_frames = 0;
+#endif
     while (!audio.stop && !quit_requested) {
         ret = av_read_frame(audio.format, audio.packet);
         if (ret < 0) break;
         if (audio.packet->stream_index == audio.stream) {
+#if PSP_ME_PIPELINE
+            if (me_aac_ok && audio.first_pts_us != AV_NOPTS_VALUE &&
+                ff_psp_aac_me_ready(audio.codec)) {
+                int n = mefp_aac_decode(audio.codec, audio.packet->data,
+                                        audio.packet->size, me_aac_pcm);
+                if (n > 0) {
+                    ++me_aac_frames;
+                    ret = audio_push_me_pcm(me_aac_pcm, n);
+                    av_packet_unref(audio.packet);
+                    if (ret < 0) break;
+                    continue;
+                }
+                if (n == 0 && me_aac_frames > 0) {
+                    /* ME AAC was disabled during playback shutdown; stop cleanly
+                     * instead of touching the kseg0-patched AACContext on SC. */
+                    av_packet_unref(audio.packet);
+                    break;
+                }
+                if (n < 0) {
+                    me_aac_ok = 0;
+                    if (n == -99) { ret = -99; av_packet_unref(audio.packet); break; }
+                }
+            }
+#endif
             uint64_t start = sceKernelGetSystemTimeWide();
             ret = avcodec_send_packet(audio.codec, audio.packet);
             unsigned elapsed = sceKernelGetSystemTimeWide() - start;
@@ -200,8 +250,15 @@ static int audio_decode_thread(SceSize size, void *arg)
     }
     if (ret == AVERROR_EOF && !audio.stop && !quit_requested) {
         audio.input_eof = 1;
-        ret = avcodec_send_packet(audio.codec, NULL);
-        if (ret >= 0) ret = audio_receive();
+#if PSP_ME_PIPELINE
+        if (me_aac_frames > 0) {
+            ret = 0;
+        } else
+#endif
+        {
+            ret = avcodec_send_packet(audio.codec, NULL);
+            if (ret >= 0) ret = audio_receive();
+        }
         if (ret >= 0 && audio.fill) {
             unsigned slot = audio.produced % AUDIO_BLOCKS;
             memset(audio.pcm[slot] + audio.fill * 2, 0,
