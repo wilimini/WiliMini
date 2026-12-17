@@ -10,7 +10,7 @@ Result<SearchPage> SearchService::search(const SearchRequest &request) {
                              {{"keyword", request.keyword},
                               {"page", std::to_string(request.page)},
                               {"page_size", "20"},
-                              {"search_type", "video"},
+                              {"search_type", searchTypeParam(request.type)},
                               {"order", ""},
                               {"platform", "pc"},
                               {"__refresh__", "true"},
@@ -32,7 +32,7 @@ Result<SearchPage> SearchService::search(const SearchRequest &request) {
         out.request = request;
         out.hasMore = result.page < result.numPages && !result.result.empty();
         for (auto &video : result.result)
-            if (!video.bvid.empty() && !video.notSupported)
+            if (!video.notSupported && (!video.bvid.empty() || video.season_id != 0))
                 out.videos.push_back(std::move(video));
         return {std::move(out), {}};
     } catch (const std::exception &) {
