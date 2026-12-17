@@ -272,7 +272,7 @@ For FFmpeg, `implicit_weight[ref0][ref1][field]` is `w0`, so
 | --- | --- |
 | 0 | slice-header byte `+0x0c` (unidentified flag) |
 | 1 | slice-header byte `+0x0d` (unidentified flag) |
-| 2–3 | decoder byte `ctx+0x92` |
+| 2–3 | `MbaffFrameFlag` (`ctx+0x92`, see 8.1) |
 | 4–7 | `luma_log2_weight_denom` (slice `+0x36`) |
 | 8–11 | `chroma_log2_weight_denom` (slice `+0x37`) |
 | 16–20 | `chroma_qp_index_offset & 0x1f` (PPS `+0x0b`) |
@@ -349,13 +349,95 @@ Use `tools/avc-mc-probe` (PR #66) on a PSP-1000. Follow `docs/debug.md` and AGEN
 Probes 5–6 can run first on PSP-3000, where the rest of the path is already known to
 work.
 
-## 8. Open questions
+## 8. Per-MB intra-prediction and deblocking inputs (Bank `0x04xx` + `0x0580`)
+
+Read from `me_t2img`. The PSP-1000 driver has the same sites at `meimg 0x8833f4d8..0x8833fad4`
+(section 3), but its fields were not traced separately.
+
+### 8.1 Sony's MB-info word
+
+Each MB has an info word (`*ctx[0x260]`, neighbours via `ctx+0x264..0x27c`) **[static]**:
+
+| Bits | Meaning | Evidence |
+| --- | --- | --- |
+| 0 | `mb_field_decoding_flag` (gated by `MbaffFrameFlag = ctx+0x92`) | `0x8836c7d0..0x8836c7e0` |
+| 2–7 | raw `mb_type` | `0x8836c798` |
+| 8 | neighbour unavailable (forces "not available") | `0x8836e390` |
+| 10–15 | hardware MB-type code written to `0x0432` | `0x8836e290` |
+| 16 | IS_INTRA: `mb_type >= {P:5, B:23, I:0}` (threshold `0x1705` by slice type) | `0x8836c758..0x8836c7b0` |
+| 17 | set on the I16×16 path; meaning not resolved | `0x8836e134` |
+| 18–23 | `mb_qp_delta` (signed 6 bit) | `0x8836e1c0` |
+| 24–25 | intra chroma prediction mode | `0x8836e2cc` |
+| 26–31 | QP of this MB after the delta (mod 52) | `0x8836e1c8..0x8836e1ec` |
+
+### 8.2 Registers
+
+| Register | Format | Confidence |
+| --- | --- | --- |
+| `0x0430` | `ctx[0x4c] \| mb_y << 8 \| mb_x`; bits 16+ are the edge flags already seen in traces | [static] |
+| `0x0432` | MB info bits 10–15 | [static] |
+| `0x0433` | `QPcur \| QP(0x264) << 6 \| QP(0x274) << 12 \| QP(0x268) << 18 \| QP(0x278) << 24`; the `0x274`/`0x278` terms only with MBAFF. For progressive: current, left, top | [static]; left/top naming [inferred] |
+| `0x0434` | bit 0 = current MB field flag, bits 1–4 = neighbour field flags; 0 for progressive | [static] |
+| `0x0480` | per neighbour, IS_INTRA (bits 0–3) and info bit 17 (bits 4–7); neighbour order `0x264, 0x274, 0x268, 0x278` | [static] |
+| `0x0481` | bits 0–15 current coded-coefficient flags (`0x0333`), 16–19 left (saved word bits 0–3), 24–27 top (saved word bits 28–31) | [static]; bit order inside the 16 flags not decoded |
+| `0x0436` / `0x0437` | **intra prediction modes**, see 8.3 | [static] |
+| `0x0438` | intra chroma mode; for DC (0) it is replaced by availability flags: `0x10` left, `0x20` top, `0x0c` from the second availability input | [static]; flag meaning [inferred] |
+
+### 8.3 Correction: `0x0436`/`0x0437` and the `0x0580` engine are intra prediction, not deblocking
+
+The current notes call `0x0436`/`0x0437` "deblocking boundary strength computed by the
+`0x0580..0x058f` engine". The code says otherwise:
+
+- **I16×16** (`0x8836dd24..0x8836dd48`): `0x0436 = Intra16x16PredMode`, `0x0437 = 0`.
+  DC (2) is replaced through the nibble table `0x2456`, indexed by left/top availability,
+  giving 6/5/4/2. These are FFmpeg's `DC_128_PRED8x8` / `TOP_DC_PRED8x8` /
+  `LEFT_DC_PRED8x8` / `DC_PRED8x8`. Neighbour mode context is reset to `0x2222` (all DC),
+  which is the spec's rule for neighbours that are not I4×4.
+- **I4×4 / I8×8** (`0x8836ddfc..0x8836df54`): the `0x0580` engine is the **intra
+  prediction-mode predictor**:
+  - `0x0580` = left neighbour's edge modes (4-bit nibbles);
+  - `0x0581` = top neighbour's edge modes;
+  - `0x0582`/`0x0583` = `prev_intra_pred_mode_flag`/`rem_intra_pred_mode` words
+    (`ctx+0x6c`/`0x70`);
+  - `0x0584` = availability flags;
+  - writing `0x0585 = 0` starts it; poll `0x0581 & 1`;
+  - `0x0582`/`0x0583` then hold the 16 final 4-bit modes, which go to `0x0436`/`0x0437`.
+  Edge DC modes are then fixed up 2 → `0xa` and 9 → `0xb` (`0x8836dfb8..0x8836e018`).
+  These are FFmpeg's `TOP_DC_PRED` (10) and `DC_128_PRED` (11), after `LEFT_DC_PRED` (9).
+
+The hardware therefore uses **FFmpeg's internal intra mode numbering**, so
+`sl->intra4x4_pred_mode` values could be written almost directly. **[inferred from the
+matching constants]**
+
+### 8.4 What this means for hardware deblocking
+
+The hardware derives deblocking strength itself, from IS_INTRA (`0x0480`),
+coded-coefficient flags (`0x0481`), the MVs/references of the MC registers and the QPs
+(`0x0433`), with filter parameters from `0x0402`. It filters in the same pass that
+predicts and adds the residual.
+
+In the current hybrid design the hardware only predicts (CBP = 0) and software adds the
+residual afterwards. So the hardware would filter pixels that are not final. **In-loop
+hardware deblocking therefore needs the residual to go through the hardware**, which
+needs Bank `0x03xx` (out of scope here). **[inferred]**
+
+The only standalone option is a second pass: put the reconstructed frame in a slot, copy
+it with `MV = 0`, and enable `0x0402`/`0x0480`/`0x0481`/`0x0433`. bS 4/3/2 edges would be
+right. bS 1 edges (motion discontinuities) would be missed, because the hardware sees
+zero motion. That is an approximation, not the H.264 filter. It is worth a quality
+experiment only. **[needs HW]**
+
+Hardware intra prediction has the same problem. It predicts from the neighbours the
+hardware reconstructed itself, so it is usable only when residuals also go through the
+hardware.
+
+## 9. Open questions
 
 - What the bottom-field registers `0x040b..0x0412` should hold for progressive
   pictures on PSP-1000. Sony fills them from the picture objects; check whether `Y_bot`
   equals `Y_top` plus one line or is ignored in frame mode.
-- The meaning of `0x0401` bits 0–1 (slice-header bytes `+0x0c`/`+0x0d`) and 2–3, and of
-  `0x0434`. They are irrelevant to MC-only use.
+- The meaning of `0x0401` bits 0–1 (slice-header bytes `+0x0c`/`+0x0d`), MB-info bit 17,
+  and the bit order of the 16 coded-coefficient flags in `0x0481`. They are irrelevant to MC-only use.
 - `me_sdimg` (mode 1) and `me_blimg` (mode 4) roles on old Tachyon boards. The
   `utility.prx` module IDs `0x3fe`/`0x3ff` were not resolved to module names.
 - Whether the PSP-1000 ASIC itself lacks Slim's base/step DPB mode, or only Sony's old
