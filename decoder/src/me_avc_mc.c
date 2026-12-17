@@ -311,11 +311,12 @@ static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
  * ((slot << 1) | field) of selection field k, in the order verified on
  * PSP-3000: 0x0440 holds fields 0 and 1, 0x0450 fields 2 and 3, one byte each.
  *
- * PSP-1000 (meimg) writes only 0x0440 per MB, copied from MV-predictor output
- * 0x0525, and its raw ref-idx word 0x052c packs field k at bit 8k (L0) and
- * 8k + 4 (L1). The same nibble packing is assumed for 0x0440. This is an
- * inference from static analysis and needs the PSP-1000 probe
- * (docs/me-firmware-661-avc-analysis.md section 7, probes 3-4). */
+ * PSP-1000 (meimg) writes only 0x0440 per MB, copied unchanged from MV-predictor
+ * output 0x0525. The predictor maps the raw ref_idx word 0x052c (field k at bit
+ * 8k for L0, 8k + 4 for L1) through Sony's per-slice tables 0x0544/0x0545, whose
+ * entries are 4-bit (slot << 1) | parity codes. The code format is from static
+ * analysis; that the field positions survive the lookup is inferred and needs
+ * probe 4 (docs/me-firmware-661-avc-analysis.md sections 4.3 and 7). */
 static inline void write_ref_sel(int legacy, const uint8_t f0[4], const uint8_t f1[4],
                                  int write450)
 {

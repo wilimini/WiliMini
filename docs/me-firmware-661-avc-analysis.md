@@ -220,9 +220,22 @@ So the PSP-1000 `0x0440` most likely holds all four quadrants as nibbles, each
 reg0440 |= ((slot << 1) | field) << (8 * q + 4 * list);
 ```
 
-This is **[inferred]**. The value is produced by the hardware MV predictor, not by Sony
-code, so static analysis cannot prove the nibble order. Section 7 lists a 3-case probe
-that settles it.
+This is **[inferred]**, but the code format is backed by Sony's reference tables
+**[static]**. Per slice, `meimg` writes `0x0544` (L0) and `0x0545` (L1) from a table
+it builds at `0x8833a624`:
+
+- frame pictures: one word per list, **8 entries of 4 bits**, entry k at bits
+  `4k..4k+3` (ref_idx 0 lowest). Each entry is byte 1 of reference k's list entry
+  (entries `0x24` bytes apart at `0x8818b138`, lists `0x120` apart);
+- field pictures: the same byte `b` expands to the pair `b, b + 1`, one byte per frame
+  reference, so `b` is even and `b + 1` is the other parity.
+
+So the hardware reference code is `(slot << 1) | parity` in a 4-bit field, the same
+code PR #68 writes into the Slim's byte fields. The MV predictor turns the per-quadrant
+ref_idx (raw `0x052c`, same nibble positions) into codes through these tables and
+outputs `0x0525`, which `meimg 0x8833e64c` copies into `0x0440` unchanged. What static
+analysis cannot show is that the hardware keeps the quadrant positions through that
+lookup; probe 4 in section 7 settles it.
 
 ## 5. Weighted prediction: register format (both drivers)
 
@@ -361,11 +374,30 @@ PSP-1000 path:
 - `0x0550`/`0x0551` are skipped (they exist only in `me_t2img`).
 
 None of this has been built or run here: the PSP toolchain is not installed in this
-environment. Only a host syntax check of `me_avc_mc.c` was done. Unverified, in
-order of risk: the `0x0440` nibble order, the even/odd labels of the reference
-words, the line-buffer sizes in `0x0413..0x0416` (Sony's PSP-1000 driver reserves
-16 KB; the Slim path uses four `0x100`-unit buffers), and whether the Custom Core
-backend boots on a PSP-1000 at all.
+environment. Only a host syntax check of `me_avc_mc.c` was done. What static analysis
+settled **[static]**:
+
+- **Reference code format**: 4-bit `(slot << 1) | parity` fields (section 4.3). Only
+  the quadrant order of `0x0440` stays inferred.
+- **Reference word labels**: `meimg 0x8833a5cc` and `me_t2img 0x883671a0` write the
+  output picture identically (`0x0417..0x041a` = words 0, 2, 1, 3; line buffers
+  `0x0413..0x0416` the same), so the PSP-3000-verified meaning carries over. The
+  PSP-1000 reference words come from the same fillers.
+- **Line buffers**: the PSP-1000 allocator (`0x88339a90`) adds `0x4000` bytes before
+  the DPB and starts the luma region at `0x400` address units (chroma base =
+  luma units × slots + `0x400`). Those are the same units PR #68 uses
+  (byte offset per bank = units × 8), so Sony reserves units `0..0x400`, exactly the
+  `0x0000/0x0100/0x0200/0x0300` buffers and the `0x400` luma base of `me_avc_mc.c`.
+- **Custom Core on PSP-1000**: `me_wrapper` `module_start` (`0x2070`, NID
+  `0xd632acdb`) boots ME mode 2, which is `meimg` on a PSP-1000. The loader only loads
+  `PSP_MODULE_AV_AVCODEC`/`MPEGBASE`; mode 4 (`me_blimg`) needs utility module ID
+  `0x3ff`, which WiliMini never loads. `meimg`'s witness word `0x279c1d44` selects
+  Custom Core's `ME_CORE_IMG_TABLE`, which `custom_core_bridge.c` accepts, and the one
+  mapped call WiliMini uses, `meCoreDcacheWritebackInvalidateAll` (`+0x7b3bc`), is a
+  D-cache writeback-invalidate loop in `meimg`.
+
+Still unverified: the quadrant order of `0x0440`, whether the bank stride and address
+units behave as on PSP-3000, and everything about timing.
 
 ## 7. Hardware checks still needed (PSPLink, one experiment per boot)
 
