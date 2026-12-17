@@ -8,7 +8,8 @@ path from PR #68 on a PSP-1000.
 It builds on the existing reverse-engineering notes (`docs/psp-avc-hardware-mc.md` on
 branch `docs/psp-avc-hardware-mc`, PR #66, issues #67 and #69), which cover the
 `avc_rd`/`avc_wr` instructions, the clock recipe and the Slim (`me_t2img`) MC protocol.
-Entropy decoding (Bank `0x03xx`, CABAC/CAVLC) is deliberately out of scope here.
+Entropy decoding (Bank `0x03xx`, CABAC/CAVLC) and the other banks are covered in
+`docs/me-avc-asic-banks.md`.
 
 Everything below is **static analysis only**: no new hardware or emulator run was made
 for this document. Each claim is tagged:
@@ -270,8 +271,8 @@ For FFmpeg, `implicit_weight[ref0][ref1][field]` is `w0`, so
 
 | Bits | Source |
 | --- | --- |
-| 0 | slice-header byte `+0x0c` (unidentified flag) |
-| 1 | slice-header byte `+0x0d` (unidentified flag) |
+| 0 | `field_pic_flag` (slice header `+0x0c`) |
+| 1 | `bottom_field_flag` (slice header `+0x0d`) |
 | 2–3 | `MbaffFrameFlag` (`ctx+0x92`, see 8.1) |
 | 4–7 | `luma_log2_weight_denom` (slice `+0x36`) |
 | 8–11 | `chroma_log2_weight_denom` (slice `+0x37`) |
@@ -363,9 +364,9 @@ Each MB has an info word (`*ctx[0x260]`, neighbours via `ctx+0x264..0x27c`) **[s
 | 0 | `mb_field_decoding_flag` (gated by `MbaffFrameFlag = ctx+0x92`) | `0x8836c7d0..0x8836c7e0` |
 | 2–7 | raw `mb_type` | `0x8836c798` |
 | 8 | neighbour unavailable (forces "not available") | `0x8836e390` |
-| 10–15 | hardware MB-type code written to `0x0432` | `0x8836e290` |
+| 10–15 | `coded_block_pattern`, the MB-header unit's `0x0304` result; written to `0x0432` | `0x8836e290`, `0x8836c4e0` |
 | 16 | IS_INTRA: `mb_type >= {P:5, B:23, I:0}` (threshold `0x1705` by slice type) | `0x8836c758..0x8836c7b0` |
-| 17 | set on the I16×16 path; meaning not resolved | `0x8836e134` |
+| 17 | I_PCM: set only when `mb_type == base + 25` | `0x8836e110..0x8836e13c` |
 | 18–23 | `mb_qp_delta` (signed 6 bit) | `0x8836e1c0` |
 | 24–25 | intra chroma prediction mode | `0x8836e2cc` |
 | 26–31 | QP of this MB after the delta (mod 52) | `0x8836e1c8..0x8836e1ec` |
@@ -375,10 +376,10 @@ Each MB has an info word (`*ctx[0x260]`, neighbours via `ctx+0x264..0x27c`) **[s
 | Register | Format | Confidence |
 | --- | --- | --- |
 | `0x0430` | `ctx[0x4c] \| mb_y << 8 \| mb_x`; bits 16+ are the edge flags already seen in traces | [static] |
-| `0x0432` | MB info bits 10–15 | [static] |
+| `0x0432` | `coded_block_pattern` (MB info bits 10–15) | [static] |
 | `0x0433` | `QPcur \| QP(0x264) << 6 \| QP(0x274) << 12 \| QP(0x268) << 18 \| QP(0x278) << 24`; the `0x274`/`0x278` terms only with MBAFF. For progressive: current, left, top | [static]; left/top naming [inferred] |
 | `0x0434` | bit 0 = current MB field flag, bits 1–4 = neighbour field flags; 0 for progressive | [static] |
-| `0x0480` | per neighbour, IS_INTRA (bits 0–3) and info bit 17 (bits 4–7); neighbour order `0x264, 0x274, 0x268, 0x278` | [static] |
+| `0x0480` | per neighbour, IS_INTRA (bits 0–3) and I_PCM (bits 4–7); neighbour order `0x264, 0x274, 0x268, 0x278` | [static] |
 | `0x0481` | bits 0–15 current coded-coefficient flags (`0x0333`), 16–19 left (saved word bits 0–3), 24–27 top (saved word bits 28–31) | [static]; bit order inside the 16 flags not decoded |
 | `0x0436` / `0x0437` | **intra prediction modes**, see 8.3 | [static] |
 | `0x0438` | intra chroma mode; for DC (0) it is replaced by availability flags: `0x10` left, `0x20` top, `0x0c` from the second availability input | [static]; flag meaning [inferred] |
@@ -419,7 +420,7 @@ predicts and adds the residual.
 In the current hybrid design the hardware only predicts (CBP = 0) and software adds the
 residual afterwards. So the hardware would filter pixels that are not final. **In-loop
 hardware deblocking therefore needs the residual to go through the hardware**, which
-needs Bank `0x03xx` (out of scope here). **[inferred]**
+needs Bank `0x03xx` (see `docs/me-avc-asic-banks.md`). **[inferred]**
 
 The only standalone option is a second pass: put the reconstructed frame in a slot, copy
 it with `MV = 0`, and enable `0x0402`/`0x0480`/`0x0481`/`0x0433`. bS 4/3/2 edges would be
@@ -436,8 +437,7 @@ hardware.
 - What the bottom-field registers `0x040b..0x0412` should hold for progressive
   pictures on PSP-1000. Sony fills them from the picture objects; check whether `Y_bot`
   equals `Y_top` plus one line or is ignored in frame mode.
-- The meaning of `0x0401` bits 0–1 (slice-header bytes `+0x0c`/`+0x0d`), MB-info bit 17,
-  and the bit order of the 16 coded-coefficient flags in `0x0481`. They are irrelevant to MC-only use.
+- The bit order of the 16 coded-coefficient flags in `0x0481`. It is irrelevant to MC-only use.
 - `me_sdimg` (mode 1) and `me_blimg` (mode 4) roles on old Tachyon boards. The
   `utility.prx` module IDs `0x3fe`/`0x3ff` were not resolved to module names.
 - Whether the PSP-1000 ASIC itself lacks Slim's base/step DPB mode, or only Sony's old

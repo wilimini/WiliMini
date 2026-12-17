@@ -150,7 +150,7 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 主机端 Python 脚本（需 `capstone`），用于反汇编自行从官方 6.61 更新包解出的 ME 镜像与内核 PRX，
 可识别 AVC 自定义指令 `avc_rd`/`avc_wr`。解出的固件和反汇编清单不得提交。
 用法见 [README](me-firmware-re/README.md)，分析结果见
-[6.61 ME 固件 AVC 分析](../docs/me-firmware-661-avc-analysis.md)。
+[6.61 ME 固件 AVC 分析](../docs/me-firmware-661-avc-analysis.md) 与 [AVC ASIC 各 Bank 参考](../docs/me-avc-asic-banks.md)。
 
 ## 热门视频性能数据集
 
