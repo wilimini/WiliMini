@@ -780,6 +780,11 @@ static BiliStreamCache active_stream;
 #ifndef BILI_RANGE_CACHE_BYTES
 #define BILI_RANGE_CACHE_BYTES (512u * 1024u)
 #endif
+static unsigned bili_video_range_cache_bytes = BILI_RANGE_CACHE_BYTES;
+
+void bili_set_video_range_cache(unsigned bytes) {
+    bili_video_range_cache_bytes = bytes >= BILI_RANGE_CACHE_BYTES ? bytes : BILI_RANGE_CACHE_BYTES;
+}
 #ifndef BILI_RANGE_BACK_BYTES
 #define BILI_RANGE_BACK_BYTES (64u * 1024u)
 #endif
@@ -1217,9 +1222,8 @@ static int range_start(const BiliMediaUrl *media, const char *label,
     }
     snprintf(stream->label, sizeof(stream->label), "%s", label ? label : "media");
     stream->lock = stream->wake = stream->space = stream->sized = stream->thread = -1;
-    stream->capacity = (label && strcmp(label, "video") == 0 &&
-                        sceKernelTotalFreeMemSize() > (12u * 1024u * 1024u))
-        ? (2048u * 1024u)
+    stream->capacity = (label && strcmp(label, "video") == 0)
+        ? bili_video_range_cache_bytes
         : BILI_RANGE_CACHE_BYTES;
     stream->power_generation = network_generation();
     stream->ring = malloc(stream->capacity);

@@ -155,6 +155,11 @@ int main(int argc, char** argv) {
     WLOG_I(WLC_CLIENT, "root=%s", root);
     WLOG_I(WLC_CLIENT, "heap_kib=%d default_buffer_frames=%d",
            BILI_CLIENT_HEAP_KB, pspapp::defaultPlaybackBufferFrames());
+#if BILI_EXTENDED_FEATURES
+    bili_set_video_range_cache(2048u * 1024u);
+#else
+    bili_set_video_range_cache(512u * 1024u);
+#endif
     const int callback = sceKernelCreateThread("wiliwili_callbacks", callbackThread, 0x11, 0x4000,
                                                PSP_THREAD_ATTR_USER, nullptr);
     const int callbackStart = callback >= 0 ? sceKernelStartThread(callback, 0, nullptr) : callback;
