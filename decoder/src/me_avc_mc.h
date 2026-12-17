@@ -9,6 +9,13 @@
 
 typedef struct __attribute__((aligned(64))) {
     int      active;
+    /* 1 = PSP-1000 register model (Sony's meimg driver; Tachyon <= 0x004FFFFF):
+     * four reference pictures per frame, each programmed as four explicit
+     * EDRAM addresses in 0x0403..0x0412, and per-MB reference selection
+     * nibble-packed into 0x0440 only. 0 = PSP-2000 and later (me_t2img):
+     * base/step DPB in 0x0403..0x0406, byte-packed 0x0440/0x0450.
+     * See docs/me-firmware-661-avc-analysis.md section 4. */
+    int      legacy_dpb;
     uint32_t old50, old54, old5c;
     uint32_t oldbc30, oldbc34, oldbc38, oldbc40, oldbc44;
     uint32_t old00, old20, old30, old40, old70;
@@ -38,8 +45,9 @@ static inline int me_avc_mc_mb_done(const MeAvcMcState *st, unsigned idx)
     return (int)((st->mb_done_bits[idx >> 5] >> (idx & 31u)) & 1u);
 }
 
-/* Enable ME-side AVC clocks and transfer config. Call once at worker start. */
-void me_avc_mc_init(MeAvcMcState *st);
+/* Enable ME-side AVC clocks and transfer config. Call once at worker start.
+ * `legacy_dpb` selects the PSP-1000 register model (see MeAvcMcState). */
+void me_avc_mc_init(MeAvcMcState *st, int legacy_dpb);
 
 /* Restore ME-side AVC clocks and reset AVC core. Call once at worker exit. */
 void me_avc_mc_shutdown(MeAvcMcState *st);
