@@ -1,0 +1,363 @@
+# PSP 6.61 ME firmware: AVC MC/weighting registers and the PSP-1000 driver
+
+Static analysis of the official PSP 6.61 updater's Media Engine images, written to
+(1) close the open questions on hardware motion compensation (MC) and weighted
+prediction, and (2) say what must change to run the standalone Bank `0x04xx` MC
+path from PR #68 on a PSP-1000.
+
+It builds on the existing reverse-engineering notes (`docs/psp-avc-hardware-mc.md` on
+branch `docs/psp-avc-hardware-mc`, PR #66, issues #67 and #69), which cover the
+`avc_rd`/`avc_wr` instructions, the clock recipe and the Slim (`me_t2img`) MC protocol.
+Entropy decoding (Bank `0x03xx`, CABAC/CAVLC) is deliberately out of scope here.
+
+Everything below is **static analysis only**: no new hardware or emulator run was made
+for this document. Each claim is tagged:
+
+- **[static]**: read directly from Sony code at the given address;
+- **[inferred]**: follows from static evidence but the hardware meaning is not proven;
+- **[needs HW]**: needs a PSPLink probe before relying on it.
+
+## 1. Inputs and method
+
+| Item | Value |
+| --- | --- |
+| Updater | standard PSP 6.61 `EBOOT.PBP`, SHA-256 `dc23a6dabdaed40bbfaad811d1f170346b911ba9750478fe5928d9f10c94f552` (same pin as `tools/ppsspp/prepare-me-firmware.py`) |
+| Extractor | `John-K/pspdecrypt` @ `c156627db7634d395c380c0a9589130f603307fc`, run as `pspdecrypt -A -O out 661.PBP` (full decryption, unlike the PPSSPP script's `-e`) |
+| Decrypted `meimg.img` | 513,828 B, SHA-256 `5b85b6a0…9185d0`, code at `0x88300000` |
+| Decrypted `me_t2img.img` | 582,036 B, SHA-256 `79bf4387…6d25db`, code at `0x88300000` |
+| Tools | `tools/me-firmware-re/` (capstone + custom decoding of `avc_rd`/`avc_wr` and Allegrex `max`/`min`) |
+
+No firmware bytes are stored in the repository. The excerpts below are short disassembly
+quotations with addresses so the reader can find them in their own extraction.
+
+## 2. Which ME image runs where
+
+`me_wrapper.prx` export `sceMeCore_driver 0x5DFF5C50` (`sceMeBootStart(mode)`, at
+segment offset `0x1d6c`) chooses the image **[static]**:
+
+```text
+1d78  addiu a0, a0, -1 ; sltiu v1, a0, 4      mode must be 1..4
+1dac  jal   sceSysregGetTachyonVersion        (NID 0xE2A5D1EE)
+1db4  ori   s1, 0x4f, 0xffff ; slt v1, s1, v0 Tachyon > 0x004FFFFF ?
+1dcc  movn  s2, 3, (mode != 2)                new Tachyon: every mode except 2 becomes 3
+1e18  bnez  (Tachyon > 0x004FFFFF) -> "flash0:/kd/resource/me_t2img.img"
+1e2c  mode == 1 -> me_sdimg.img
+1e40  mode == 4 -> me_blimg.img
+1e50  otherwise -> meimg.img
+```
+
+| Tachyon version | Mode 1 | Mode 2 / 3 | Mode 4 |
+| --- | --- | --- | --- |
+| `> 0x004FFFFF` | `me_t2img` | `me_t2img` | `me_t2img` |
+| `<= 0x004FFFFF` | `me_sdimg` | `meimg` | `me_blimg` |
+
+`utility.prx` issues the mode changes **[static]**: when loading internal module ID
+`0x3fe` it boots mode 3, when loading `0x3ff` mode 4, and mode 2 when unloading
+`0x3ff`. The encrypted image is read to `0x883ff000 - size` (64-byte aligned) and
+must be smaller than `0x64000` bytes.
+
+Consequences:
+
+- The split is by **Tachyon revision, not by model name**. Community hardware tables
+  (not checked here) give PSP-1000 boards Tachyon `0x00140000`/`0x00200000` and list
+  some early PSP-2000 boards at `0x00300000`/`0x00400000`. If those tables are right,
+  early PSP-2000 boards also run `meimg`, and the PSP-1000 notes below apply to them.
+  The repository docs currently describe the split as "PSP-1000 vs Slim".
+- `me_sdimg` has the same AVC register profile as `meimg` (239 registers,
+  108 reads, 358 writes). `me_blimg` keeps Banks `0x04xx`/`0x05xx` but only 9 Bank
+  `0x03xx` registers.
+
+| Image | AVC registers | Reads / writes | Registers per bank `00/01/02/03/04/05` |
+| --- | ---: | ---: | --- |
+| `meimg` | 239 | 108 / 358 | 2 / 2 / 4 / 60 / 92 / 79 |
+| `me_t2img` | 240 | 196 / 399 | 2 / 2 / 4 / 71 / 80 / 81 |
+| `me_sdimg` | 239 | 108 / 358 | same as `meimg` |
+| `me_blimg` | 187 | 112 / 232 | 1 / 2 / 4 / 9 / 92 / 79 |
+
+## 3. What is identical on both drivers
+
+These parts of the Slim recipe carry over to the PSP-1000 driver unchanged:
+
+- **ME-side clock/reset helpers** **[static]**. The routines that touch
+  `0xbc100050`, `0xbc100054` and `0xbc10005c` are the same code, shifted by `0x34`
+  (`meimg 0x88301988..0x88301b2c` vs `me_t2img 0x883019bc..0x88301b60`).
+  So `me_avc_mc_init()`'s clock writes need no model switch. They are still
+  **[needs HW]** on a PSP-1000.
+- **Per-frame MC defaults** **[static]**: `meimg 0x8833c7ac..0x8833c884` and
+  `me_t2img 0x88369338..0x88369410` write the same sequence (`0x043f = 3`,
+  MV/ref registers `0`, weight words `0x0101`).
+- **MB-type, MV and weight registers** **[static]**. Apart from `0x0450`, every register
+  in `0x0430..0x0482` has the same number of read and write sites in both images.
+  The explicit-weight blocks (`meimg 0x8833eab0`, `me_t2img 0x8836d394`) pack values
+  identically (section 5).
+- **Stream DMA and window** **[static]**: `0x0111 = (phys >> 22) << 16`, followed by the
+  `0x0200..0x0203` DMA helper (`meimg 0x8833a468`, `me_t2img 0x88367094`).
+
+### 3.1 Register file layout: four quadrant groups
+
+The frame-init block shows that the 0x044x–0x047x registers are four groups of 16, one per
+8×8 quadrant `q` (`0x0440 + 0x10*q`) **[static layout; per-field meaning partly from the
+earlier hardware tests]**:
+
+| Offset in group | Q0 | Q1 | Q2 | Q3 | Role |
+| --- | --- | --- | --- | --- | --- |
+| `+0x0` | `0440` | `0450` | `0460` | `0470` | reference selection (see 4.3 for PSP-1000) |
+| `+0x1` | `0441` | `0451` | `0461` | `0471` | prediction direction |
+| `+0x2..+0x9` | `0442..0449` | `0452..0459` | `0462..0469` | `0472..0479` | 4 sub-blocks × (L0 even, L1 odd) MVs |
+| `+0xa` | `044a` | `045a` | `046a` | `047a` | luma weights |
+| `+0xb` | `044b` | `045b` | `046b` | `047b` | chroma weights, L0 |
+| `+0xc` | `044c` | `045c` | `046c` | `047c` | chroma weights, L1 |
+
+PR #68 found that Slim keeps all four quadrants' references in `0x0440` + `0x0450`.
+That matches Sony writing `0x0440`/`0x0450` per MB from Bank-5 outputs `0x0530`/`0x0531`
+(`me_t2img 0x8836cf4c`). Sony never writes `0x0460`/`0x0470` per MB.
+
+## 4. PSP-1000 (`meimg`) differences that matter for MC
+
+Registers used by only one driver **[static]**:
+
+- only `meimg`: `0x0407..0x0412`, `0x0544`, `0x0545`;
+- only `me_t2img`: `0x0328`, `0x0338`, `0x0339`, `0x033e`, `0x0340..0x0344`,
+  `0x034f`, `0x0364`, `0x0547`, `0x0548`, `0x0550`, `0x0551`.
+
+### 4.1 Reference pictures are explicit addresses, not base + step
+
+Slim (`me_t2img 0x88367170`) writes four DPB registers:
+`0x0403/0x0404` = luma base/step, `0x0405/0x0406` = chroma base/step. The hardware
+then derives each slot's address from its index.
+
+The PSP-1000 driver programs **16 address registers** instead
+(`meimg 0x8833a4e8`, caller `0x88339e84`) **[static]**:
+
+```text
+8833a52c  lw t2,0x00(s2) ; avc_wr 0x0403   s2 = 16-word ref array
+8833a534  lw t1,0x08(s2) ; avc_wr 0x0404
+...       (even words 0x00..0x38 -> 0x0403..0x040a)
+8833a56c  lw t9,0x04(s2) ; avc_wr 0x040b
+...       (odd words 0x04..0x3c -> 0x040b..0x0412)
+8833a5ac  lineptr[0,2,1,3] -> 0x0413..0x0416
+8833a5cc  out[0,2,1,3]     -> 0x0417..0x041a
+```
+
+The array comes from `0x883428b0(ctx+0x208c, array, 4)`. It walks **4 reference
+pictures** (stride `0x4c`) and calls the same two fillers (`0x88340d1c`, `0x88340d48`)
+that build the output picture. Each picture becomes `{Y_top, Y_bot, C_top, C_bot}`.
+Since the output picture is written as `0x0417 = Y_top`, `0x0418 = C_top`,
+`0x0419 = Y_bot`, `0x041a = C_bot` (consistent with the Slim notes), the reference map is:
+
+| Register | Content (k = 0..3) |
+| --- | --- |
+| `0x0403 + 2k` | reference k luma (frame / top field) |
+| `0x0404 + 2k` | reference k chroma (frame / top field) |
+| `0x040b + 2k` | reference k luma, bottom field |
+| `0x040c + 2k` | reference k chroma, bottom field |
+
+The ordering is **[static]**. The top/bottom labels are **[inferred]** from the output
+picture. That they use the same 16-byte EDRAM units as Slim is **[needs HW]**.
+
+What this means:
+
+- The PSP-1000 ASIC (or at least its driver) exposes **4 reference slots per
+  picture**. Slots can sit anywhere in EDRAM with no common stride, which is more
+  flexible than Slim's model. The `ref_map` binding has to be rewritten every frame.
+- `me_avc_mc.c` currently writes Slim's DPB registers. On the PSP-1000 path they would
+  be read as: ref0 luma = Y base (correct by accident), ref0 chroma = Y step (wrong),
+  ref1 luma = C base, ref1 chroma = C step. `0x0407..0x0412` would stay stale. Expect
+  wrong references for every slot except luma slot 0. **[inferred]**
+
+### 4.2 EDRAM mode (`0x0112`) and DPB sizing
+
+- `0x0112` gets `ctx+0x3bec` (`meimg 0x88339664`), stored by the DPB allocator
+  `0x88339a90`. Its caller (`0x88338cf4`) only accepts 0 or 1. The context defaults to 1
+  (`0x88338f70`). Slim uses 0 or 5. **[static]**
+- The allocator splits each picture across two banks **[static arithmetic;
+  meaning inferred]**:
+  - luma per bank = `round_up(w_even_mbs*16 * h / 2, 1 KB)`;
+  - chroma per bank = `round_up(… / 4, 1 KB)`;
+  - slots = `2 * refs + 2` (at most 8, so `refs` ≤ 3);
+  - 16 KB of line buffers (`0x0413..0x0416`).
+  - With mode 0 the total must fit in 1 MB (`0x100000`). Otherwise slots are dropped
+    until the total fits in 2 MB (`0x200000`).
+- Address encoding helper `0x8833a3b8` **[static]**:
+  `addr = (bits << 4) + (bank << (19 + mode))`, OR-ed with `ctx+0x3be8` when bit 18
+  of the input is set.
+  With mode 0, bank 1 is `+0x80000`, the same `EDRAM_BANK_STRIDE` PR #68 verified on
+  PSP-3000. PR #68 never writes `0x0112`, so it relies on the reset value.
+  Writing `0x0112 = 0` explicitly is the safe choice on PSP-1000. **[needs HW]**
+
+### 4.3 Reference selection: one register on PSP-1000
+
+Per MB, the old driver writes only `0x0440`, copied from Bank-5 output `0x0525`
+(`meimg 0x8833e5f0 → 0x8833e64c`). It never writes `0x0450` per MB. Slim copies
+`0x0530 → 0x0440` and `0x0531 → 0x0450`. **[static]**
+
+The raw ref-index word used for weight lookup tells the same story:
+
+- PSP-1000: one register, `0x052c`. Eight 3-bit fields at **nibble** positions:
+  Q*n*.L0 at bit `8n`, Q*n*.L1 at bit `8n+4` (`meimg 0x8833e9b0..0x8833ea4c`). **[static]**
+- Slim: two registers, `0x0535`/`0x0536`. 5-bit fields:
+  Q0.L0, Q0.L1, Q1.L0, Q1.L1 in `0x0535` and Q2/Q3 in `0x0536`
+  (`me_t2img 0x8836d2a0..0x8836d334`). **[static]**
+
+So the PSP-1000 `0x0440` most likely holds all four quadrants as nibbles, each
+`(slot << 1) | field` with slot 0..3. The nibble order is probably the same as `0x052c`:
+
+```c
+/* PSP-1000 candidate, to be probed: q = 0..3, list = 0 (L0) / 1 (L1) */
+reg0440 |= ((slot << 1) | field) << (8 * q + 4 * list);
+```
+
+This is **[inferred]**. The value is produced by the hardware MV predictor, not by Sony
+code, so static analysis cannot prove the nibble order. Section 7 lists a 3-case probe
+that settles it.
+
+## 5. Weighted prediction: register format (both drivers)
+
+PR #68 falls back to software for explicit weights that are not unit, and for implicit
+weights other than 32/32. Sony's driver shows how to hand both to the hardware.
+
+### 5.1 Mode register `0x043f` **[static]**
+
+| Value | When Sony writes it |
+| --- | --- |
+| `3` | default, unweighted and implicit bi-prediction (`0x8836d08c`) |
+| `7` | explicit weighting: P slice with `weighted_pred_flag = 1`, or B slice with `weighted_bipred_idc = 1` (`0x8836d394`, `meimg 0x8833eab0`) |
+
+### 5.2 Weight words (`0x04qa`, `0x04qb`, `0x04qc`) **[static]**
+
+The `pred_weight_table` entry parser (`me_t2img 0x88368e24`) stores:
+
+```text
+luma entry   (per ref, per list) = (luma_offset  & 0xff) << 8 | (luma_weight  & 0xff)
+chroma entry (per ref, per list) = (Cr_offset & 0xff) << 24 | (Cr_weight & 0xff) << 16
+                                 | (Cb_offset & 0xff) << 8  | (Cb_weight & 0xff)
+absent flag -> luma weight = 1 << luma_log2_weight_denom, offset 0
+               chroma      = (1 << chroma_log2_weight_denom) * 0x00010001
+               (denominator 7 is stored as 0x7f instead of 128)
+```
+
+Per quadrant q, with `r0`/`r1` the quadrant's L0/L1 reference indices:
+
+```text
+0x04qa = (luma_L1[r1] << 16) | luma_L0[r0]
+0x04qb = chroma_L0[r0]
+0x04qc = chroma_L1[r1]
+0x043f = 7
+```
+
+This matches the Slim block at `0x8836d394` and the PSP-1000 block at `0x8833eab0`.
+For single-list quadrants Sony still loads both tables.
+
+**Implicit bi-prediction** (`weighted_bipred_idc = 2`, B slice; table built at
+`me_t2img 0x8836b9e4`) **[static]**:
+
+```text
+tb, td clipped to [-128, 127]               (Allegrex max/min at 0x8836ba00/10)
+tx = (16384 + |td|/2) / td ; DSF = (tb*tx + 32) >> 6
+if DSF>>2 is outside [-64, 128], or the reference is long-term: word = 0x2020
+else w1 = DSF >> 2, w0 = 64 - w1, word = (w1 << 8) | w0
+0x04qa = 0x04qb = 0x04qc = word   (0x043f stays 3)
+```
+
+So in mode 3 the low 16 bits are `(w1 << 8) | w0`. The default `0x0101` is the
+"weight 1 / 1" case, and writing `0x0000` zeroes the prediction, as observed on
+hardware.
+
+For FFmpeg, `implicit_weight[ref0][ref1][field]` is `w0`, so
+`word = ((64 - w0) << 8) | w0`.
+
+### 5.3 Slice register `0x0401` (`me_t2img 0x88369064..0x88369140`) **[static]**
+
+| Bits | Source |
+| --- | --- |
+| 0 | slice-header byte `+0x0c` (unidentified flag) |
+| 1 | slice-header byte `+0x0d` (unidentified flag) |
+| 2–3 | decoder byte `ctx+0x92` |
+| 4–7 | `luma_log2_weight_denom` (slice `+0x36`) |
+| 8–11 | `chroma_log2_weight_denom` (slice `+0x37`) |
+| 16–20 | `chroma_qp_index_offset & 0x1f` (PPS `+0x0b`) |
+| 24 | implicit bi-prediction; when set, bits 4–11 are forced to `0x55` (denominator 5 = log2 64) |
+
+The PPS field offsets were confirmed against the PPS parser at `0x88367bcc`. Its call
+sequence matches the H.264 syntax exactly (+7 `weighted_pred_flag`,
++8 `weighted_bipred_idc`, +0xb `chroma_qp_index_offset`).
+
+Corrections to the current notes and code:
+
+- The traced `0x0401 = 0x001e0000` at 480×272 is `chroma_qp_index_offset = -2`
+  (x264's default), not `mb_width << 16`. The match with 30 MBs was a coincidence.
+- `me_avc_mc.c` writes `0x0401 = mb_width << 16`. For 640 px (40 MBs) that sets
+  `chroma_qp_index_offset = 8` plus bit 21. Neither should affect MC-only operation
+  (deblocking off, no hardware residual). Write 0 for pure MC, or the real offset if
+  hardware deblocking is ever tried. Enabling hardware weights needs the denominator
+  and implicit fields from the table above. **[needs HW]**
+
+## 6. Migrating PR #68's hardware MC to PSP-1000
+
+The parts that stay as they are: the clock/power recipe, the MB loop, MV registers,
+`0x0431` partition modes, the `0x0441` directions, `0x0402 = 1`, the `0x04ff` kick and
+the `0x0002` completion poll (identical sites, section 3). The changes:
+
+1. **Detect the driver family** the same way Sony does: SC side,
+   `sceSysregGetTachyonVersion() > 0x004FFFFF` → Slim path, otherwise PSP-1000 path.
+   Pass the result to the ME worker in the job/ring. Don't key it on `BILI_EXTENDED_FEATURES` or
+   the model string.
+2. **DPB programming (PSP-1000)**. Replace the `0x0403..0x0406` base/step writes with
+   per-frame explicit addresses:
+
+   ```c
+   for (int k = 0; k < 4; ++k) {          /* hardware ref slot k */
+       AVC_WR(0x0403 + 2 * k, y16(ref[k]));      /* luma, frame/top     */
+       AVC_WR(0x0404 + 2 * k, c16(ref[k]));      /* chroma, frame/top   */
+       AVC_WR(0x040b + 2 * k, y16_bot(ref[k]));  /* progressive: Sony's value TBD */
+       AVC_WR(0x040c + 2 * k, c16_bot(ref[k]));
+   }
+   ```
+
+   `AVC_WR` takes a constant register number in the real code (it is an instruction
+   immediate), so unroll this loop. Keep the output picture in `0x0417..0x041a`.
+3. **At most 4 references per picture**: the union of L0 and L1 references a frame
+   uses must map to hardware slots 0..3. Upload slots go anywhere in EDRAM because there
+   is no stride constraint. Remove the 32 KB/16 KB step alignment on this path. Frames
+   that need more than 4 distinct references fall back to software per MB, as they do
+   now for uncovered cases.
+4. **Reference selection**: write only `0x0440`, nibble-packed (section 4.3), once
+   the probe below confirms the order. Do not write `0x0450` per MB on PSP-1000.
+5. **`0x0112 = 0`** at init on PSP-1000, so bank 1 = `+0x80000` (section 4.2).
+6. **EDRAM budget**: the PSP-1000 driver limits itself to 1 MB in mode 0 (two 512 KB
+   banks). That is the same window PR #68 already uses (`0x002000..0x07f800` per
+   bank), so the 480×272 5-slot and 640×360 3-luma-slot layouts should fit unchanged.
+   Check the 12 MiB memory profile separately.
+7. **Optional, both models**: send explicit and implicit weights to the hardware
+   (section 5) instead of falling back. This mainly matters for x264 B-frames with
+   `weightb=1`, which Bilibili encodes use heavily.
+
+## 7. Hardware checks still needed (PSPLink, one experiment per boot)
+
+Use `tools/avc-mc-probe` (PR #66) on a PSP-1000. Follow `docs/debug.md` and AGENTS.md:
+`thlist` baseline, clean START exit, and a manual reboot after any ME failure.
+
+| # | Probe | Pass criterion |
+| --- | --- | --- |
+| 1 | Clock recipe + `avc_rd(0x0002)`/`0x0400` on PSP-1000 | Bank `0x04xx` reports ready, as on PSP-3000 |
+| 2 | 16×16 MB, `MV = (+1, 0)`, ref in slot 0 via `0x0403`/`0x0404` only | Same output as PSP-3000 `v1` |
+| 3 | Two distinct refs at arbitrary non-strided addresses in slots 0 and 2; `0x0440 = 0x00000004` (slot 2, Q0.L0 nibble) | Output comes from the slot-2 picture |
+| 4 | 8×8 partition (`0x0431 = 0x0030`), four refs in slots 0..3, `0x0440 = 0x06040200` (Q*n*.L0 = slot *n* under the nibble hypothesis) | Each quadrant comes from its own slot; if not, the observed mapping gives the real nibble order |
+| 5 | Explicit weight: `0x043f = 7`, `0x044a = 0x00000002` (L0 weight 2, offset 0), `0x0401` luma denominator 1 | Luma equals the reference (2 / 2^1) |
+| 6 | Implicit: `0x0401` bit 24 and bits 4–11 = `0x55`, `0x044a..0x044c = 0x3010` (w1 = 48, w0 = 16) | Bi-prediction equals `(16*p0 + 48*p1 + 32) >> 6` |
+
+Probes 5–6 can run first on PSP-3000, where the rest of the path is already known to
+work.
+
+## 8. Open questions
+
+- What the bottom-field registers `0x040b..0x0412` should hold for progressive
+  pictures on PSP-1000. Sony fills them from the picture objects; check whether `Y_bot`
+  equals `Y_top` plus one line or is ignored in frame mode.
+- The meaning of `0x0401` bits 0–1 (slice-header bytes `+0x0c`/`+0x0d`) and 2–3, and of
+  `0x0434`. They are irrelevant to MC-only use.
+- `me_sdimg` (mode 1) and `me_blimg` (mode 4) roles on old Tachyon boards. The
+  `utility.prx` module IDs `0x3fe`/`0x3ff` were not resolved to module names.
+- Whether the PSP-1000 ASIC itself lacks Slim's base/step DPB mode, or only Sony's old
+  driver avoids it. If a probe finds Slim's mode works on PSP-1000, step 2 of section 6
+  becomes unnecessary.
