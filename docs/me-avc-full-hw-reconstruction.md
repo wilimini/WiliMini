@@ -139,8 +139,15 @@ original QP 22–34, or 16–40 with `--hard`:
   fixes it.
 - **Level range.** Main Profile limits `level_prefix` to 15, so a CAVLC level is at most
   about 2063–2528 in size, depending on `suffixLength`. Realistic blocks stay far
-  below that (≤ 309). The `--hard` set exceeds it at QP 0–1. For such blocks, the
-  transcoder uses the lowest QP whose levels fit, or accepts an off-by-one pixel.
+  below that (≤ 309). The `--hard` set exceeds it at every QP tested, 0–3: its largest
+  level is 4572 at QP 0 and still 3267 at QP 3. Levels only halve for every +6 in QP,
+  and exactness already drops at QP 3. So raising the QP is not a general fix. For a
+  block whose levels do not fit, there are two choices:
+  - exact (inter MBs, deblocking off): send the MB with its prediction only (CBP 0),
+    and add its residual in software after the frame. This is the same repair step as
+    for Intra 8×8 (4.4);
+  - approximate: re-express it at a QP where the levels fit, and accept a pixel error
+    that carries into the following frames until the next IDR.
 - **These are synthetic blocks.** The next step is to run the same check on the real
   clip's 43,943 8×8 MBs (section 6).
 
