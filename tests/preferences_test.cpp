@@ -188,7 +188,7 @@ int main(int argc, char** argv) {
     } else {
         value.playbackBufferFrames = 2;
         assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, -1) &&
-               value.playbackBufferFrames == 8);
+               value.playbackBufferFrames == 16);
         assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1) &&
                value.playbackBufferFrames == 2);
     }
