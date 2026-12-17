@@ -76,7 +76,7 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
         case SettingItem::ShowCovers: preferences.showCovers = !preferences.showCovers; return true;
         case SettingItem::SlowRepeat: preferences.slowRepeat = !preferences.slowRepeat; return true;
         case SettingItem::PlaybackBufferFrames: {
-            static constexpr int kBuffers[] = {2, 4, 8};
+            static constexpr int kBuffers[] = {2, 4, 8, 16};
             preferences.playbackBufferFrames =
                 cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
             return true;
@@ -201,7 +201,7 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         if (!validLogChannels(loaded.logChannels)) return false;
         if (loaded.bodySize != 14 && loaded.bodySize != 16) return false;
         if (loaded.playbackBufferFrames != 2 && loaded.playbackBufferFrames != 4 &&
-            loaded.playbackBufferFrames != 8) return false;
+            loaded.playbackBufferFrames != 8 && loaded.playbackBufferFrames != 16) return false;
         preferences = loaded;
         return true;
     } catch (...) {
@@ -212,7 +212,7 @@ bool loadPreferences(const char* path, Preferences& preferences) {
 bool savePreferences(const char* path, const Preferences& preferences) {
     if (preferences.bodySize != 14 && preferences.bodySize != 16) return false;
     if (preferences.playbackBufferFrames != 2 && preferences.playbackBufferFrames != 4 &&
-        preferences.playbackBufferFrames != 8) return false;
+        preferences.playbackBufferFrames != 8 && preferences.playbackBufferFrames != 16) return false;
     if (preferences.locale != Locale::ZhHans && preferences.locale != Locale::EnUs) return false;
     if (!validLogChannels(preferences.logChannels)) return false;
     const std::string text = nlohmann::json({{"version", 1},

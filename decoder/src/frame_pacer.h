@@ -9,7 +9,7 @@
 #ifndef PSP_FRAME_PACER_H
 #define PSP_FRAME_PACER_H
 #include <wili_log.h>
-#define PACER_MAX_SLOTS 8
+#define PACER_MAX_SLOTS 16
 static unsigned pacer_slots = PACER_MAX_SLOTS;
 static int64_t audio_clock_us(void);
 static int audio_playback_failed(void);

@@ -960,7 +960,8 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     if (result) *result = (PspVideoResult){.error = -1, .error_stage = PSP_VIDEO_STAGE_SETUP};
     if (!options || !options->log_root || (!options->source && !options->path) ||
         (options->buffer_frames != 0 && options->buffer_frames != 2 &&
-         options->buffer_frames != 4 && options->buffer_frames != 8) ||
+         options->buffer_frames != 4 && options->buffer_frames != 8 &&
+         options->buffer_frames != 16) ||
         /* Native playback presents every frame through the GE presenter. */
         (options->backend == PSP_VIDEO_BACKEND_NATIVE_ME &&
          (!options->presenter || !options->presenter->present)) ||
