@@ -972,6 +972,8 @@ static void mefp_free_slots(void)
     }
 }
 
+static void mefp_aac_start_locked(void);
+
 int mefp_start(void)
 {
     const int backend = meLabBackend();
@@ -1077,6 +1079,7 @@ int mefp_start(void)
     avpriv_psp_mefp_slice_begin = mefp_hook_slice_begin;
     avpriv_psp_mefp_capture_mb  = mefp_hook_capture_mb;
     avpriv_psp_mefp_frame_end   = mefp_hook_frame_end;
+    mefp_aac_start_locked();
     return 0;
 
 oom:
@@ -1089,8 +1092,91 @@ fail:
     return ret;
 }
 
+static uint8_t  *mefp_aac_in_buf;
+static int16_t  *mefp_aac_pcm_out;
+static unsigned  mefp_aac_req_seq;
+static int       mefp_aac_ctx_flushed;
+static volatile int mefp_aac_enabled;
+static volatile int mefp_aac_in_flight;
+
+static void mefp_aac_start_locked(void)
+{
+    mefp_aac_req_seq = 0;
+    mefp_aac_ctx_flushed = 0;
+    mefp_aac_in_flight = 0;
+    if (!mefp_aac_in_buf)
+        mefp_aac_in_buf = memalign(64, MEFP_AAC_MAX_PACKET);
+    if (!mefp_aac_pcm_out)
+        mefp_aac_pcm_out = memalign(64, MEFP_AAC_MAX_SAMPLES * 2 * sizeof(int16_t));
+    mefp_aac_enabled = (mefp_aac_in_buf && mefp_aac_pcm_out) ? 1 : 0;
+}
+
+void mefp_aac_disable(void)
+{
+    mefp_aac_enabled = 0;
+    __asm__ volatile("" ::: "memory");
+    unsigned t0 = sceKernelGetSystemTimeLow();
+    while (mefp_aac_in_flight && (sceKernelGetSystemTimeLow() - t0) < 200000u)
+        sceKernelDelayThread(500);
+    if (mefp_aac_ctx_flushed)
+        sceKernelDcacheWritebackInvalidateAll();
+}
+
+int mefp_aac_decode(struct AVCodecContext *avctx, const uint8_t *buf,
+                    int size, int16_t *pcm_out)
+{
+    if (!mefp_aac_enabled || !mefp_running || !avctx || !buf || !pcm_out ||
+        size <= 0 || size > MEFP_AAC_MAX_PACKET)
+        return 0;
+    mefp_aac_in_flight = 1;
+    __asm__ volatile("" ::: "memory");
+    if (!mefp_aac_enabled || !mefp_running) {
+        mefp_aac_in_flight = 0;
+        return 0;
+    }
+
+    if (!mefp_aac_ctx_flushed) {
+        sceKernelDcacheWritebackAll();
+        mefp_aac_ctx_flushed = 1;
+    }
+    memcpy(mefp_aac_in_buf, buf, (size_t)size);
+    sceKernelDcacheWritebackRange(mefp_aac_in_buf, (unsigned)((size + 63) & ~63));
+
+    volatile MefpRing *c = mefp_sc_ctrl();
+    c->aac_avctx   = avctx;
+    c->aac_in_buf  = mefp_aac_in_buf;
+    c->aac_pcm_out = mefp_aac_pcm_out;
+    c->aac_in_size = size;
+    __asm__ volatile("sync" ::: "memory");
+    unsigned seq = ++mefp_aac_req_seq;
+    c->aac_req = seq;
+    __asm__ volatile("sync" ::: "memory");
+
+    unsigned t0 = sceKernelGetSystemTimeLow();
+    while (c->aac_done != seq) {
+        if ((sceKernelGetSystemTimeLow() - t0) > MEFP_WAIT_TIMEOUT) {
+            mefp_aac_enabled = 0;
+            mefp_aac_in_flight = 0;
+            return -99;
+        }
+        sceKernelDelayThread(500);
+    }
+
+    int rc = c->aac_ret;
+    if (rc > 0 && rc <= MEFP_AAC_MAX_SAMPLES) {
+        unsigned bytes = (unsigned)rc * 2u * sizeof(int16_t);
+        sceKernelDcacheInvalidateRange(mefp_aac_pcm_out, (bytes + 63u) & ~63u);
+        memcpy(pcm_out, mefp_aac_pcm_out, bytes);
+    } else if (rc < 0) {
+        sceKernelDcacheWritebackInvalidateAll();
+    }
+    mefp_aac_in_flight = 0;
+    return rc;
+}
+
 int mefp_stop(void)
 {
+    mefp_aac_disable();
     avpriv_psp_mefp_slice_begin = NULL;
     avpriv_psp_mefp_capture_mb  = NULL;
     avpriv_psp_mefp_frame_end   = NULL;
@@ -1107,6 +1193,10 @@ int mefp_stop(void)
     if (ret < 0) return ret;
 
     mefp_running = 0;
+    free(mefp_aac_in_buf);
+    free(mefp_aac_pcm_out);
+    mefp_aac_in_buf = NULL;
+    mefp_aac_pcm_out = NULL;
     free(mefp_scratch);
     mefp_scratch = NULL;
     mefp_free_slots();

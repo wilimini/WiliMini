@@ -1022,6 +1022,23 @@ void mefp_dsp_init(MefpDsp *dsp)
 
 static MeAvcMcState g_avc_mc __attribute__((aligned(64)));
 
+extern int ff_psp_aac_me_decode(struct AVCodecContext *avctx, const uint8_t *buf,
+                                int buf_size, int16_t *pcm_out);
+
+/* Enable ME hardware FPU (CP0 Status CU1 bit 29) and clear FCSR. */
+static inline void me_enable_fpu(void)
+{
+    uint32_t st;
+    __asm__ volatile(
+        "mfc0 %0, $12\n\t"
+        "lui  $t0, 0x2000\n\t"
+        "or   %0, %0, $t0\n\t"
+        "mtc0 %0, $12\n\t"
+        "nop; nop; nop\n\t"
+        "ctc1 $zero, $31\n\t"
+        : "=&r"(st) :: "t0");
+}
+
 /* Persistent ME worker. One MeJob starts it; it then consumes the command
  * ring until SC sets `stop` and every requested command has completed. */
 int __attribute__((noinline)) mefp_me_worker(int index, void *param)
@@ -1036,6 +1053,8 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         return 0;
     }
 
+    me_enable_fpu();
+
     volatile MefpRing *q = (volatile MefpRing *)((uintptr_t)j->output | 0xA0000000u);
     const MefpDsp *dsp = (const MefpDsp *)((uintptr_t)&mefp_dsp | 0x80000000u);
     MeAvcMcState *avc_mc = (MeAvcMcState *)((uintptr_t)&g_avc_mc | 0x80000000u);
@@ -1045,11 +1064,24 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
     if (use_hw_mc)
         me_avc_mc_init(avc_mc);
 
-    unsigned done = 0;
+    unsigned done = 0, aac_done = 0;
     q->ready = 1;
     __asm__ volatile("sync" ::: "memory");
 
-    while (!q->stop || done != q->requested) {
+    while (!q->stop || done != q->requested || aac_done != q->aac_req) {
+        if (aac_done != q->aac_req) {
+            struct AVCodecContext *actx = (struct AVCodecContext *)q->aac_avctx;
+            const uint8_t *in_buf =
+                (const uint8_t *)((uintptr_t)q->aac_in_buf | 0x80000000u);
+            int16_t *pcm_out =
+                (int16_t *)((uintptr_t)q->aac_pcm_out | 0x80000000u);
+            int rc = ff_psp_aac_me_decode(actx, in_buf, q->aac_in_size, pcm_out);
+            meCoreDcacheWritebackInvalidateAll();
+            __asm__ volatile("sync" ::: "memory");
+            q->aac_ret = rc;
+            q->aac_done = ++aac_done;
+            continue;
+        }
         if (done == q->requested) {
             __asm__ volatile(
                 "nop; nop; nop; nop; nop; nop; nop; nop;"

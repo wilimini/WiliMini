@@ -902,6 +902,9 @@ done:
         stats->measured_us = pacer_last_us - pacer_warmup_us;
     if (ret >= 0) video_stage = PSP_VIDEO_STAGE_CLEANUP;
     {
+#if PSP_ME_PIPELINE
+        mefp_aac_disable();
+#endif
         int shutdown = video_output_shutdown();
         playback_diagnostic("video_output_shutdown_end", shutdown);
         if (shutdown < 0) {
