@@ -4,10 +4,29 @@
 #include <cstdint>
 
 namespace pspapp {
+enum class SearchType { Video = 0, Bangumi = 1, Cinema = 2 };
+
+inline const char *searchTypeParam(SearchType type) {
+    switch (type) {
+    case SearchType::Bangumi: return "media_bangumi";
+    case SearchType::Cinema: return "media_ft";
+    default: return "video";
+    }
+}
+
+inline const char *searchTypeLabel(SearchType type) {
+    switch (type) {
+    case SearchType::Bangumi: return "番剧";
+    case SearchType::Cinema: return "影视";
+    default: return "视频";
+    }
+}
+
 struct SearchRequest {
     std::string keyword;
     unsigned page = 1;
     uint64_t generation = 0;
+    SearchType type = SearchType::Video;
 };
 struct SearchPage {
     SearchRequest request;

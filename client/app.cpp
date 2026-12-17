@@ -202,11 +202,32 @@ VideoCard fromHots(const bilibili::HotsAllVideoResult& item) {
 
 VideoCard fromSearch(const bilibili::VideoItemSearchResult& item) {
     VideoCard card;
+    card.title = cleanTitle(item.title);
+    card.picture = normalizePicture(item.cover, true);
+    if (item.season_id != 0) {
+        card.seasonId = item.season_id;
+        card.bvid = "ss" + std::to_string(item.season_id);
+        std::string meta;
+        auto addPart = [&](const std::string& part) {
+            if (part.empty()) return;
+            if (!meta.empty()) meta += " · ";
+            meta += part;
+        };
+        addPart(item.season_type_name);
+        addPart(item.index_show);
+        if (item.media_score.score > 0.0f) {
+            char scoreBuf[24];
+            std::snprintf(scoreBuf, sizeof(scoreBuf), "%.1f分", item.media_score.score);
+            addPart(scoreBuf);
+        }
+        if (meta.empty()) addPart(item.areas);
+        if (meta.empty()) addPart(item.styles);
+        card.author = std::move(meta);
+        return card;
+    }
     card.bvid = item.bvid;
     card.aid = item.aid;
-    card.title = cleanTitle(item.title);
     card.author = item.subtitle;
-    card.picture = normalizePicture(item.cover, true);
     card.duration = parseDurationText(item.rightBottomBadge);
     card.views = item.play;
     return card;
@@ -589,6 +610,10 @@ void App::shoulder(int direction) {
         musicKey(direction > 0 ? MusicKey::Next : MusicKey::Previous);
         return;
     }
+    if (screen() == Screen::Home && root().tab == Tab::Search && root().searchView == SearchView::Results) {
+        switchSearchType(direction);
+        return;
+    }
     if (atTabRoot()) switchTab(direction);
     else if (screen() == Screen::Browse) {
         if (busy()) return;
@@ -844,7 +869,9 @@ void App::activate() {
     }
     const auto& list = activeCards();
     if (root().selection < list.size()) {
-        startDetail(list[root().selection]);
+        const auto& card = list[root().selection];
+        if (card.seasonId != 0) openBrowse({BrowseKind::Season, std::to_string(card.seasonId), card.title});
+        else startDetail(card);
     } else if (root().tab == Tab::Search) {
         status_ = "按 " + std::string(preferences_.confirmButton()) + " 打开系统键盘输入关键词";
     }
@@ -1090,6 +1117,22 @@ void App::search(const std::string& keyword) {
     startSearch();
 }
 
+void App::switchSearchType(int direction) {
+    if (busy() || root().tab != Tab::Search || root().searchView != SearchView::Results || root().query.empty())
+        return;
+    const int cur = static_cast<int>(root().searchType);
+    const int next = (cur + 3 + (direction > 0 ? 1 : -1)) % 3;
+    if (next == cur) return;
+    root().searchType = static_cast<SearchType>(next);
+    search_.clear();
+    searchWindow_.clear();
+    ++searchGeneration_;
+    root().selection = 0;
+    searchPage_ = 1;
+    coverDirty_ = true;
+    startSearch();
+}
+
 bool App::searchInputSelected() const {
     return root().tab == Tab::Search && screen() == Screen::Home && navigation_.current().focus == FocusArea::Content &&
            root().searchView == SearchView::Landing && root().selection == 0;
@@ -1329,6 +1372,7 @@ void App::startSearch() {
     jobSearchGeneration_ = searchGeneration_;
     jobPage_ = searchPage_;
     jobQuery_ = root().query;
+    jobSearchType_ = root().searchType;
     jobDirection_ = jobPage_ <= 1 ? PageDirection::Replace : PageDirection::Forward;
     startJob(Job::Search);
 }
@@ -1353,6 +1397,7 @@ bool App::startPrefetchIfWanted() {
             job = Job::Search;
             pfPage_ = searchPage_;
             pfQuery_ = root().query;
+            pfSearchType_ = root().searchType;
             pfGeneration_ = searchGeneration_;
         } else if (tab == Tab::Hots) {
             job = Job::Hots;
@@ -1501,6 +1546,7 @@ void App::updateCoverQueue() {
     if (!coverDirty_ && coverScreen_ == screen() && coverTab_ == root().tab &&
         coverPage_ == first && coverDepth_ == navigation_.size() &&
         coverSearchView_ == root().searchView &&
+        coverSearchType_ == root().searchType &&
         coverEnabled_ == preferences_.showCovers) return;
     coverDirty_ = false;
     coverScreen_ = screen();
@@ -1508,6 +1554,7 @@ void App::updateCoverQueue() {
     coverPage_ = first;
     coverDepth_ = navigation_.size();
     coverSearchView_ = root().searchView;
+    coverSearchType_ = root().searchType;
     coverEnabled_ = preferences_.showCovers;
     coverQueue_.clear();
     if (coverActive_) {
@@ -2124,8 +2171,9 @@ void App::commitJob(bool isPrefetch, bool promoted) {
         }
         commitHomeFeed(search_, searchWindow_, searchPage_, searchHasMore_, isPrefetch, promoted);
 
-        status_ = search_.empty() ? "没有找到相关视频" :
-                  "搜索：" + root().query + " · 已载入 " + std::to_string(search_.size()) + " 条" +
+        const std::string kindLabel = searchTypeLabel(root().searchType);
+        status_ = search_.empty() ? "没有找到相关" + kindLabel :
+                  "搜索" + kindLabel + "：" + root().query + " · 已载入 " + std::to_string(search_.size()) + " 条" +
                       (searchHasMore_ ? " · " BTN_DOWN " 继续" : "");
     } else if (job_ == Job::Detail) {
         detailState().detail = std::move(stagedDetail_);
@@ -2409,9 +2457,10 @@ void App::runJob() {
     } else if (job_ == Job::Search) {
         const int page = prefetch_ ? pfPage_ : jobPage_;
         const std::string query = prefetch_ ? pfQuery_ : jobQuery_;
+        const SearchType type = prefetch_ ? pfSearchType_ : jobSearchType_;
         const uint64_t generation = prefetch_ ? pfGeneration_ : jobSearchGeneration_;
         auto result = searchService_.search(
-            {query, static_cast<unsigned>(page), generation});
+            {query, static_cast<unsigned>(page), generation, type});
         if (!result) {
             jobTypedError_ = result.error;
             jobResult_ = -1;
