@@ -339,7 +339,7 @@ foreach(client_target wili_mini wili_mini_1000)
     if(client_target STREQUAL "wili_mini_1000")
         target_compile_definitions(${client_target} PRIVATE
             BILI_CLIENT_HEAP_KB=13312
-            BILI_DEFAULT_BUFFER_FRAMES=2
+            BILI_DEFAULT_BUFFER_FRAMES=4
             BILI_EXTENDED_FEATURES=0)
     else()
         target_compile_definitions(${client_target} PRIVATE

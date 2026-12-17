@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
             }
             ui_render(app);
             ui_prepare_playback();
-            if (pspapp::defaultPlaybackBufferFrames() == 2) {
+            if (pspapp::defaultPlaybackBufferFrames() <= 4) {
                 logMemory("before_http_trim");
                 network_trim_idle_http();
             }

@@ -60,7 +60,6 @@ T cycleOption(const T (&options)[N], T current, int direction) {
 } // namespace
 
 bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction) {
-    if (defaultPlaybackBufferFrames() == 2 && item == SettingItem::PlaybackBufferFrames) return false;
     switch (item) {
         case SettingItem::DarkTheme: preferences.darkTheme = !preferences.darkTheme; return true;
         case SettingItem::HomeStyle: {
@@ -76,9 +75,15 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
         case SettingItem::ShowCovers: preferences.showCovers = !preferences.showCovers; return true;
         case SettingItem::SlowRepeat: preferences.slowRepeat = !preferences.slowRepeat; return true;
         case SettingItem::PlaybackBufferFrames: {
-            static constexpr int kBuffers[] = {2, 4, 8, 16};
-            preferences.playbackBufferFrames =
-                cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
+            if (defaultPlaybackBufferFrames() <= 4) {
+                static constexpr int kSlimBuffers[] = {2, 4};
+                preferences.playbackBufferFrames =
+                    cycleOption(kSlimBuffers, preferences.playbackBufferFrames, direction);
+            } else {
+                static constexpr int kBuffers[] = {2, 4, 8, 16};
+                preferences.playbackBufferFrames =
+                    cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
+            }
             return true;
         }
         case SettingItem::MeBackend:
@@ -202,6 +207,8 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         if (loaded.bodySize != 14 && loaded.bodySize != 16) return false;
         if (loaded.playbackBufferFrames != 2 && loaded.playbackBufferFrames != 4 &&
             loaded.playbackBufferFrames != 8 && loaded.playbackBufferFrames != 16) return false;
+        if (defaultPlaybackBufferFrames() <= 4 && loaded.playbackBufferFrames > 4)
+            loaded.playbackBufferFrames = 4;
         preferences = loaded;
         return true;
     } catch (...) {

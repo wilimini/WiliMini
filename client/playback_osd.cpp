@@ -239,7 +239,7 @@ void PlaybackOsd::loadOverlays() {
         bool enabled, pending = false;
         void release() { if (pending) network_trim_idle_http(); pending = false; }
         ~IdleHttp() { release(); }
-    } idleHttp{!overlayTransport_ && defaultPlaybackBufferFrames() == 2};
+    } idleHttp{!overlayTransport_ && defaultPlaybackBufferFrames() <= 4};
     HttpClient::Transport deviceTransport = [this, &idleHttp](const std::string& url, ErrorOperation op) {
         BiliHttpResponse response{};
         HttpResponse out;
