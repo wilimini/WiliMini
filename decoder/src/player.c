@@ -807,16 +807,15 @@ decode_again:
             ++audio.adaptive_packets;
         }
         /* A different stream can contain reference B pictures. Discarding all
-         * B pictures to catch up corrupts their descendants. First shed only
-         * non-reference frames (AVDISCARD_NONREF never breaks B-pyramid refs)
-         * when slightly behind; fall back to keyframe catch-up only if severely
-         * behind (>400 ms wall time). */
+         * B pictures to catch up corrupts their descendants. Fall back to
+         * keyframe catch-up only if severely behind (>800 ms wall time), so
+         * transient bitrate spikes can recover smoothly without skipping. */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
-            if (!catchup_to_key && behind_wall_us > 400000) {
+            if (!catchup_to_key && behind_wall_us > 1200000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }
@@ -850,6 +849,7 @@ decode_again:
         if (ret < 0) { ++stats->errors; goto done; }
         ret = receive_frames(codec, frame, stats, full,
                              &output_count, &measure_start);
+        sceKernelRotateThreadReadyQueue(0);
         if (playback_seeking) continue;
         if (ret == 1) { ret = 0; goto done; }
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;

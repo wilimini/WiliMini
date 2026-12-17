@@ -822,7 +822,8 @@ static void me_apply_chroma_residual(uint8_t *dest_cb, uint8_t *dest_cr,
     for (int k = 0; k < 4; ++k) {
         unsigned code = (mask >> (2 * k)) & 3u;
         if (code == 1u) {
-            mefp_idct4_dc_add(dest_cb + bo[16 + k], *cp++, uvlinesize);
+            mefp_idct4_dc_add(dest_cb + bo[16 + k], cp[0], uvlinesize);
+            cp += 2;
         } else if (code == 2u) {
             mefp_idct4_add(dest_cb + bo[16 + k], cp, uvlinesize);
             cp += 16;
@@ -831,7 +832,8 @@ static void me_apply_chroma_residual(uint8_t *dest_cb, uint8_t *dest_cr,
     for (int k = 0; k < 4; ++k) {
         unsigned code = (mask >> (8 + 2 * k)) & 3u;
         if (code == 1u) {
-            mefp_idct4_dc_add(dest_cr + bo[32 + k], *cp++, uvlinesize);
+            mefp_idct4_dc_add(dest_cr + bo[32 + k], cp[0], uvlinesize);
+            cp += 2;
         } else if (code == 2u) {
             mefp_idct4_add(dest_cr + bo[32 + k], cp, uvlinesize);
             cp += 16;
@@ -883,7 +885,8 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                     for (int k = 0; k < 4; ++k) {
                         unsigned code = (mb->luma_res_mask >> (2 * k)) & 3u;
                         if (code == 1u) {
-                            mefp_idct8_dc_add(dest_y + bo[k * 4], *cp++, linesize);
+                            mefp_idct8_dc_add(dest_y + bo[k * 4], cp[0], linesize);
+                            cp += 2;
                         } else if (code == 2u) {
                             mefp_idct8_add(dest_y + bo[k * 4], cp, linesize);
                             cp += 64;
@@ -893,7 +896,8 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                     for (int i = 0; i < 16; ++i) {
                         unsigned code = (mb->luma_res_mask >> (2 * i)) & 3u;
                         if (code == 1u) {
-                            mefp_idct4_dc_add(dest_y + bo[i], *cp++, linesize);
+                            mefp_idct4_dc_add(dest_y + bo[i], cp[0], linesize);
+                            cp += 2;
                         } else if (code == 2u) {
                             mefp_idct4_add(dest_y + bo[i], cp, linesize);
                             cp += 16;
@@ -913,7 +917,8 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                 for (int i = 0; i < 16; ++i) {
                     unsigned code = (mb->luma_res_mask >> (2 * i)) & 3u;
                     if (code == 1u) {
-                        mefp_idct4_dc_add(dest_y + bo[i], *cp++, linesize);
+                        mefp_idct4_dc_add(dest_y + bo[i], cp[0], linesize);
+                        cp += 2;
                     } else if (code == 2u) {
                         mefp_idct4_add(dest_y + bo[i], cp, linesize);
                         cp += 16;
@@ -936,7 +941,8 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                 p8l(ptr, (mb->tl_avail << i) & 0x8000, (mb->tr_avail << i) & 0x4000, linesize);
                 unsigned code = (mb->luma_res_mask >> (2 * k)) & 3u;
                 if (code == 1u) {
-                    mefp_idct8_dc_add(ptr, *cp++, linesize);
+                    mefp_idct8_dc_add(ptr, cp[0], linesize);
+                    cp += 2;
                 } else if (code == 2u) {
                     mefp_idct8_add(ptr, cp, linesize);
                     cp += 64;
@@ -967,7 +973,8 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                 p4(ptr, topright, linesize);
                 unsigned code = (mb->luma_res_mask >> (2 * i)) & 3u;
                 if (code == 1u) {
-                    mefp_idct4_dc_add(ptr, *cp++, linesize);
+                    mefp_idct4_dc_add(ptr, cp[0], linesize);
+                    cp += 2;
                 } else if (code == 2u) {
                     mefp_idct4_add(ptr, cp, linesize);
                     cp += 16;
@@ -1096,11 +1103,13 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         unsigned op = ucmd->op;
         MefpFrameSlot *slot_ptr = ucmd->slot;
         if (op == MEFP_OP_RECON) {
+            q->me_max_frame_ticks = 1001u;
             MefpFrameSlot *slot = (MefpFrameSlot *)((uintptr_t)slot_ptr | 0x80000000u);
             me_reconstruct_frame(dsp, slot, q, use_hw_mc ? avc_mc : NULL);
             /* Publish the reconstructed planes before `completed` advances:
              * the GE presenter and SC may read them right after. */
             meCoreDcacheWritebackInvalidateAll();
+            q->me_max_frame_ticks = 1002u;
         }
         __asm__ volatile("sync" ::: "memory");
         q->completed = ++done;

@@ -208,6 +208,7 @@ static int audio_decode_thread(SceSize size, void *arg)
 #if PSP_ME_PIPELINE
     static int16_t me_aac_pcm[1024 * 2] __attribute__((aligned(64)));
     int me_aac_ok = 1;
+    int me_aac_ready = 0;
     unsigned me_aac_frames = 0;
 #endif
     while (!audio.stop && !quit_requested) {
@@ -215,8 +216,11 @@ static int audio_decode_thread(SceSize size, void *arg)
         if (ret < 0) break;
         if (audio.packet->stream_index == audio.stream) {
 #if PSP_ME_PIPELINE
-            if (me_aac_ok && audio.first_pts_us != AV_NOPTS_VALUE &&
-                ff_psp_aac_me_ready(audio.codec)) {
+            if (me_aac_ok && audio.first_pts_us != AV_NOPTS_VALUE) {
+                if (!me_aac_ready)
+                    me_aac_ready = ff_psp_aac_me_ready(audio.codec);
+            }
+            if (me_aac_ok && me_aac_ready) {
                 int n = mefp_aac_decode(audio.codec, audio.packet->data,
                                         audio.packet->size, me_aac_pcm);
                 if (n > 0) {
