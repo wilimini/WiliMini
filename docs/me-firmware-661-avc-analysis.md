@@ -59,11 +59,17 @@ must be smaller than `0x64000` bytes.
 
 Consequences:
 
-- The split is by **Tachyon revision, not by model name**. Community hardware tables
-  (not checked here) give PSP-1000 boards Tachyon `0x00140000`/`0x00200000` and list
-  some early PSP-2000 boards at `0x00300000`/`0x00400000`. If those tables are right,
-  early PSP-2000 boards also run `meimg`, and the PSP-1000 notes below apply to them.
-  The repository docs currently describe the split as "PSP-1000 vs Slim".
+- The split is by **Tachyon revision, not by model name**. Community board
+  listings (PSPident data, quoted on the Exophase "getting to know your psp
+  motherboards" thread) put the last PSP-1000 board, TA-086, at Tachyon `0x00400000`
+  and the first PSP-2000 boards (TA-085, TA-088) at `0x00500000`. So the
+  `0x004FFFFF` cut is the PSP-1000 / PSP-2000 boundary, and "PSP-1000 vs Slim and
+  later" describes it. (An earlier version of this note wrongly placed early
+  PSP-2000 boards at `0x00300000`/`0x00400000`.)
+- The image names are not explained anywhere in the firmware. `bl` very likely means
+  Baseline: mode 4 is the Baseline/CAVLC mode, and `me_blimg` parses CAVLC in
+  software. `sd` is unresolved: no kernel module in 6.61 boots mode 1 directly
+  (`utility.prx` boots 2, 3 and 4), and `vshbridge.prx` only forwards a mode from VSH.
 - `me_sdimg` has the same AVC register profile as `meimg` (239 registers,
   108 reads, 358 writes). `me_blimg` keeps Banks `0x04xx`/`0x05xx` but only 9 Bank
   `0x03xx` registers.
