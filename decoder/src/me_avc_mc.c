@@ -38,9 +38,10 @@ static void avc_delay(unsigned n)
         __asm__ volatile("nop");
 }
 
-void me_avc_mc_init(MeAvcMcState *st)
+void me_avc_mc_init(MeAvcMcState *st, int legacy_dpb)
 {
     avc_zero(st, sizeof(*st));
+    st->legacy_dpb = legacy_dpb ? 1 : 0;
     st->old50   = ME_HW(0xbc100050);
     st->old54   = ME_HW(0xbc100054);
     st->old5c   = ME_HW(0xbc10005c);
@@ -306,9 +307,37 @@ static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
     return 1;
 }
 
+/* Write the per-MB reference selection. f0[k]/f1[k] are the L0/L1 values
+ * ((slot << 1) | field) of selection field k, in the order verified on
+ * PSP-3000: 0x0440 holds fields 0 and 1, 0x0450 fields 2 and 3, one byte each.
+ *
+ * PSP-1000 (meimg) writes only 0x0440 per MB, copied from MV-predictor output
+ * 0x0525, and its raw ref-idx word 0x052c packs field k at bit 8k (L0) and
+ * 8k + 4 (L1). The same nibble packing is assumed for 0x0440. This is an
+ * inference from static analysis and needs the PSP-1000 probe
+ * (docs/me-firmware-661-avc-analysis.md section 7, probes 3-4). */
+static inline void write_ref_sel(int legacy, const uint8_t f0[4], const uint8_t f1[4],
+                                 int write450)
+{
+    if (legacy) {
+        AVC_WR(0x0440, ((uint32_t)(f0[0] & 15u))       | ((uint32_t)(f1[0] & 15u) << 4) |
+                       ((uint32_t)(f0[1] & 15u) << 8)  | ((uint32_t)(f1[1] & 15u) << 12) |
+                       ((uint32_t)(f0[2] & 15u) << 16) | ((uint32_t)(f1[2] & 15u) << 20) |
+                       ((uint32_t)(f0[3] & 15u) << 24) | ((uint32_t)(f1[3] & 15u) << 28));
+        return;
+    }
+    AVC_WR(0x0440, ((uint32_t)f1[1] << 24) | ((uint32_t)f0[1] << 16) |
+                   ((uint32_t)f1[0] << 8)  |  (uint32_t)f0[0]);
+    if (write450)
+        AVC_WR(0x0450, ((uint32_t)f1[3] << 24) | ((uint32_t)f0[3] << 16) |
+                       ((uint32_t)f1[2] << 8)  |  (uint32_t)f0[2]);
+}
+
 /* Map all MefpMcParts of one Inter MB into Bank 0x04xx's verified 4x(8x8)
- * quad layout (L0, L1, and L0+L1 bi-prediction) and return 0x0431 mode. */
-static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
+ * quad layout (L0, L1, and L0+L1 bi-prediction) and return 0x0431 mode.
+ * `ref_map` holds hardware reference slots: EDRAM DPB slots on PSP-2000 and
+ * later, hardware slots 0..3 on PSP-1000 (`legacy`). */
+static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *parts,
                              const uint8_t ref_map[2][16])
 {
     /* Fast path 1: 16x16 (most common MB) — only Q0 registers are read by HW */
@@ -321,7 +350,12 @@ static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
         const uint32_t s1 = l1 ? ((uint32_t)ref_map[1][mp->ref1 & 15u] << 1) : 0u;
         const uint32_t v0 = l0 ? pack_mv(mp->mv[0][0], mp->mv[0][1]) : 0u;
         const uint32_t v1 = l1 ? pack_mv(mp->mv[1][0], mp->mv[1][1]) : 0u;
-        AVC_WR(0x0440, (s1 << 8) | s0);
+        /* Slim reads only field 0 here; PSP-1000 gets every field filled
+         * because its field order is not confirmed yet. */
+        const uint8_t r = legacy ? (uint8_t)s0 : 0u, q = legacy ? (uint8_t)s1 : 0u;
+        const uint8_t f0[4] = { (uint8_t)s0, r, r, r };
+        const uint8_t f1[4] = { (uint8_t)s1, q, q, q };
+        write_ref_sel(legacy, f0, f1, 0);
         AVC_WR(0x0441, d | (d << 2) | (d << 4) | (d << 6));
         AVC_WR(0x0442, v0);
         AVC_WR(0x0443, v1);
@@ -340,8 +374,9 @@ static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
         const uint32_t st1 = t1 ? ((uint32_t)ref_map[1][pt->ref1 & 15u] << 1) : 0u;
         const uint32_t sb0 = b0 ? ((uint32_t)ref_map[0][pb->ref0 & 15u] << 1) : 0u;
         const uint32_t sb1 = b1 ? ((uint32_t)ref_map[1][pb->ref1 & 15u] << 1) : 0u;
-        AVC_WR(0x0440, (sb1 << 24) | (sb0 << 16) | (st1 << 8) | st0);
-        AVC_WR(0x0450, (sb1 << 24) | (sb0 << 16) | (sb1 << 8) | sb0);
+        const uint8_t f0[4] = { (uint8_t)st0, (uint8_t)sb0, (uint8_t)sb0, (uint8_t)sb0 };
+        const uint8_t f1[4] = { (uint8_t)st1, (uint8_t)sb1, (uint8_t)sb1, (uint8_t)sb1 };
+        write_ref_sel(legacy, f0, f1, 1);
         AVC_WR(0x0441, dt | (db << 2) | (db << 4) | (db << 6));
         AVC_WR(0x0442, t0 ? pack_mv(pt->mv[0][0], pt->mv[0][1]) : 0u);
         AVC_WR(0x0443, t1 ? pack_mv(pt->mv[1][0], pt->mv[1][1]) : 0u);
@@ -362,8 +397,9 @@ static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
         const uint32_t sl1 = l1 ? ((uint32_t)ref_map[1][pl->ref1 & 15u] << 1) : 0u;
         const uint32_t sr0 = r0 ? ((uint32_t)ref_map[0][pr->ref0 & 15u] << 1) : 0u;
         const uint32_t sr1 = r1 ? ((uint32_t)ref_map[1][pr->ref1 & 15u] << 1) : 0u;
-        AVC_WR(0x0440, (sr1 << 24) | (sr0 << 16) | (sl1 << 8) | sl0);
-        AVC_WR(0x0450, (sr1 << 24) | (sr0 << 16) | (sl1 << 8) | sl0);
+        const uint8_t f0[4] = { (uint8_t)sl0, (uint8_t)sr0, (uint8_t)sl0, (uint8_t)sr0 };
+        const uint8_t f1[4] = { (uint8_t)sl1, (uint8_t)sr1, (uint8_t)sl1, (uint8_t)sr1 };
+        write_ref_sel(legacy, f0, f1, 1);
         AVC_WR(0x0441, dl | (dr << 2) | (dl << 4) | (dr << 6));
         AVC_WR(0x0442, l0 ? pack_mv(pl->mv[0][0], pl->mv[0][1]) : 0u);
         AVC_WR(0x0443, l1 ? pack_mv(pl->mv[1][0], pl->mv[1][1]) : 0u);
@@ -426,14 +462,11 @@ static uint32_t write_mb_mvs(const MefpMbCmd *mb, const MefpMcPart *parts,
     reg431 |= ((uint32_t)qsub[0] << 8)  | ((uint32_t)qsub[1] << 10) |
               ((uint32_t)qsub[2] << 12) | ((uint32_t)qsub[3] << 14);
 
-    const uint32_t reg_r0_0 =
-        ((uint32_t)r1[1] << 24) | ((uint32_t)r0[1] << 16) | ((uint32_t)r1[0] << 8) | (uint32_t)r0[0];
-    const uint32_t reg_r0_1 =
-        ((uint32_t)r1[3] << 24) | ((uint32_t)r0[3] << 16) | ((uint32_t)r1[2] << 8) | (uint32_t)r0[2];
     const uint32_t reg_dir =
         (uint32_t)qdir[0] | ((uint32_t)qdir[1] << 2) | ((uint32_t)qdir[2] << 4) | ((uint32_t)qdir[3] << 6);
 
-    AVC_WR(0x0440, reg_r0_0); AVC_WR(0x0450, reg_r0_1); AVC_WR(0x0441, reg_dir);
+    write_ref_sel(legacy, r0, r1, 1);
+    AVC_WR(0x0441, reg_dir);
     AVC_WR(0x0442, mv0[0]);  AVC_WR(0x0443, mv1[0]);
     AVC_WR(0x0444, mv0[1]);  AVC_WR(0x0445, mv1[1]);
     AVC_WR(0x0446, mv0[2]);  AVC_WR(0x0447, mv1[2]);
@@ -544,6 +577,14 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     const uint8_t *pinned[8];
     int n_pinned = 0;
 
+    /* PSP-1000: the frame can use at most 4 reference pictures, as hardware
+     * slots 0..3 that each point at any EDRAM DPB slot. MBs needing a fifth
+     * picture stay on the software path. */
+    int8_t  hw_of_edram[8];
+    uint8_t edram_of_hw[4] = { 0, 0, 0, 0 };
+    int     n_hw = 0;
+    for (int i = 0; i < 8; ++i) hw_of_edram[i] = -1;
+
     unsigned hw_mb_cnt = 0, up_cnt = 0;
     for (unsigned i = 0; i < s->mb_count; ++i) {
         const MefpMbCmd *mb = &s->mbs[i];
@@ -560,6 +601,14 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
                 if (ref_map[sidx][list][ridx] != 0xffu) continue;
                 const uint8_t *ry = sl->ref_data[list][ridx][0];
                 if (!ry) { mb_ok = 0; continue; }
+                if (st->legacy_dpb && n_hw == 4) {
+                    int found = -1;
+                    for (int k = 0; k < 4; ++k)
+                        if (st->slot_y[edram_of_hw[k]] == ry) { found = k; break; }
+                    if (found < 0) { mb_ok = 0; continue; }
+                    ref_map[sidx][list][ridx] = (uint8_t)found;
+                    continue;
+                }
                 int slot = alloc_ref_slot(st, ry, out_slot, pinned, n_pinned);
                 if (slot < 0) { mb_ok = 0; continue; }
                 if (st->slot_y[slot] != ry) {
@@ -571,7 +620,15 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
                     st->slot_age[slot] = ++st->age_counter;
                     ++up_cnt;
                 }
-                ref_map[sidx][list][ridx] = (uint8_t)slot;
+                uint8_t sel = (uint8_t)slot;
+                if (st->legacy_dpb) {
+                    if (hw_of_edram[slot] < 0) {
+                        hw_of_edram[slot] = (int8_t)n_hw;
+                        edram_of_hw[n_hw++] = (uint8_t)slot;
+                    }
+                    sel = (uint8_t)hw_of_edram[slot];
+                }
+                ref_map[sidx][list][ridx] = sel;
                 int already = 0;
                 for (int k = 0; k < n_pinned; ++k) if (pinned[k] == ry) already = 1;
                 if (!already && n_pinned < 8) pinned[n_pinned++] = ry;
@@ -587,8 +644,35 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
 
     /* Configure Bank 0x04xx for this frame (0x0402 = 1 disables deblocking) */
     AVC_WR(0x0000, 1); avc_delay(100); AVC_WR(0x0000, 0); avc_delay(150);
-    AVC_WR(0x0403, st->y_base_16b); AVC_WR(0x0404, st->y_step_16b);
-    AVC_WR(0x0405, st->c_base_16b); AVC_WR(0x0406, st->c_step_16b);
+    if (st->legacy_dpb) {
+        /* PSP-1000 (meimg 0x8833a4e8): each reference picture k gets four
+         * explicit addresses, in the order the output picture uses
+         * (0x0417..0x041a = Y even, Y odd, C even, C odd rows):
+         *   0x0403 + 2k / 0x0404 + 2k = luma even / odd rows,
+         *   0x040b + 2k / 0x040c + 2k = chroma even / odd rows.
+         * 0x0112 = 0 keeps bank 1 at +0x80000 (EDRAM_BANK_STRIDE). Both are
+         * static-analysis results that need a PSP-1000 probe. */
+        uint32_t ye[4], yo[4], ce[4], co[4];
+        for (int k = 0; k < 4; ++k) {
+            const int e = (k < n_hw) ? edram_of_hw[k] : edram_of_hw[0];
+            ye[k] = slot_y_even_16b(st, e);
+            yo[k] = ye[k] + st->y_step_16b;
+            ce[k] = st->has_chroma ? slot_c_even_16b(st, e) : st->c_base_16b;
+            co[k] = ce[k] + st->c_step_16b;
+        }
+        AVC_WR(0x0112, 0);
+        AVC_WR(0x0403, ye[0]); AVC_WR(0x0404, yo[0]);
+        AVC_WR(0x0405, ye[1]); AVC_WR(0x0406, yo[1]);
+        AVC_WR(0x0407, ye[2]); AVC_WR(0x0408, yo[2]);
+        AVC_WR(0x0409, ye[3]); AVC_WR(0x040a, yo[3]);
+        AVC_WR(0x040b, ce[0]); AVC_WR(0x040c, co[0]);
+        AVC_WR(0x040d, ce[1]); AVC_WR(0x040e, co[1]);
+        AVC_WR(0x040f, ce[2]); AVC_WR(0x0410, co[2]);
+        AVC_WR(0x0411, ce[3]); AVC_WR(0x0412, co[3]);
+    } else {
+        AVC_WR(0x0403, st->y_base_16b); AVC_WR(0x0404, st->y_step_16b);
+        AVC_WR(0x0405, st->c_base_16b); AVC_WR(0x0406, st->c_step_16b);
+    }
     AVC_WR(0x0413, 0x0000); AVC_WR(0x0414, 0x0100);
     AVC_WR(0x0415, 0x0200); AVC_WR(0x0416, 0x0300);
     AVC_WR(0x0417, slot_y_even_16b(st, out_slot));
@@ -602,11 +686,14 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     AVC_WR(0x0401, (uint32_t)s->mb_width << 16);
     AVC_WR(0x0402, 1);
 
-    AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0xffffffffu);
-    AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0xffffffffu);
-    AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0);
-    AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0);
-    for (int i = 0; i < 4; ++i) { AVC_WR(0x0550, 0); AVC_WR(0x0551, 0); }
+    /* 0x0550/0x0551 exist only in me_t2img; meimg never writes them. */
+    if (!st->legacy_dpb) {
+        AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0xffffffffu);
+        AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0xffffffffu);
+        AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0);
+        AVC_WR(0x0550, 0xffffffffu); AVC_WR(0x0551, 0);
+        for (int i = 0; i < 4; ++i) { AVC_WR(0x0550, 0); AVC_WR(0x0551, 0); }
+    }
     AVC_WR(0x0501, 2); AVC_WR(0x0500, 0);
     /* Set constant per-frame weights & control registers once instead of per-MB */
     AVC_WR(0x0433, 0x00500514u);
@@ -644,7 +731,7 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
         uint32_t reg431 = 0;
         if (mb && me_avc_mc_mb_done(st, mb_idx)) {
             unsigned sidx = (mb->flags >> 1) & 7u;
-            reg431 = write_mb_mvs(mb, &mc_parts[mb->mc_start], ref_map[sidx]);
+            reg431 = write_mb_mvs(st->legacy_dpb, mb, &mc_parts[mb->mc_start], ref_map[sidx]);
         } else {
             AVC_WR(0x0440, 0); AVC_WR(0x0441, 0x55);
             AVC_WR(0x0442, 0); AVC_WR(0x0443, 0);

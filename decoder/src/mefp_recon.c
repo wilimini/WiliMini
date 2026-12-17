@@ -1062,7 +1062,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
 
     meCoreDcacheWritebackInvalidateAll();
     if (use_hw_mc)
-        me_avc_mc_init(avc_mc);
+        me_avc_mc_init(avc_mc, (int)q->avc_legacy_dpb);
 
     unsigned done = 0, aac_done = 0;
     q->ready = 1;

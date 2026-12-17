@@ -148,29 +148,35 @@ The PSP-1000 driver programs **16 address registers** instead
 
 The array comes from `0x883428b0(ctx+0x208c, array, 4)`. It walks **4 reference
 pictures** (stride `0x4c`) and calls the same two fillers (`0x88340d1c`, `0x88340d48`)
-that build the output picture. Each picture becomes `{Y_top, Y_bot, C_top, C_bot}`.
-Since the output picture is written as `0x0417 = Y_top`, `0x0418 = C_top`,
-`0x0419 = Y_bot`, `0x041a = C_bot` (consistent with the Slim notes), the reference map is:
+that build the output picture. Each picture becomes four words `w0..w3` (buffer
+pointers at picture `+0x0c`, `+0x10`, `+0x20`, `+0x24`), 16 bytes per picture.
+
+The output picture is written as `0x0417 = w0`, `0x0418 = w2`, `0x0419 = w1`,
+`0x041a = w3`. PR #68 verified the output registers on PSP-3000 as
+`0x0417/0x0418` = luma even/odd rows and `0x0419/0x041a` = chroma even/odd rows.
+So `w0 = Y even`, `w1 = C even`, `w2 = Y odd`, `w3 = C odd`, and the reference map is:
 
 | Register | Content (k = 0..3) |
 | --- | --- |
-| `0x0403 + 2k` | reference k luma (frame / top field) |
-| `0x0404 + 2k` | reference k chroma (frame / top field) |
-| `0x040b + 2k` | reference k luma, bottom field |
-| `0x040c + 2k` | reference k chroma, bottom field |
+| `0x0403 + 2k` | reference k luma, even rows |
+| `0x0404 + 2k` | reference k luma, odd rows |
+| `0x040b + 2k` | reference k chroma, even rows |
+| `0x040c + 2k` | reference k chroma, odd rows |
 
-The ordering is **[static]**. The top/bottom labels are **[inferred]** from the output
-picture. That they use the same 16-byte EDRAM units as Slim is **[needs HW]**.
+The word order is **[static]**. The even/odd labels are **[inferred]** from the
+PSP-3000 output registers, assuming the PSP-1000 output registers mean the same.
+That they use the same EDRAM address units as Slim is **[needs HW]**. (An earlier
+version of this table guessed top/bottom-field labels in a different order.)
 
 What this means:
 
 - The PSP-1000 ASIC (or at least its driver) exposes **4 reference slots per
   picture**. Slots can sit anywhere in EDRAM with no common stride, which is more
   flexible than Slim's model. The `ref_map` binding has to be rewritten every frame.
-- `me_avc_mc.c` currently writes Slim's DPB registers. On the PSP-1000 path they would
-  be read as: ref0 luma = Y base (correct by accident), ref0 chroma = Y step (wrong),
-  ref1 luma = C base, ref1 chroma = C step. `0x0407..0x0412` would stay stale. Expect
-  wrong references for every slot except luma slot 0. **[inferred]**
+- Slim's DPB writes would be read on the PSP-1000 as: ref0 luma even = Y base
+  (correct), ref0 luma odd = Y step (wrong), ref1 luma = C base / C step, and
+  `0x0407..0x0412` stale. Expect wrong references everywhere except the even rows of
+  slot 0. **[inferred]** `me_avc_mc.c` now has a separate PSP-1000 path (section 6).
 
 ### 4.2 EDRAM mode (`0x0112`) and DPB sizing
 
@@ -314,10 +320,10 @@ the `0x0002` completion poll (identical sites, section 3). The changes:
 
    ```c
    for (int k = 0; k < 4; ++k) {          /* hardware ref slot k */
-       AVC_WR(0x0403 + 2 * k, y16(ref[k]));      /* luma, frame/top     */
-       AVC_WR(0x0404 + 2 * k, c16(ref[k]));      /* chroma, frame/top   */
-       AVC_WR(0x040b + 2 * k, y16_bot(ref[k]));  /* progressive: Sony's value TBD */
-       AVC_WR(0x040c + 2 * k, c16_bot(ref[k]));
+       AVC_WR(0x0403 + 2 * k, y_even(ref[k]));
+       AVC_WR(0x0404 + 2 * k, y_odd(ref[k]));
+       AVC_WR(0x040b + 2 * k, c_even(ref[k]));
+       AVC_WR(0x040c + 2 * k, c_odd(ref[k]));
    }
    ```
 
@@ -338,6 +344,28 @@ the `0x0002` completion poll (identical sites, section 3). The changes:
 7. **Optional, both models**: send explicit and implicit weights to the hardware
    (section 5) instead of falling back. This mainly matters for x264 B-frames with
    `weightb=1`, which Bilibili encodes use heavily.
+
+### 6.1 Implementation status
+
+`decoder/src/me_avc_mc.c` implements steps 1-5 behind `MeAvcMcState.legacy_dpb`.
+The SC sets `MefpRing.avc_legacy_dpb` from `kuKernelGetModel() == 0`, which matches
+Sony's Tachyon `<= 0x004FFFFF` test, and logs `avc_mc register model=psp1000|slim`.
+The PSP-2000-and-later path writes the same registers and values as before. On the
+PSP-1000 path:
+
+- the EDRAM slot layout is unchanged; per frame, up to 4 distinct reference pictures
+  are bound to hardware slots 0..3 and programmed into `0x0403..0x0412`;
+- MBs that need a fifth picture stay on the software path;
+- `0x0440` is nibble-packed and `0x0450` is never written;
+- `0x0112 = 0` is written after each AVC reset;
+- `0x0550`/`0x0551` are skipped (they exist only in `me_t2img`).
+
+None of this has been built or run here: the PSP toolchain is not installed in this
+environment. Only a host syntax check of `me_avc_mc.c` was done. Unverified, in
+order of risk: the `0x0440` nibble order, the even/odd labels of the reference
+words, the line-buffer sizes in `0x0413..0x0416` (Sony's PSP-1000 driver reserves
+16 KB; the Slim path uses four `0x100`-unit buffers), and whether the Custom Core
+backend boots on a PSP-1000 at all.
 
 ## 7. Hardware checks still needed (PSPLink, one experiment per boot)
 
