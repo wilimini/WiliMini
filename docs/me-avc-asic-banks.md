@@ -26,7 +26,7 @@ repository.
 | `0x00xx` | Control | Soft reset and the completed-MB counter |
 | `0x01xx` | Memory window | Main-RAM window and EDRAM mode |
 | `0x02xx` | Stream DMA | Copies bitstream bytes from RAM into the bitstream unit |
-| `0x03xx` | Bitstream and entropy decoding | Start-code search, an `u(n)`/`ue`/`se` bit reader for the headers, a CABAC/CAVLC MB-header decoder, and CABAC/CAVLC residual decoders |
+| `0x03xx` | Bitstream and entropy decoding | Start-code search, an `u(n)`/`ue`/`se` bit reader for the headers, a CABAC/CAVLC MB-header decoder, CABAC/CAVLC residual decoders, and a coefficient input FIFO for software entropy decoding (`0x0380`/`0x0381`, 5.10) |
 | `0x04xx` | Reconstruction | Inter prediction (MC and weighting), intra prediction, inverse transform and residual add, deblocking, writes to the DPB |
 | `0x050x..0x055x` | MV predictor | Spatial/temporal MV prediction and direct modes, ref-idx handling |
 | `0x058x` | Intra-mode predictor | Predicts Intra4×4 modes from `prev_intra_pred_mode_flag`/`rem_intra_pred_mode` |
@@ -66,7 +66,8 @@ The timeout and error codes of `0x88368f70` show which register is polled for ea
 | 7 | `0x0360` bit reader | `0x12` | `0x0337` residual error flag |
 | 8 | `0x0361` bit reader result | `0x13` | `0x0364` bit reader error |
 | 9 | `0x0370` start-code search | `0x16` | `0x033e` CAVLC residual ready |
-| `0xa` | `0x0400` reconstruction ready | `0x15`, `0x17` | not found in the AVC path |
+| `0xa` | `0x0400` reconstruction ready | `0x18` | `0x0380` coefficient FIFO (`me_blimg` only) |
+| | | `0x15`, `0x17` | not found in the AVC path |
 
 ## 2. Bank `0x00xx`: control **[static]**
 
@@ -252,6 +253,50 @@ fit, and they are not resolved:
 - the old driver handles CAVLC streams another way, or refuses them.
 
 **[needs HW: write `0x0350 = 3` and poll `0x033e` on a PSP-1000]**
+
+### 5.10 Coefficient input FIFO `0x0380`/`0x0381` (`me_blimg`) **[static]**
+
+`me_blimg`, the PSP-1000 driver loaded for ME boot mode 4 (Baseline/CAVLC), **never uses
+the MB-header unit or either residual decoder**. It keeps `0x0350 = 1` (header
+bit-reader mode) for the whole slice, parses CAVLC in software through the bit reader,
+and reads `0x0363` from 69 places. It then hands the levels to the reconstruction unit
+through a FIFO that no other driver uses.
+
+The push loop is at `0x88326a94`:
+
+```text
+for each word w in ctx+0x138 .. *(ctx+0x738):
+    poll 0x0380 & 1            (up to 0x1000 tries, then error 0x18)
+    0x0381 = w
+last word: 0x0381 = w | 0x20000  (bit 17 = end of MB)
+```
+
+Word format, built at `0x88327094` and `0x88329708`:
+
+| Bits | Meaning |
+| --- | --- |
+| 16 = 0 | low 16 bits are one signed coefficient **level** (not dequantised) |
+| 16 = 1 | low bits are a **run of N zero coefficients** |
+| 17 | end of the MB's token list |
+
+- Each coded 4×4 block is sent in **reverse scan order**: first a run covering the zeros
+  after the last coefficient (`16 − (total_coeff + total_zeros)`, omitted when 0), then
+  level, run_before, level, … and finally a run for the remaining leading zeros. These
+  are CAVLC's own syntax elements, unpacked.
+- A coded 8×8 whose 4×4 block has no coefficients gets one word `0x10010` (16 zeros).
+  8×8 blocks with their CBP bit clear send nothing.
+- Luma blocks go first, in `luma4x4BlkIdx` order; chroma follows when CBP bits 4–5 are
+  set (the chroma DC coeff_token table is used at `0x88327394`). **[the chroma order is
+  inferred]**
+- Per MB, the driver writes the MB registers (`0x0430`, `0x0432`, …) at `0x88326970`,
+  decodes the residual (`0x88327094`), then pushes it (`0x88326a94`). Intra 4×4 modes are
+  parsed in software too (`0x88327120`) and go to the `0x058x` predictor as usual.
+- The levels are raw, so the hardware dequantises them with the QPs in `0x0433`.
+
+**This is a software-to-hardware residual path.** It corrects 5.9 and the full
+reconstruction study: on the PSP-1000, software can feed coefficients to Bank 4
+directly. `me_t2img` does not use the FIFO, so whether the Slim silicon has it is
+**[needs HW]**.
 
 ### 5.9 What Bank 3 can and cannot do for WiliMini **[static + inferred]**
 

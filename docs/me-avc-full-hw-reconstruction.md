@@ -19,6 +19,16 @@ was made for this page. Tags: **[static]**, **[host]**, **[inferred]**, **[needs
 
 ## 1. Short answer
 
+> **Update: the coefficient FIFO.** Sony's PSP-1000 Baseline driver (`me_blimg`) feeds
+> software-decoded coefficients straight into Bank 4 through a FIFO at
+> `0x0380`/`0x0381` (banks document, 5.10). Section 2's "software cannot feed Bank 4"
+> is therefore wrong, at least on the PSP-1000.
+>
+> The simpler design is section 6: decode CABAC in software as today, and push the
+> levels into the FIFO. 8×8 blocks are re-expressed as 4×4 levels at QP 0, with no
+> CAVLC writing at all. The CAVLC transcoder below stays as the fallback in case the
+> Slim lacks the FIFO.
+
 - **Not directly.** Bank 4 can only receive coefficients from Bank 3, and Bank 3 parses
   only Main-profile syntax. Software has no way to hand coefficients or pixels to the
   reconstruction unit (section 2).
@@ -41,7 +51,7 @@ was made for this page. Tags: **[static]**, **[host]**, **[inferred]**, **[needs
   - on the PSP-1000, everything except MC, because Sony's driver there never uses
     CAVLC (section 5).
 
-## 2. Why Bank 4 cannot be fed by software **[static]**
+## 2. Why Bank 4 cannot be fed by software **[static; corrected, see 1 and 6]**
 
 - No register takes a stream of coefficients or pixels. The only registers written 8
   or more times per call site group are the MB-header context FIFOs `0x0326`/`0x0327`
@@ -257,14 +267,57 @@ works as inferred, it also avoids PR #68's copies into EDRAM. **[needs HW]**
 
 ## 5. PSP-1000
 
+The FIFO (section 6) makes the PSP-1000 the *better* first target for the direct design,
+because Sony's `me_blimg` already uses it there. What follows applies only to the
+transcoding design.
+
 Sony's `meimg` never writes `0x0350 = 3` or `0x032f = 1`, and it never touches the
 CAVLC residual unit (banks document, 5.8). If the PSP-1000 silicon really lacks CAVLC,
 the transcoder would have to write CABAC, which costs about as much as decoding it. Then
 transcoding brings little, and PSP-1000 should stay on the MC-only path. The CAVLC probe
 in the banks document settles this. **[needs HW]**
 
-## 6. Next steps (in order)
+## 6. Direct design: CABAC in software, levels into the FIFO
 
+This uses the FIFO from banks document 5.10. Per MB, software:
+
+1. decodes CABAC (FFmpeg, as today) to get `mb_type`, MVs or MVDs, intra modes, CBP,
+   QP and levels;
+2. for an inter MB with the 8×8 transform, re-expresses each 8×8 block's residual as
+   four 4×4 blocks at QP 0 (4.2 and 4.5: exact on all 331,831 stand-in MBs), and
+   rewrites the chroma at chroma QP 0;
+3. programs Bank 4 (and optionally Bank 5 for MV prediction): `0x0430..0x0438`,
+   `0x0440..0x047c`, `0x0480..0x0482`, CBP in `0x0432` and QPs in `0x0433`;
+4. pushes the levels as run/level tokens into `0x0381`;
+5. starts the MB with `0x04ff`.
+
+The hardware then does the dequantisation, the inverse transform, the residual add and
+intra prediction. It can also deblock.
+
+Compared with the transcoder:
+- no CAVLC writer and no bitstream DMA;
+- no dependency on Bank 3 parsing, so no Main-profile syntax limits beyond Bank 4's;
+- it runs on the PSP-1000, where Sony's own driver proves the FIFO exists. The Slim
+  needs a probe.
+- What remains: CABAC on the SC, Intra 8×8 in software (4.4), and the DPB size (4.6).
+
+It fits PR #68's design: the same ME-side MB loop that now drives MC with CBP = 0
+would set CBP and push the residual.
+
+**First device probe** (one experiment per boot):
+1. Start from the PR #68 MC probe: one inter MB, MV 0, a known reference.
+2. Set CBP = 1 (top-left 8×8 coded) and the QP in `0x0433`. Push one 4×4 block with a
+   single DC level, then `0x10010` for its three empty siblings, with the end bit on
+   the last word.
+3. Expect `prediction + (DC dequantised and inverse transformed)` in the top-left 4×4,
+   and the prediction elsewhere.
+4. Repeat with an AC level, to confirm the reverse scan order.
+5. On the Slim, the same probe answers whether `0x0380`/`0x0381` exists.
+
+## 7. Next steps (in order)
+
+0. **Device: the FIFO probe of section 6** on a PSP-1000 (and on a Slim to check the
+   FIFO exists). This decides between the direct design and the transcoder.
 1. **Host: measure real streams.** Done on six stand-in clips (4.5). Still open:
    - the 20-clip Bilibili corpus;
    - timing a C CAVLC writer.
