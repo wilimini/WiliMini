@@ -45,6 +45,8 @@ static MeJob mefp_job __attribute__((aligned(64)));
 
 /* SC-only state */
 static MefpFrameSlot *mefp_slots[MEFP_FRAME_SLOTS];
+static MefpMcPart    *mefp_slot_vmem_mc[MEFP_FRAME_SLOTS];
+static int16_t       *mefp_slot_vmem_coeff[MEFP_FRAME_SLOTS];
 static uint32_t       mefp_slot_seq[MEFP_FRAME_SLOTS];
 static AVFrame       *mefp_slot_cur[MEFP_FRAME_SLOTS];
 static AVFrame       *mefp_slot_refs[MEFP_FRAME_SLOTS][MEFP_MAX_HELD_REFS];
@@ -217,6 +219,22 @@ static void mefp_release_slot_refs(int idx)
     for (int i = 0; i < mefp_slot_ref_count[idx]; ++i)
         if (mefp_slot_refs[idx][i]) av_frame_unref(mefp_slot_refs[idx][i]);
     mefp_slot_ref_count[idx] = 0;
+    /* Reclaim temporary heap overflow pools once ME has finished the slot,
+     * returning to the fixed vmem pools so rare dense frames do not pin
+     * multi-megabyte buffers across all 4 slots. */
+    MefpFrameSlot *s = mefp_slots[idx];
+    if (s) {
+        if (mefp_slot_vmem_mc[idx] && s->mc_parts != mefp_slot_vmem_mc[idx]) {
+            free(s->mc_parts);
+            s->mc_parts = mefp_slot_vmem_mc[idx];
+            s->mc_cap = MEFP_VMEM_MC_PARTS;
+        }
+        if (mefp_slot_vmem_coeff[idx] && s->coeff_pool != mefp_slot_vmem_coeff[idx]) {
+            free(s->coeff_pool);
+            s->coeff_pool = mefp_slot_vmem_coeff[idx];
+            s->coeff_cap = MEFP_VMEM_COEFFS;
+        }
+    }
 }
 
 static void mefp_abort_open_slot(void)
@@ -734,8 +752,8 @@ static __attribute__((noinline)) void mefp_emit_sub_mc(MefpFrameSlot *s, const H
 static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_coeff)
 {
     if (s->mc_count + need_mc > s->mc_cap) {
-        unsigned ncap = s->mc_cap ? s->mc_cap * 2 : MEFP_INIT_MC_PARTS;
-        while (ncap < s->mc_count + need_mc) ncap *= 2;
+        unsigned ncap = s->mc_cap ? s->mc_cap + 4096u : MEFP_INIT_MC_PARTS;
+        while (ncap < s->mc_count + need_mc) ncap += 4096u;
         if (ncap > MEFP_MAX_MC_PARTS) ncap = MEFP_MAX_MC_PARTS;
         if (s->mc_count + need_mc > ncap) return -1;
         MefpMcPart *nbuf = memalign(64, ncap * sizeof(MefpMcPart));
@@ -747,8 +765,8 @@ static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_c
         s->mc_cap = ncap;
     }
     if (s->coeff_count + need_coeff > s->coeff_cap) {
-        unsigned ncap = s->coeff_cap ? s->coeff_cap * 2 : MEFP_INIT_COEFFS;
-        while (ncap < s->coeff_count + need_coeff) ncap *= 2;
+        unsigned ncap = s->coeff_cap ? s->coeff_cap + 65536u : MEFP_INIT_COEFFS;
+        while (ncap < s->coeff_count + need_coeff) ncap += 65536u;
         if (ncap > MEFP_MAX_COEFFS) ncap = MEFP_MAX_COEFFS;
         if (s->coeff_count + need_coeff > ncap) return -1;
         int16_t *nbuf = memalign(64, ncap * sizeof(int16_t));
@@ -1076,6 +1094,8 @@ static void mefp_free_slots(void)
         }
         if (!mefp_in_vmem(mefp_slots[i])) free(mefp_slots[i]);
         mefp_slots[i] = NULL;
+        mefp_slot_vmem_mc[i] = NULL;
+        mefp_slot_vmem_coeff[i] = NULL;
         av_frame_free(&mefp_slot_cur[i]);
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r)
             av_frame_free(&mefp_slot_refs[i][r]);
@@ -1128,6 +1148,8 @@ int mefp_start(void)
         if (!mefp_slots[i]->mc_parts || !mefp_slots[i]->coeff_pool) goto oom;
         mefp_slots[i]->mc_cap = init_mc;
         mefp_slots[i]->coeff_cap = init_coeff;
+        mefp_slot_vmem_mc[i] = mefp_in_vmem(mefp_slots[i]->mc_parts) ? mefp_slots[i]->mc_parts : NULL;
+        mefp_slot_vmem_coeff[i] = mefp_in_vmem(mefp_slots[i]->coeff_pool) ? mefp_slots[i]->coeff_pool : NULL;
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r) {
             mefp_slot_refs[i][r] = av_frame_alloc();
             if (!mefp_slot_refs[i][r]) goto oom;
