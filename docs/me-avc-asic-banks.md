@@ -267,6 +267,9 @@ fit, and they are not resolved:
   (Banks 2→3→5→4) would replace software entropy decoding, MV prediction,
   reconstruction and deblocking. Using it needs this whole MB-loop protocol, not just
   MC.
+- High Profile streams can still reach this pipeline through on-device transcoding
+  (CABAC to Main-profile CAVLC, with 8×8 residuals re-expressed at a low QP). See
+  `docs/me-avc-full-hw-reconstruction.md`.
 
 ## 6. Bank `0x04xx`: reconstruction
 

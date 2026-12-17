@@ -152,6 +152,18 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 用法见 [README](me-firmware-re/README.md)，分析结果见
 [6.61 ME 固件 AVC 分析](../docs/me-firmware-661-avc-analysis.md) 与 [AVC ASIC 各 Bank 参考](../docs/me-avc-asic-banks.md)。
 
+## H.264 残差重表达检查：`tools/h264-requant/`
+
+`requant_check.py`（需 `numpy`）用逐位精确的 H.264 反量化与反变换模型，检查 High Profile 的
+8×8 变换残差能否在低 QP 下改写为 Main Profile 的 4×4 残差，色度一并检查。
+
+```sh
+python3 -I tools/h264-requant/requant_check.py --samples 200
+python3 -I tools/h264-requant/requant_check.py --samples 200 --hard
+```
+
+结果与用途见 [ME AVC 全硬件重建可行性](../docs/me-avc-full-hw-reconstruction.md)。只用合成块，不代表真实片源。
+
 ## 热门视频性能数据集
 
 [`benchmarks/bilibili/`](../benchmarks/bilibili/README.md) 提供冻结的 20 个热门视频
