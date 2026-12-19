@@ -198,6 +198,18 @@ int main(int argc, char** argv) {
                value.playbackBufferFrames == 2);
     }
     assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::Wifi, 1));
+    // Decode non-reference frames defaults to off and persists cleanly.
+    value = pspapp::Preferences{};
+    assert(!value.decodeNonRefFrames);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::DecodeNonRefFrames, 1) &&
+           value.decodeNonRefFrames);
+    assert(pspapp::savePreferences(path, value));
+    pspapp::Preferences nonRefRestored;
+    assert(pspapp::loadPreferences(path, nonRefRestored) && nonRefRestored.decodeNonRefFrames);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::DecodeNonRefFrames, -1) &&
+           !value.decodeNonRefFrames);
+    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"decode_nonref_frames":"yes"})";
+    assert(!pspapp::loadPreferences(path, nonRefRestored));
     std::remove(path);
     std::puts("Preference migration, round trips, invalid buffers and log settings: passed");
 }

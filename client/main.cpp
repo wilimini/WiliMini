@@ -275,6 +275,7 @@ int main(int argc, char** argv) {
             options.audio_source = bili_playback_audio_source(&app.playback());
             options.start_ms = app.playbackStartMs();
             options.buffer_frames = app.preferences().playbackBufferFrames;
+            options.decode_nonref_frames = app.preferences().decodeNonRefFrames ? 1 : 0;
             options.cancel_button = app.preferences().confirmWithCircle
                 ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
             options.backend = BILI_PPSSPP_SCE_MPEG &&

@@ -72,6 +72,7 @@ void App::changeSetting(int direction) {
     }
     if (item == SettingItem::LogLevel || item == SettingItem::LogFiles) applyLogPreferences(preferences_);
     status_ = item == SettingItem::PlaybackBufferFrames ? text(TextId::settings_saved_buffer, preferences_.locale)
+            : item == SettingItem::DecodeNonRefFrames ? text(TextId::settings_saved_decode_nonref, preferences_.locale)
             : item == SettingItem::MeBackend && activeMeBackend_ != static_cast<int>(preferences_.meBackend)
                 ? text(TextId::settings_saved_me_backend, preferences_.locale)
             : text(TextId::settings_saved, preferences_.locale);

@@ -86,6 +86,9 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
             }
             return true;
         }
+        case SettingItem::DecodeNonRefFrames:
+            preferences.decodeNonRefFrames = !preferences.decodeNonRefFrames;
+            return true;
         case SettingItem::MeBackend:
             preferences.meBackend = preferences.meBackend == MeBackend::Mist
                                       ? MeBackend::CustomCore : MeBackend::Mist;
@@ -139,6 +142,11 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         loaded.musicRepeat = root.value("music_repeat", 0);
         if (loaded.musicRepeat < 0 || loaded.musicRepeat > 2) loaded.musicRepeat = 0;
         loaded.playbackBufferFrames = root.value("playback_buffer_frames", defaultPlaybackBufferFrames());
+        const auto decodeNonRef = root.find("decode_nonref_frames");
+        if (decodeNonRef != root.end()) {
+            if (!decodeNonRef->is_boolean()) return false;
+            loaded.decodeNonRefFrames = decodeNonRef->get<bool>();
+        }
         // "playback_pixel_format" from earlier builds is ignored: frames are
         // now always converted by the GE.
         const std::string meBackend = root.value("me_backend", std::string("custom-core"));
@@ -227,6 +235,7 @@ bool savePreferences(const char* path, const Preferences& preferences) {
         {"show_covers", preferences.showCovers}, {"slow_repeat", preferences.slowRepeat},
         {"music_repeat", preferences.musicRepeat},
         {"playback_buffer_frames", preferences.playbackBufferFrames},
+        {"decode_nonref_frames", preferences.decodeNonRefFrames},
         {"me_backend", meBackendCode(preferences.meBackend)},
         {"confirm_with_circle", preferences.confirmWithCircle},
         {"confirm_button", preferences.confirmWithCircle ? "circle" : "cross"},

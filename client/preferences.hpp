@@ -12,6 +12,7 @@ enum class SettingItem : std::size_t {
     ShowCovers,
     SlowRepeat,
     PlaybackBufferFrames,
+    DecodeNonRefFrames,
     MeBackend,
     ConfirmWithCircle,
     Language,
@@ -61,6 +62,9 @@ struct Preferences {
     int musicRepeat = 0;
     // Decoded frames queued for presentation; each keeps one decoder picture.
     int playbackBufferFrames = defaultPlaybackBufferFrames();
+    // Off by default (skip non-reference frames via AVDISCARD_NONREF to save CPU).
+    // Turning on decodes all frames (AVDISCARD_DEFAULT) for full frame rate.
+    bool decodeNonRefFrames = false;
     MeBackend meBackend = MeBackend::CustomCore;
     bool confirmWithCircle = false;
     // Release source for Settings > Check for updates: 0 GitHub, 1 Codeberg (no automatic fallback).
