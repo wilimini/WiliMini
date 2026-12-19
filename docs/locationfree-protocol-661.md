@@ -69,24 +69,26 @@ The `Port:` line is added only in search modes 1 and 2, and its value is the con
 ## 4. Registration **[static]**
 
 Registration pairs the PSP with a base station over HTTP on the base station's NetAV
-port. The middleware contains **two clients** for it. Both use the same URL, digest
-login and AES key, but they differ in details. A server should accept both.
+port. The middleware contains two clients for it. **Only client A is used in 6.61.**
 
-- **A. "LFX Registration"** (`0x3a1e0`). The registration object's methods `0x31958`
-  (normal) and `0x31868` (easy) open a TCP connection (`0x3abb8`) and run it. The PSP
-  stores the result in `regist.cfg` itself.
-- **B. NetAV registration** (`0xe6cc`, reached through the NetAV object's method
-  `0xcec`). It returns the decrypted reply to the plugin.
+- **A. "LFX Registration"** (`0x3a1e0`). The registration object (function table
+  `0x61248`) has methods `0x31868` (easy, slot `+0x1c`) and `0x31958` (normal, slot
+  `+0x20`). The player reaches them through the middleware exports `C31DB15F` (easy,
+  `0x306b4`) and `BF50FCE1` (normal, `0x30724`). The PSP stores the result in
+  `regist.cfg` itself.
+- **B. NetAV registration** (`0xe6cc`, NetAV function table `0x61758`, slots `+0x38` and
+  `+0x3c`). This is dead code. The player gets the NetAV object only through `0x1c4`
+  and calls only slots `+0xc` to `+0x34`. Section 4.4 is kept for reference.
 
-Which one the player's registration screen calls has not been traced. The function
-tables are at `0x61248` (A) and `0x61770` (B).
+The player starts registration in two ways. Easy registration uses discovery
+(section 4.6). Normal registration uses a file (section 4.7).
 
 ### 4.1 Username and password
 
 | Mode | Digest username | Password |
 | --- | --- | --- |
-| normal | `lfx_registration` | the code the user enters |
-| easy | `lfx_easy_registration` | derived from the entered code (below) |
+| normal | `lfx_registration` | `PASSWORD` from `REGISTME.ERD` (section 4.7) |
+| easy | `lfx_easy_registration` | derived from the discovery `Nonce` (below, section 4.6) |
 
 **Easy-registration password** (`0x367e4`): the result is 32 lower-case hex digits.
 
@@ -201,7 +203,9 @@ block of the buffer is sent as plain zeros. To decrypt, the PSP processes
 
 Client A does not check `Authentication-Info`.
 
-### 4.4 Client B exchange (`0xe6cc`)
+### 4.4 Client B exchange (`0xe6cc`, unused)
+
+The player never calls this client. The notes below describe the code only.
 
 The URL is the same, `/lfx/registration`. The request sequence matches client A, with
 these differences:
@@ -258,10 +262,101 @@ Client A writes these to `regist/00/…` in `regist.cfg` and sets `STATUS` to `2
 (`0x37198`). The plaintext should be NUL-padded, because the PSP decrypts slightly more
 than the reply's length.
 
-### 4.6 Where the PSP registers
+### 4.6 Easy registration (player `0x440c4` → `0x43b0c` → `0x443cc`)
 
-The methods take the host and port from their caller, normally the base station found
-by discovery. A fallback (`0x3ae14`) reads them from a stored setting. **[inferred]**
+1. The player goes through the discovered base stations. It keeps the ones with
+   `BaseStation_Mode: REGISTRATION` whose `Identifier` differs from the stored one.
+   More than one match fails with `0x80108A64`, so exactly one base station may be in
+   registration mode.
+2. It copies the fields it needs from that NOTIFY:
+
+   | Player field | Source |
+   | --- | --- |
+   | host | the **sender IP** of the NOTIFY (not `NetAV_Host`) |
+   | port | `NetAV_Port` |
+   | code | `Nonce` |
+   | model, identifier | `Model`, `Identifier` |
+   | software version | `SoftVersion` (default `1.000`) |
+   | connection flags | `NETIF` bits 2–3 |
+
+3. Before it registers, the player reads the SSID and WEP key of network setting 0
+   (`sceUtilityGetNetParam`). It then connects with a temporary profile named
+   `LocationFree_AP` built from them (`0x46898`, up to three tries). This reconnects to the
+   PSP's current network, so the server does not need its own access point.
+4. It calls `C31DB15F(alias, host, port, code)`. On error -4 it retries up to three times.
+
+So the easy-registration password is `easy_password(Nonce)` (section 4.1), and the
+server must answer `/lfx/registration` on `NetAV_Port` at the address its NOTIFY came from.
+
+### 4.7 Normal registration: `REGISTME.ERD`
+
+Normal registration takes everything from the file
+`ms0:/MSSONY/LF/REGISTER/REGISTME.ERD` (`ef0:` on PSP Go). No discovery is needed. The
+player reads up to 0x400 bytes and parses them with export `89DC95D4` (`0x33958`). It
+then calls `BF50FCE1(alias, DOMAIN, PORT, PASSWORD)`.
+
+**Container** (`0x34afc`):
+
+| Offset | Content |
+| --- | --- |
+| 0 | magic `11 11 92 4F` |
+| 4 | N × 16 bytes of outer ciphertext; the file length minus 4 must be a multiple of 16 |
+
+The steps in order:
+
+1. Decrypt the outer layer (`0x35884` / `0x35660`). The key is `K = MD5("LFpsplfPSP")`
+   (raw bytes, `0x353c0`). Each block is 16 bytes at offset `off`. For byte `j`, with
+   `i = off + j`:
+   `p[j] = c[j] ^ MD5(p[0:j] || K[(i + i//17 + i//277) % 16])[0]`, where `p[0:j]` is
+   the plaintext already recovered in this block. Encryption uses the same formula
+   with the plaintext.
+2. The decrypted bytes hold:
+
+   | Offset | Content |
+   | --- | --- |
+   | 0–7 | inner key (8 bytes) |
+   | 8–9 | payload length, big-endian; must be ≤ file length − 0x14 |
+   | 0xa–0xb | unused |
+   | 0xc–0xf | first 4 bytes of MD5(payload plaintext) |
+   | 0x10– | payload |
+
+3. Decrypt the payload (`0x35094`): `payload[i] ^= key8[(i + i//17 + i//277) % 8]`.
+4. Check the MD5 prefix.
+
+**Payload** (`0x32e10`): `KEY:value\r\n` lines in any order, ending with a NUL. There is
+no space after the colon, and every value must end with `\r\n`. An unknown key fails
+with -14.
+
+| Key | Max length | Player use |
+| --- | --- | --- |
+| `DOMAIN:` | 0x33 | host to register with (name or IP) |
+| `PORT:` | integer | NetAV port |
+| `PASSWORD:` | 0x3f | registration code: the digest password for `lfx_registration` |
+| `MODEL:` | 0x17 | base-station model |
+| `SOFTVER:` | 7 | base-station software version |
+| `ID:` | 0x1f | base-station identifier |
+
+`MODEL` must end with a region suffix: `JP`, `US`, `TW`, `KR` or `EU`, in any case
+(export `124EB3A7`, `0x33b18`). Any other ending gives region 0, and the player stops
+with `0x80108A77`. After a successful registration the player saves DOMAIN, PORT,
+region, SOFTVER and ID as the base station's address (`0x44a74`).
+
+### 4.8 The PSP's identity
+
+The player calls `sysInfoWriteMAC(sceWlanGetEtherAddr())` and related functions. These
+fill the values sent in the registration request:
+
+| Field | Value |
+| --- | --- |
+| `ETHER_MAC_ADDR_P`, `WLAN_MAC_ADDR_P` | the WLAN MAC as 12 hex digits, upper case |
+| `INFO_SERIAL_P` | `sceNetEtherNtostr(MAC)` with the colons removed |
+| `INFO_MODEL_P` | `PSP-R…` or `PSP-TM…`, chosen by a region value |
+| `LFX_SHRD_KEY_1` | 64 bytes, sent as 128 hex digits (see below) |
+
+`LFX_SHRD_KEY_1` is
+`MD5(M+"saito") || MD5(M+"obys") || MD5(M+"motohasi") || MD5(M+"onishi")`, where `M` is
+the 12 upper-case hex digits of the MAC. The streaming login (section 5.2) uses parts of
+this key, so a server that keeps the registration request can log the PSP in later.
 
 ## 5. Streaming
 
@@ -456,7 +551,7 @@ control, status) are **[open]**.
 
 ## 6. Open questions
 
-1. Which of the two registration clients the player uses, and whether discovery must report `BaseStation_Mode: REGISTRATION` first.
+1. The letter case `sceNetEtherNtostr` gives `INFO_SERIAL_P` (PPSSPP's version uses lower case). A server only stores the value it receives, so this does not affect a server.
 2. Which `Server` header values and LFX messages the plugin expects.
 3. Whether `PSP-H264` frames are Annex B, and what bytes 8–11 of the frame header hold.
 4. Everything above is static analysis. None of it has been checked against a PSP or a
