@@ -153,7 +153,7 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 [6.61 ME 固件 AVC 分析](../docs/me-firmware-661-avc-analysis.md) 与 [AVC ASIC 各 Bank 参考](../docs/me-avc-asic-banks.md)。
 `prxdis.py` 还可解析内核 PRX 的重定位与 USB 描述符，USB 配件（摄像头、GPS、麦克风、1seg/T-DMB 电视调谐器）协议见
 [6.61 USB 配件协议](../docs/psp-usb-accessories-661.md)。
-基于该分析的 PSP-290 GPS 模拟器（pyusb，在电脑上冒充 GPS 配件向 PSP 发送定位）与 PSP 端测试程序见
+基于该分析的 PSP-290 GPS 模拟器与 PSP-300 摄像头模拟器（pyusb，在电脑上冒充配件，向 PSP 发送定位或 FFmpeg 视频）及 PSP 端测试程序见
 [`psp-usb-accessories/`](psp-usb-accessories/README.md)，尚未在真机上验证。
 
 ## H.264 残差重表达检查：`tools/h264-requant/`

@@ -136,8 +136,9 @@ offset 3  u8      payload length n (0..60)
 offset 4  u8[n]   payload
 ```
 
-This is the only PSP→accessory channel for every device in this document. Replies and data
-come back on each device's own OUT endpoints.
+This is the only PSP→accessory channel for every device in this document. Data comes back
+on each device's own OUT endpoints; the camera also answers queries with a vendor control
+request (section 5.4).
 
 ## 4. GPS receiver (`usbgps.prx`, PSP-290)
 
@@ -287,30 +288,93 @@ The public `Set*` calls are thin wrappers over it.
 - `SetReverseMode` (6) sends no command; the flip is done on the PSP side.
 - The `Set*` values are passed through unchanged as the payload byte.
 
-### 5.3 Data paths
+### 5.3 Start block **[static]**
 
-- **Replies and stills on bulk EP1 (`0x3fec`, `0x3f7c`).** A command reply is matched by
-  its command byte; up to 60 bytes are copied back to the caller. **[static]** A still
-  image starts with a **6-byte header** whose first 4 bytes are the image size (u32 LE).
-  64-byte packets follow until that size is reached or a short packet arrives. **[static]**
-- **Video on isochronous EP2 (`0x3100`).** Each transfer is up to `0x700` bytes (two
-  896-byte packets). Packets are concatenated into the frame buffer, and a transfer whose
-  length is **not a multiple of 896** ends the frame (the divide by 7×128 at `0x31f0`).
-  **[static]**
-- **Frame content.** The frames are JPEG, as the PSPSDK API describes; the driver does not
-  look inside them. **[inferred]**
+`sceUsbCamSetupVideo` checks its parameters and builds the 32-byte start block
+(`0x4298`). The worker thread sends it with command `0x01` when the game calls
+`sceUsbCamStartVideo` (`0x3a68`). Fields the emulator uses:
 
-### 5.4 Camera class requests **[static]**
+| Byte | Content |
+| --- | --- |
+| 0 | capture resolution, as a wire code |
+| 1 | output resolution, as a wire code (table `0x8de0`) |
+| 2 | frame rate, the `PspUsbCamFrameRate` value (0 = 3.75 fps … 7 = 60 fps) |
+| 6–9 | saturation, brightness, contrast and sharpness, after conversion (`0x1084`, `0x1058`, `0x10b8`) |
+| `0x1a`–`0x1d` | the game's maximum frame size, u32 LE (at most `0x8800`) |
 
-The camera driver also answers vendor interface requests (table at `0x8edc`):
+| Wire code | Resolution | Wire code | Resolution |
+| --- | --- | --- | --- |
+| 6 | 160×120 | 7 | 480×272 |
+| 5 | 176×144 | 2 | 640×480 |
+| 4 | 320×240 | 1 | 1024×768 |
+| 3 | 352×288 | 9 | 1280×960 |
+| 8 | 360×272 | | |
+
+The remaining bytes (white balance, effect, crop offsets for zoom, EV level) are
+**[inferred]** from the parameter order and not needed to produce video.
+
+### 5.4 Replies: vendor control request `0x41/0x09` **[static]**
+
+Replies do **not** use the bulk endpoint. The accessory answers a query with a vendor OUT
+control request: `bmRequestType` `0x41`, `bRequest` `0x09`, `wValue` = the command being
+answered, data stage = the reply. The handler (`0x3e94`, reply path `0x3f7c`) checks
+`wValue` against the command it is waiting for and copies up to 60 bytes back. A mismatch
+fails the call.
+
+These callers wait for a reply, with no timeout:
+
+| Command | Type | Reply | Used for |
+| --- | --- | --- | --- |
+| `0x2B` | 2 | u32 LE status. Bit 0, bit 8 and bit 16 set driver state bits `0x200`, `0x100` and `0x400`; bit 16 is the lens direction that `sceUsbCamGetLensDirection` reports. | sent by the worker thread after attach (`0x370c`). The camera is not ready until it is answered. |
+| `0x09` | 3 | u16 LE camera firmware version, stored at state `0x1b4` | sent after `0x2B` while the stored version is 0 (`0x3738`). It selects the video framing (section 5.5). |
+| `0x40`, `0x43` | 2 / 3 | value | ioctls `0x40000002`, `0x40000001` |
+
+`bRequest 0x0A` with `wValue 0x10` is an unsolicited lens-rotation notice: a u16 of 1
+clears driver state bit `0x400`, any other value sets it, and the game's lens-rotation
+callback is notified (`0x3ef4`).
+
+### 5.5 Video **[static]**
+
+**Endpoint.** Isochronous EP2 transfers are `0x700` bytes (two 896-byte packets, buffers
+set up at `0x8e0`). The completion handler (`0x30e0`) cuts each transfer into 896-byte
+blocks and closes the current block early when the transfer's length is not a multiple
+of 896. A short packet therefore ends a block.
+
+**Frame assembly** (`0x4f04`). The framing depends on the firmware version from command
+`0x09`. Below `0x500`:
+
+- A block that starts with `FF D8 FF FE` starts a frame. Those bytes are a JPEG SOI
+  followed by a comment segment, and bytes 6–9 (the first 4 bytes of the comment) hold
+  the frame's total length as u32 LE.
+- A block that starts with `FF D8` without the comment marks the frame as invalid and is
+  dropped, along with what follows until the next start.
+- Blocks are appended to one half of the work area given to `sceUsbCamSetupVideo` (it is
+  split into two frame buffers). A frame larger than half the work area is dropped.
+- A block shorter than 896 bytes ends the frame. The frame is kept only if its length
+  equals the declared length and the game has already taken the previous frame;
+  otherwise it is dropped.
+- The JPEG is handed to `sceUsbCamReadVideoFrame` unchanged, comment included.
+
+So the sender must make sure a frame's length is not a multiple of 896; one byte of
+padding after EOI does it.
+
+From version `0x500` the assembler instead looks for `FF D9` at the end of each block and
+a different 12-byte header (`0x51b8`–`0x5490`). That format is **[needs HW]**.
+
+**Stills.** These arrive on bulk EP1 (`0x3fec`). The first block carries a 6-byte header
+whose first 4 bytes are the image size (u32 LE); 64-byte packets follow until that size
+is reached or a short packet arrives.
+
+### 5.6 Other vendor requests **[static]**
+
+The camera driver also answers these vendor interface requests (table at `0x8edc`):
 
 | Request | Handling |
 | --- | --- |
 | IN `0xC1`, `0x03` | replies `{0,0,0,0,2,0}` |
 | IN `0xC1`, `0x08` | replies `{1,0,0,0,0,0,0,0}` |
 | IN `0xC1`, `0x06` | listed in the table |
-| OUT `0x41`, `0x07` and `0x09` | data stage received into a buffer |
-| OUT `0x41`, `0x0A` | data stage received only in one state (`0x956e == 0x10`) |
+| OUT `0x41`, `0x07` | data stage received into a buffer |
 
 Their meaning is **[needs HW]**.
 
@@ -383,19 +447,20 @@ For example, a computer running libusb or a USB-host microcontroller could:
 
 - act as a PSP-290: run the type check with `wValue = 4`, acknowledge SiRF commands with
   message 11, and stream SiRF messages 2, 4 and 41 on EP1;
-- send JPEG frames as a camera.
+- act as a PSP-300: answer queries `0x2B` and `0x09` with control request `0x41/0x09`,
+  then send each JPEG frame with the size comment on the isochronous endpoint.
 
 The host must open the PSP after the game has called `sceUsbStart` and `sceUsbActivate`
-with the right PID. **[inferred]** A GPS emulator built on this, with a PSP test program,
-is in [`tools/psp-usb-accessories/`](../tools/psp-usb-accessories/README.md). It passes a
-self-test against a simulated PSP but has not been run against a real PSP.
+with the right PID. **[inferred]** GPS and camera emulators built on this, with PSP test
+programs, are in [`tools/psp-usb-accessories/`](../tools/psp-usb-accessories/README.md).
+They pass self-tests against simulated PSPs but have not been run against a real PSP.
 
 **Still open:**
 
 - **[needs HW]** the meaning of the 4-byte header on the tuner packets and of the tuner
   commands;
-- **[needs HW]** the camera's setup block (command `0x01`, 32 bytes) and the vendor control
-  requests in section 5.4;
+- **[needs HW]** the rest of the camera's start block, the video framing for camera
+  firmware `0x500` and later, and the vendor requests in section 5.6;
 - **[needs HW]** the trigger of the second bus flag that the type check requires (section
   3.3).
 

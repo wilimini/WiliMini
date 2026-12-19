@@ -1,21 +1,24 @@
-# PSP-290 GPS emulator
+# PSP accessory emulators: GPS (PSP-290) and camera (PSP-300)
 
-These tools make a computer act as the PSP's GPS accessory (PSP-290), so a stock PSP
-receives a position you choose. They are built from the static analysis in
-[`docs/psp-usb-accessories-661.md`](../../docs/psp-usb-accessories-661.md), section 4.
+These tools make a computer act as a PSP accessory, so a stock PSP receives a position or
+video you choose. They are built from the static analysis in
+[`docs/psp-usb-accessories-661.md`](../../docs/psp-usb-accessories-661.md), sections 4
+and 5.
 
-**Status:** the emulator passes a self-test against a simulated PSP, and the test program
-builds with the PSPSDK. Neither has been run on a real PSP yet. Report what you see; the
+**Status:** both emulators pass self-tests against simulated PSPs, and both test programs
+build with the PSPSDK. None of them has been run on a real PSP yet. Report what you see; the
 items marked [needs HW] in the document are the likely points of failure.
 
 | File | Purpose |
 | --- | --- |
 | `sirf.py` | SiRF binary frames: builders for output messages 2, 4, 11, 12 and 41, a frame parser, and `DriverModel`, a model of how `usbgps.prx` 6.61 decodes them into `sceUsbGpsGetData` results |
 | `gps_emu.py` | The emulator (pyusb), plus `--self-test` against a simulated PSP |
-| `test_sirf.py` | Host tests: `python3 -m unittest test_sirf` |
+| `cam_emu.py` | The camera emulator: video from any FFmpeg input, plus `--self-test` |
+| `test_sirf.py`, `test_cam.py` | Host tests: `python3 -m unittest test_sirf test_cam` |
 | `gps-probe/` | PSP homebrew that starts the GPS driver stack and prints `sceUsbGpsGetData` on screen and to `gps-probe.log` |
+| `cam-probe/` | PSP homebrew that starts the camera at 480×272, 30 fps, shows the video and logs frame sizes to `cam-probe.log` (first frame saved as `cam-probe.jpg`) |
 
-## How it works
+## GPS: how it works
 
 The PSP is always the USB device, and the accessory is the USB host. The emulator:
 
@@ -35,7 +38,7 @@ The info version byte decides whether `usbgps` also waits for a packet on the se
 bulk OUT endpoint after each command. The default version `0x10` does not need one;
 `--version 0x16` or `--completion` sends it.
 
-## Running
+## GPS: running
 
 Host side: Python 3 with `pyusb` and libusb. On Linux, run as root or add a udev rule for
 `054c:0283`.
@@ -75,7 +78,7 @@ Other options:
 The same steps work with a game that supports the GPS accessory, in place of
 `gps-probe`.
 
-## Things to check on hardware
+## GPS: things to check on hardware
 
 - Which interface accepts the type check. The emulator tries every interface.
 - Whether the USB bus driver renumbers the GPS endpoints in composite mode. The emulator
@@ -83,3 +86,63 @@ The same steps work with a game that supports the GPS accessory, in place of
 - Whether `sceUsbGpsOpen` needs the completion packets (`--completion`).
 - The second bus flag the type check depends on (document section 3.3). If every
   interface answers `0x01`, this flag is the first suspect.
+
+## Camera: how it works
+
+1. Finds the PSP by VID `054C` and PID `0282` (camera mode) or `0251`, and passes the type
+   check with `wValue = 2`.
+2. Answers the driver's queries with vendor control request `0x41/0x09`, with `wValue`
+   set to the command:
+   - status `0x2B` gets 0, or `--status`;
+   - version `0x09` gets `0x0100`. Versions below `0x500` select the frame format the
+     emulator produces.
+3. On start (command `0x01`), reads the resolution, frame rate and maximum frame size
+   from the 32-byte block. It then starts FFmpeg to scale the input to that size and
+   encode it as 4:2:2 JPEG, the format of the real camera.
+4. Sends each JPEG on the isochronous endpoint:
+   - a comment segment right after SOI holds the frame's total size as u32 LE;
+   - one padding byte is added when the size would be a multiple of 896, so the frame
+     always ends with a short packet.
+
+   Frames larger than the game allows are skipped; lower the quality with
+   `--quality` (FFmpeg `-q:v`, 2 = best, 31 = smallest) if that happens.
+
+## Camera: running
+
+FFmpeg must be on `PATH`. Build the PSP program and copy `EBOOT.PBP` to
+`ms0:/PSP/GAME/CAMPROBE/`:
+
+```bash
+make -C cam-probe
+```
+
+Start `Camera probe` on the PSP, connect it, and run one of:
+
+```bash
+python3 cam_emu.py
+```
+
+```bash
+python3 cam_emu.py --input "-re -i clip.mp4"
+```
+
+```bash
+python3 cam_emu.py --input "-f v4l2 -i /dev/video0"
+```
+
+The first one sends a test pattern. `--input` takes any FFmpeg input arguments; use `-re`
+for files so they play in real time. The PSP should show the video and write
+`cam-probe.log`. Games that support the camera work the same way.
+
+Full-speed isochronous transfer carries at most 896 bytes per millisecond (about
+875 KB/s). At 480×272 and 30 fps that allows about 29 KB per frame, a little under the
+32 KB the probe allows.
+
+## Camera: things to check on hardware
+
+- Which interface `wIndex` the `0x41/0x09` replies must name. The default is the
+  camera's bulk interface; `--reply-interface` overrides it.
+- Whether a short isochronous packet completes the PSP's 1,792-byte transfer, as the
+  driver's frame-end logic assumes. The emulator leaves 2 ms between frames to be safe.
+- Whether the game's JPEG decoder accepts the frames. They are baseline 4:2:2 JPEG with
+  a comment segment.
