@@ -27,8 +27,8 @@ typedef std::vector<VideoSearchBadgeResult> VideoSearchBadgeListResult;
 
 class MediaScore {
 public:
-    float score;
-    int user_count;
+    float score = 0.0f;
+    int user_count = 0;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MediaScore, score, user_count);
 
@@ -37,9 +37,9 @@ public:
     // 搜索的类型：video/media_bangumi/media_ft 视频/影视/番剧
     std::string type;
 
-    uint64_t aid;
+    uint64_t aid = 0;
     std::string bvid;
-    uint64_t season_id;
+    uint64_t season_id = 0;
 
     std::string title;  // 部分带xml标识关键词
     std::string subtitle;
@@ -54,11 +54,11 @@ public:
 
     std::string cover;  // 封面
 
-    unsigned int play;     // 播放量
-    unsigned int danmaku;  // 弹幕数量
-    unsigned int like;     //点赞量
+    unsigned int play = 0;     // 播放量
+    unsigned int danmaku = 0;  // 弹幕数量
+    unsigned int like = 0;     //点赞量
 
-    unsigned int pubdate;  // 发布日期
+    unsigned int pubdate = 0;  // 发布日期
 
     std::string rightBottomBadge;
 
@@ -68,7 +68,8 @@ public:
 };
 
 inline void from_json(const nlohmann::json &nlohmann_json_j, VideoItemSearchResult &nlohmann_json_t) {
-    auto video_type = nlohmann_json_j.at("type").get<std::string>();
+    auto video_type = nlohmann_json_j.value("type", std::string{});
+    nlohmann_json_t.type = video_type;
     if (video_type == "video") {
         nlohmann_json_j.at("aid").get_to(nlohmann_json_t.aid);
         nlohmann_json_j.at("bvid").get_to(nlohmann_json_t.bvid);
@@ -89,25 +90,43 @@ inline void from_json(const nlohmann::json &nlohmann_json_j, VideoItemSearchResu
     } else if (video_type == "media_bangumi" || video_type == "media_ft") {
         // media_bangumi: 番剧
         // media_ft: 影视
-        nlohmann_json_j.at("season_id").get_to(nlohmann_json_t.season_id);
-        nlohmann_json_j.at("pubtime").get_to(nlohmann_json_t.pubdate);
-        nlohmann_json_j.at("cover").get_to(nlohmann_json_t.cover);
-        nlohmann_json_j.at("index_show").get_to(nlohmann_json_t.index_show);
-        nlohmann_json_j.at("media_score").get_to(nlohmann_json_t.media_score);
-        nlohmann_json_j.at("styles").get_to(nlohmann_json_t.styles);
-        nlohmann_json_j.at("areas").get_to(nlohmann_json_t.areas);
-        nlohmann_json_j.at("desc").get_to(nlohmann_json_t.desc);
-        nlohmann_json_t.cv    = pystring::replace(nlohmann_json_j.at("cv").get<std::string>(), "\n", " ");
-        nlohmann_json_t.staff = pystring::replace(nlohmann_json_j.at("staff").get<std::string>(), "\n", " ");
-        nlohmann_json_j.at("season_type_name").get_to(nlohmann_json_t.season_type_name);
+        auto optStr = [&](const char *key) -> std::string {
+            auto it = nlohmann_json_j.find(key);
+            if (it == nlohmann_json_j.end() || !it->is_string()) return {};
+            return it->get<std::string>();
+        };
+        if (auto it = nlohmann_json_j.find("season_id"); it != nlohmann_json_j.end() && it->is_number_unsigned())
+            nlohmann_json_t.season_id = it->get<uint64_t>();
+        if (auto it = nlohmann_json_j.find("pubtime"); it != nlohmann_json_j.end() && it->is_number_unsigned())
+            nlohmann_json_t.pubdate = it->get<unsigned int>();
+        nlohmann_json_t.cover = optStr("cover");
+        if (pystring::startswith(nlohmann_json_t.cover, "//")) {
+            nlohmann_json_t.cover = "https:" + nlohmann_json_t.cover;
+        }
+        nlohmann_json_t.index_show = optStr("index_show");
+        if (auto it = nlohmann_json_j.find("media_score"); it != nlohmann_json_j.end() && it->is_object()) {
+            if (auto s = it->find("score"); s != it->end() && s->is_number())
+                nlohmann_json_t.media_score.score = s->get<float>();
+            if (auto u = it->find("user_count"); u != it->end() && u->is_number_integer())
+                nlohmann_json_t.media_score.user_count = u->get<int>();
+        }
+        nlohmann_json_t.styles = optStr("styles");
+        nlohmann_json_t.areas = optStr("areas");
+        nlohmann_json_t.desc = optStr("desc");
+        nlohmann_json_t.cv    = pystring::replace(optStr("cv"), "\n", " ");
+        nlohmann_json_t.staff = pystring::replace(optStr("staff"), "\n", " ");
+        nlohmann_json_t.season_type_name = optStr("season_type_name");
 
         if (nlohmann_json_j.contains("badges") && nlohmann_json_j.at("badges").is_array() &&
-            nlohmann_json_j.at("badges").size() > 0) {
-            nlohmann_json_j.at("badges")[0].get_to(nlohmann_json_t.badge);
+            !nlohmann_json_j.at("badges").empty() && nlohmann_json_j.at("badges")[0].is_object()) {
+            const auto &b = nlohmann_json_j.at("badges")[0];
+            if (auto t = b.find("text"); t != b.end() && t->is_string()) nlohmann_json_t.badge.text = t->get<std::string>();
+            if (auto bg = b.find("bg_color"); bg != b.end() && bg->is_string()) nlohmann_json_t.badge.bg_color = bg->get<std::string>();
         }
     }
 
-    nlohmann_json_j.at("title").get_to(nlohmann_json_t.title);
+    if (auto it = nlohmann_json_j.find("title"); it != nlohmann_json_j.end() && it->is_string())
+        nlohmann_json_t.title = it->get<std::string>();
 }
 
 typedef std::vector<VideoItemSearchResult> VideoItemSearchListResult;

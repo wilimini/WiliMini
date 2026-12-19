@@ -590,10 +590,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         }
     }
     lastHasOverlay_ = hasOverlay;
+    const bool tv = tvOutMode_ > 0;
+    const bool interlaced = isInterlacedTvMode(tvOutMode_);
     // Wait until the previous NEXTFRAME swap has latched on VBlank before
     // drawing into the other display page, so the GE never overwrites the
-    // live front buffer while the display is scanning it out.
-    if (hasFlipped_ && sceDisplayGetVcount() == lastFlipVcount_)
+    // live front buffer while the display is scanning it out. Interlaced
+    // TV-out draws into an offscreen progressive buffer and waits for VBlank
+    // right before copying fields into the single-buffered scanout buffer.
+    if (!interlaced && hasFlipped_ && sceDisplayGetVcount() == lastFlipVcount_)
         sceDisplayWaitVblankStart();
     sceGuStart(GU_DIRECT, commands_);
     sceGuOffset(2048 - screenW_ / 2, 2048 - screenH_ / 2);
@@ -604,8 +608,6 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_ALPHA_TEST);
 
-    const bool tv = tvOutMode_ > 0;
-    const bool interlaced = isInterlacedTvMode(tvOutMode_);
     if (tv) {
         const int aspectW = tvAspect43_ ? 4 : 16;
         const int aspectH = tvAspect43_ ? 3 : 9;
@@ -860,20 +862,20 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         // the clean source frame without consuming a 3rd 1.47 MiB VRAM page.
         saveYuvFrame(*yuvFrame);
     }
-    if (interlaced) {
-        // Split the progressive 720x480 composition buffer into odd/even NTSC
-        // interlaced fields in the 720x503 scanout buffer.
-        sceGuTexSync();
-        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                       vram(768 * 4), 0, 0, 768, vram(tvFrameBytes));
-        sceGuTexSync();
-        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                       vram(0), 0, 0, 768, vram(tvFrameBytes + 768 * 262 * 4));
-        sceGuTexSync();
-    }
     sceGuFinish();
     sceGuSync(0, 0);
     if (interlaced) {
+        // The 720x503 interlaced scanout buffer is single-buffered in 4 MiB
+        // EDRAM; wait for VBlank before splitting odd/even fields into it so
+        // the EDRAM copy completes before active scanout begins.
+        sceDisplayWaitVblankStart();
+        sceGuStart(GU_DIRECT, commands_);
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       vram(768 * 4), 0, 0, 768, vram(tvFrameBytes));
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       vram(0), 0, 0, 768, vram(tvFrameBytes + 768 * 262 * 4));
+        sceGuFinish();
+        sceGuSync(0, 0);
         if (!hasFlipped_) {
             sceDisplaySetFrameBuf(vram(tvFrameBytes), 768,
                                   PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);

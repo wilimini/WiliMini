@@ -183,6 +183,8 @@ public:
     bool searchInputSelected() const;
     void removeSearchHistory();
     SearchView searchView() const { return root().searchView; }
+    SearchType searchType() const { return root().searchType; }
+    void switchSearchType(int direction);
     const std::vector<SearchTopic> &searchTopics() const { return root().searchTopics; }
     const std::string &searchError() const { return root().searchError; }
     void retry();
@@ -329,6 +331,7 @@ private:
     std::string completedCoverKey_;
     bool coverActive_ = false, coverDirty_ = true, coverEnabled_ = false;
     SearchView coverSearchView_ = SearchView::Landing;
+    SearchType coverSearchType_ = SearchType::Video;
     bool coverSucceeded_ = false;
     Screen coverScreen_ = Screen::Home;
     Tab coverTab_ = Tab::Recommend;
@@ -345,6 +348,7 @@ private:
     bool prefetch_ = false, prefetchPromoted_ = false;
     int pfPage_ = 1;
     std::string pfQuery_;
+    SearchType pfSearchType_ = SearchType::Video;
     uint64_t pfGeneration_ = 0;
     BrowseRequest pfBrowse_;
     uint64_t prefetchRetryAt_ = 0;
@@ -445,6 +449,7 @@ private:
     enum class PendingAction { None, Comments, MoreComments };
     PendingAction pendingAction_ = PendingAction::None;
     std::string jobQuery_;
+    SearchType jobSearchType_ = SearchType::Video;
     VideoCard jobCard_{};
     int jobResult_ = -1;
     std::string jobError_;

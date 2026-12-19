@@ -29,6 +29,7 @@ struct VideoCard {
     std::string mid;
     uint64_t aid = 0;
     uint64_t cid = 0;
+    uint64_t seasonId = 0;
     uint64_t views = 0;
     int duration = 0;
     int64_t startMs = 0;
@@ -101,6 +102,7 @@ struct RootRoute {
     size_t selection = 0, tabSelections[5]{};
     int navigationSelection = 0;
     SearchView searchView = SearchView::Landing;
+    SearchType searchType = SearchType::Video;
     size_t searchLandingSelection = 0;
     std::string query, searchError;
     std::vector<SearchTopic> searchTopics;

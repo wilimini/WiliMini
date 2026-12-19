@@ -378,9 +378,9 @@ void configureUiDisplay() {
 void presentUiSurface() {
 #if BILI_EXTENDED_FEATURES
     if (uiTvMode != WILI_TV_OUT_OFF) {
-        if (hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
-            sceDisplayWaitVblankStart();
         const bool interlaced = isUiTvInterlaced(uiTvMode);
+        if (!interlaced && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+            sceDisplayWaitVblankStart();
         const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
         // Scale the 16:9 (480x272) UI surface using the exact same aspect-ratio
         // rule as playing a 16:9 video: 720x480 full-frame on a 16:9 TV, or
@@ -434,16 +434,6 @@ void presentUiSurface() {
         sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
                        2 * kStrips, nullptr, verts);
 
-        if (interlaced) {
-            sceGuTexSync();
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
-            sceGuTexSync();
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
-            sceGuTexSync();
-        }
-
         // Restore the 480x272 offscreen target for the next UI or sceUtility frame.
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
         sceGuOffset(2048 - 240, 2048 - 136);
@@ -453,6 +443,14 @@ void presentUiSurface() {
         sceGuSync(0, 0);
 
         if (interlaced) {
+            sceDisplayWaitVblankStart();
+            sceGuStart(GU_DIRECT, commands);
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
+            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
+            sceGuFinish();
+            sceGuSync(0, 0);
             if (!hasSwapped) {
                 sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
                                       PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
@@ -1707,8 +1705,34 @@ void drawHeader(const pspapp::App& app) {
              app.tab() == pspapp::Tab::Mine ? "我的" : app.tab() == pspapp::Tab::Search ? "搜索" : "首页", 290);
     if (!mat) fillRect(38, 26, 430, 1, kLine);
     if (app.tab() == pspapp::Tab::Search) {
-        const char* meta = app.searchView() == pspapp::SearchView::History ? "历史" :
-                           app.searchView() == pspapp::SearchView::Results ? "视频" : "热搜";
+        if (app.searchView() == pspapp::SearchView::Results) {
+            const pspapp::SearchType types[3] = {
+                pspapp::SearchType::Video, pspapp::SearchType::Bangumi, pspapp::SearchType::Cinema};
+            const uint32_t activeCol = mat ? kMatOnAppBar : kPink;
+            const uint32_t dimCol = mat ? kMatAppBarDim : kTextDim;
+            const int iconY = mat ? 8 : 6;
+            const int labelY = mat ? 6 : 5;
+            const int lW = bitmapMeasure(BTN_L, 12);
+            const int rW = bitmapMeasure(BTN_R, 12);
+            int totalW = lW + 6 + rW;
+            int tabWs[3]{};
+            for (int i = 0; i < 3; ++i) {
+                tabWs[i] = std::max(32, bitmapMeasure(pspapp::searchTypeLabel(types[i]), 12) + 8);
+                totalW += tabWs[i] + (i < 2 ? 6 : 0);
+            }
+            int x = (mat ? (left + span) : 468) - totalW;
+            drawText(x, iconY, 0.5f, dimCol, BTN_L, lW + 4);
+            x += lW + 6;
+            for (int i = 0; i < 3; ++i) {
+                const bool sel = app.searchType() == types[i];
+                drawText(x, labelY, 0.6f, sel ? activeCol : dimCol, pspapp::searchTypeLabel(types[i]), tabWs[i], true);
+                if (sel) fillRect(x + 4, mat ? 25 : 24, tabWs[i] - 8, mat ? 3 : 2, activeCol);
+                x += tabWs[i] + (i < 2 ? 6 : 0);
+            }
+            drawText(x + 2, iconY, 0.5f, dimCol, BTN_R, rW + 4);
+            return;
+        }
+        const char* meta = app.searchView() == pspapp::SearchView::History ? "历史" : "热搜";
         if (mat) {
             drawText(426, 8, 0.5f, kMatAppBarDim, meta, 42);
         } else {
@@ -2862,7 +2886,7 @@ void drawSearchMetro(const pspapp::App& app) {
     drawText(12, listBounds.y0 - 2, 0.5f, app.searchError().empty() ? kTextDim : kPink,
              app.searchError().empty() ? "关键词：" + app.query() : app.searchError() + " · " BTN_TRIANGLE " 重试", 380);
     drawText(12, listBounds.y0 + 24, 0.7f, kText, app.busy() ? "正在搜索…" :
-             app.searchError().empty() ? "没有找到相关视频" : "搜索未完成", 440);
+             app.searchError().empty() ? ("没有找到相关" + std::string(pspapp::searchTypeLabel(app.searchType()))) : "搜索未完成", 440);
     drawWrapped(12, listBounds.y0 + 50, 0.5f, kTextDim,
                 app.searchError().empty() ? BTN_SQUARE " 修改关键词，" + std::string(app.preferences().backButton()) + " 返回搜索"
                                           : app.searchError(), 440, 3, 16);
@@ -4308,9 +4332,9 @@ void drawSearch(const pspapp::App& app) {
     if (cards.empty()) {
         if (mat) drawMaterialCard(left, 76, span, 76, 4, false);
         drawText(mat ? left + 14 : left, 91, 0.7f, kText, app.busy() ? "正在搜索…" :
-                 app.searchError().empty() ? "没有找到相关视频" : "搜索未完成", span - 28);
+                 app.searchError().empty() ? ("没有找到相关" + std::string(pspapp::searchTypeLabel(app.searchType()))) : "搜索未完成", span - 28);
         drawWrapped(mat ? left + 14 : left, 117, 0.5f, kTextDim,
-                    app.searchError().empty() ? BTN_SQUARE " 修改关键词，" + std::string(app.preferences().backButton()) + " 返回搜索" : app.searchError(),
+                    app.searchError().empty() ? BTN_L " " BTN_R " 切换分类，" BTN_SQUARE " 修改关键词，" + std::string(app.preferences().backButton()) + " 返回搜索" : app.searchError(),
                     span - 28, 3, 16);
         return;
     }
@@ -4320,16 +4344,19 @@ void drawSearch(const pspapp::App& app) {
         const auto& card = cards[i];
         const int y = (mat ? 52 : 56) + static_cast<int>(row) * (mat ? 67 : 65);
         const bool active = contentFocus && app.selection() == i;
+        const std::string meta = card.seasonId != 0
+            ? card.author
+            : (card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration));
         if (mat) {
             drawMaterialCard(left, y, span, 62, 4, active);
             drawCover(card.bvid, left + 6, y + 3, 100, 56);
             drawWrapped(left + 114, y + 4, 0.7f, active ? kPink : kText, card.title, span - 122, 2, 18);
-            drawText(left + 114, y + 43, 0.5f, kTextDim, card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration), span - 122);
+            drawText(left + 114, y + 43, 0.5f, kTextDim, meta, span - 122);
         } else {
             const uint32_t shade = mark(i, y, 54);
             drawCover(card.bvid, 39, y, 100, 56);
             drawWrapped(147, y, 0.7f, shade, card.title, 320, 2, 18);
-            drawText(147, y + 40, 0.5f, kTextDim, card.author + " · " + formatCount(card.views) + " · " + formatDuration(card.duration), 320);
+            drawText(147, y + 40, 0.5f, kTextDim, meta, 320);
         }
     }
 }
