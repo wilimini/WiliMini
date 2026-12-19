@@ -60,53 +60,172 @@ lines (`0x3c2c8`) and accepted only if all seven required fields are present:
 
 The sender's IP address is stored with the reply.
 
+The search goes out from an unbound UDP socket with `SO_BROADCAST` set (`0x3c9b8`), so
+its source port is random. The search is sent to port 7777 at a per-interface target
+address (normally broadcast). The reply is read with `recvfrom` on the same socket, so
+a base station must answer **unicast to the source address and port of the `SEARCH`**.
+The `Port:` line is added only in search modes 1 and 2, and its value is the constant 7777.
+
 ## 4. Registration **[static]**
 
-Registration pairs the PSP with a base station. There are two variants, distinguished by
-the digest username:
+Registration pairs the PSP with a base station over HTTP on the base station's NetAV
+port. The middleware contains **two clients** for it. Both use the same URL, digest
+login and AES key, but they differ in details. A server should accept both.
 
-- `lfx_registration`: the digest password is the code the user enters (`0x31958`).
-- `lfx_easy_registration`: the password is derived from the entered code (`0x31868`,
-  `0x367e4`). **[open]**
+- **A. "LFX Registration"** (`0x3a1e0`). The registration object's methods `0x31958`
+  (normal) and `0x31868` (easy) open a TCP connection (`0x3abb8`) and run it. The PSP
+  stores the result in `regist.cfg` itself.
+- **B. NetAV registration** (`0xe6cc`, reached through the NetAV object's method
+  `0xcec`). It returns the decrypted reply to the plugin.
 
-The HTTP client (`0xe6cc`) talks to `http://<host>[:port]/lfx/registration`:
+Which one the player's registration screen calls has not been traced. The function
+tables are at `0x61248` (A) and `0x61770` (B).
 
-1. `GET /lfx/registration` with `Connection: Keep-Alive`. The client requires a
-   `401` reply carrying a `WWW-Authenticate: Digest …` challenge.
-2. `POST /lfx/registration` with `Transfer-Encoding: chunked` and a digest
-   `Authorization` header (username and password as above).
-3. The request body is one chunk (`%x\r\n<data>\r\n0\r\n\r\n`) holding the PSP's details,
-   encrypted:
+### 4.1 Username and password
 
-   ```
-   REGISTRATION_VER: 1.0.1
-   ACCEPTABLE_MODEL: *
-   ALIAS: %s
-   ETHER_MAC_ADDR_P: %s
-   WLAN_MAC_ADDR_P: %s
-   INFO_SERIAL_P: %s
-   INFO_MODEL_P: %s
-   LFX_SHRD_KEY_1: %s
-   ```
+| Mode | Digest username | Password |
+| --- | --- | --- |
+| normal | `lfx_registration` | the code the user enters |
+| easy | `lfx_easy_registration` | derived from the entered code (below) |
 
-4. The client requires `200`, checks the `Authentication-Info` header (section 5.2), and
-   reads a chunked or `Content-Length` body. It decrypts the body with the same key and
-   hands the plaintext to the registration store (`0x3751c`).
+**Easy-registration password** (`0x367e4`): the result is 32 lower-case hex digits.
 
-**Encryption.** AES-128 in ECB mode (a Rijndael reference implementation, key schedule at
-`0x24c08`; mode 0 = ECB and direction 0 = encrypt in `0x26aa8`). The plaintext is
-zero-padded to a multiple of 16 bytes, with room for at least its NUL. The key is built
-as follows:
-
-```
-key = 16 bytes of "Sony Location Fre"   (from "Sony Location Free TV")
-strlcpy(key, password, 17)              (the password overwrites the start, then a NUL)
+```python
+SALT = (b'no acceptable models\n\x00\x00\n\x00invalid registration callback\r\n\x00'
+        b'easy registration available\r\n\x00\r\n\x01\x02\x00')    # 92 bytes at 0x603e0
+def easy_password(code: str) -> str:
+    c = code.encode(); n = len(c)
+    buf = bytearray(c + SALT)
+    x = buf[0]
+    for i in range(len(buf)):                       # 32-bit unsigned arithmetic
+        u = ((c[x % n] + x) * 0x6faeb3 + 0x498b21b) % 2**32 % 0xffff
+        x = ((c[u % n] + u) * 0x50f03 + 0x31547e9) % 2**32 % 0xffff
+        buf[i] ^= c[x % n] ^ (x & 0xff)
+    return hashlib.md5(bytes(buf)).hexdigest()
 ```
 
-So a password of `1234` gives the key `"1234\0Location Fre"`[:16]. **[static]**
+The code's bytes are signed `char`s on the PSP. This only matters for non-ASCII codes.
 
-**The PSP's identity.** The plugin sets the values the request carries through
-`0xbe8`; each is a NUL-terminated string checked against its size:
+### 4.2 AES key and body encryption
+
+Both clients encrypt with AES-128 in ECB mode (a Rijndael implementation, key schedule
+at `0x24c08`). The key is built like this (`0x390a8`, `0x38eec`):
+
+```
+key = "Sony Location Fr"                  (strncpy of "Sony Location Free TV", 16)
+strncpy(key, password, min(len(password) + 1, 16))
+```
+
+A 4-digit code `1234` therefore gives `"1234\0Location Fr"`. An easy-registration password
+is 32 hex digits, so only its first 16 characters are used.
+
+To encrypt, the plaintext is placed in a zeroed buffer of `((len + 16) / 16) * 16` bytes,
+and `ceil(len / 16)` blocks are encrypted. When `len` is a multiple of 16, the last
+block of the buffer is sent as plain zeros. To decrypt, the PSP processes
+`ceil(len / 16)` blocks of whatever it received.
+
+### 4.3 Client A exchange (`0x3a1e0`)
+
+1. ```
+   GET /lfx/registration HTTP/1.1
+   Host: <host>:<port>
+   User-Agent: LFXStreamingClient
+   Proxy-Connection: Keep-Alive
+   Connection: Keep-Alive
+   Pragma: no-cache
+   Cache-control: no-cache, no-store
+   ```
+   (With a proxy, the request line has `<host>:<port>/lfx/registration`.)
+
+   The reply must be `401` with `WWW-Authenticate` carrying a non-empty `nonce`. The
+   PSP reads `realm` (31 characters at most), `nonce` (32), `qop` (7) and also
+   `algorithm` and `domain`. A `503` is mapped to an error by its reason phrase:
+
+   - `Unauthorized`
+   - `Incompatible`
+   - `Service Unavailable (in use)`
+   - `Service Unavailable (connection mode)`
+   - `Service Unavailable (setting mode)`
+   - `Service Unavailable (registration mode)`
+   - `Service Unavailable (disabled)`
+   - `Service Unavailable (version up)`
+   - `Service Unavailable`
+
+   Any other status fails.
+
+2. The PSP then sends this request and its body (`0x3a0ec`):
+   ```
+   POST /lfx/registration HTTP/1.1
+   Host: …   User-Agent: LFXStreamingClient   Proxy-Connection / Connection: Keep-Alive
+   Authorization: Digest username="…", realm="…", uri="/lfx/registration", algorithm=MD5,
+       nonce="…", cnonce="…", qop="<qop from the challenge>", nc=00000001, response="…"
+   Pragma / Cache-control
+   Transfer-Encoding: chunked
+   ```
+   (The `Authorization` header is one line on the wire.)
+
+   - `nc` is **decimal** (`%08d`) and starts at 1.
+   - `response = MD5(HA1:nonce:nc:cnonce:qop:HA2)`, with `HA1 = MD5(user:realm:password)`
+     and `HA2 = MD5("GET:" + uri)`. The method in `HA2` is `GET` even though the request
+     is a POST. All values are lower-case hex.
+   - The `cnonce` is the MD5 of two random numbers.
+   - The body is one chunk, followed by the `0` chunk. It holds the encrypted plaintext
+     (`0x36b9c`):
+
+   ```
+   REGISTRATION_VER: 1.0.5.0            (or the value saved in regist.cfg)
+   ACCEPTABLE_MODEL: !*TW==1.0.3.0,*    (default)
+   ALIAS: <alias passed by the caller>  (template default "Primary Monitor")
+   ETHER_MAC_ADDR_P: <12 hex digits>
+   WLAN_MAC_ADDR_P: <12 hex digits>
+   INFO_SERIAL_P: <serial>
+   INFO_MODEL_P: <model>
+   LFX_SHRD_KEY_1: <hex>
+   ```
+   Extra lines from an optional buffer may follow. The values come from the PSP's system
+   information (`0x36294`, with ids `0`, `0x200`, `0x700`, `0x780` and `0x400`).
+
+3. The reply must be `200`; a `401` means a wrong code. The body (chunked or by
+   `Content-Length`) is checked as follows:
+   - `Registration OK` + line break, optionally followed by the encrypted reply (4.5).
+     The PSP decrypts what follows the first line break and stores the fields.
+   - `Registration NG: duplicated`
+   - `Registration NG: bad request`
+   - `Registration NG: write failed`
+   - `Registration NG: exceeds maximum monitors`
+   - `Registration NG: incompatible version`
+   - `Registration NG: incompatible model`
+   - `Registration NG: registration disabled`
+
+   Each `Registration NG` line maps to its own error.
+
+Client A does not check `Authentication-Info`.
+
+### 4.4 Client B exchange (`0xe6cc`)
+
+The URL is the same, `/lfx/registration`. The request sequence matches client A, with
+these differences:
+
+- the body comes from `0xf650` (format below);
+- the digest is built by `0x1e0d0` (section 5.2 rules, but with the real method and URI);
+- the `200` reply must carry `Authentication-Info` with the client's `cnonce` and `nc`;
+- the whole reply body is decrypted and returned to the caller.
+
+The body format:
+
+```
+REGISTRATION_VER: 1.0.1
+ACCEPTABLE_MODEL: *
+ALIAS: %s
+ETHER_MAC_ADDR_P: %s
+WLAN_MAC_ADDR_P: %s
+INFO_SERIAL_P: %s
+INFO_MODEL_P: %s
+LFX_SHRD_KEY_1: %s
+```
+
+The identity it sends is set by the plugin through `0xbe8`. Each value is a
+NUL-terminated string checked against its size:
 
 | Field | Size | Notes |
 | --- | --- | --- |
@@ -120,9 +239,11 @@ So a password of `1234` gives the key `"1234\0Location Fre"`[:16]. **[static]**
 The built-in defaults (used before the plugin sets anything) are `PSP-OTW`,
 `343332313000`, `P0000001`, `PSP-JP` and the hex of `"0123456789…"`.
 
-**The reply** **[static]**. After decryption the body is `NAME: value` lines, split at
-the first `:` with leading spaces removed (`0x35ed8`). It reads up to six known names
-into fixed buffers (the size includes the NUL):
+### 4.5 Reply content
+
+The decrypted reply is `NAME: value` lines, split at the first `:` with leading spaces
+removed (`0x35ed8`). Up to six known names are read into fixed buffers; each size
+includes the NUL:
 
 | Name | Size |
 | --- | --- |
@@ -133,13 +254,14 @@ into fixed buffers (the size includes the NUL):
 | `INFO_SERIAL_B` | 16 |
 | `INFO_MODEL_B` | 16 |
 
-These are written to `regist/00/…` in `regist.cfg`. The PSP writes `STATUS` as `2`
-itself. `regist/00/PASSWORD` is filled elsewhere, apparently from the code the user
-entered. **[inferred]**
+Client A writes these to `regist/00/…` in `regist.cfg` and sets `STATUS` to `2` itself
+(`0x37198`). The plaintext should be NUL-padded, because the PSP decrypts slightly more
+than the reply's length.
 
-**Easy registration** derives the password from the entered code (`0x31868`,
-`0x367e4`). **[open]** A second, older registration path opens a plain TCP connection
-(`0x3abb8` → `0x3a1e0`). **[open]**
+### 4.6 Where the PSP registers
+
+The methods take the host and port from their caller, normally the base station found
+by discovery. A fallback (`0x3ae14`) reads them from a stored setting. **[inferred]**
 
 ## 5. Streaming
 
@@ -334,7 +456,7 @@ control, status) are **[open]**.
 
 ## 6. Open questions
 
-1. Easy registration's password derivation, and the older TCP registration path.
+1. Which of the two registration clients the player uses, and whether discovery must report `BaseStation_Mode: REGISTRATION` first.
 2. Which `Server` header values and LFX messages the plugin expects.
 3. Whether `PSP-H264` frames are Annex B, and what bytes 8–11 of the frame header hold.
 4. Everything above is static analysis. None of it has been checked against a PSP or a
