@@ -190,17 +190,45 @@ SiRF input messages used:
 | `0xA6` (166) | Set Message Rate | turns off output messages 9, 7, 27 and 13 (4 frames at `0x57a8`) |
 | `0xA7` (167) | Set Low Power Acquisition Parameters | fixed frame at `0x5790` |
 
-After each command the driver waits for SiRF output message 11 (Command Acknowledgment)
-with that ID (`0x49d8`).
+After each command the driver waits up to 10 s for SiRF output message 11 (Command
+Acknowledgment) or 12 (Command Negative Acknowledgment) whose second byte is the command
+ID (`0x49d8`). Message 11 returns 0 and message 12 returns −1.
 
-SiRF output messages parsed:
+SiRF output messages parsed. A background thread reads 128 bytes at a time from the EP1
+ring (`0x389c`, loop at `0xdf8`), runs the frame parser (`0x4138`, jump table at `0x5800`;
+frames with length ≥ `0x400` are dropped) and dispatches on the message ID (`0x39a4`):
 
-- **Message 2, Measured Navigation Data** (41-byte payload, `0x4758`): ECEF X/Y/Z,
-  mode 1, HDOP, number of satellites and the PRN list. The driver converts ECEF to
-  latitude/longitude/altitude itself (trigonometry at `0x306c`) to fill
-  `SceUsbGpsPositionData`.
-- **Message 4, Measured Tracker Data** (188-byte payload, `0x48d4`): per channel, the SV ID,
-  azimuth×3/2, elevation/2 and C/N0. These fill `SceUsbGpsSatelliteData`.
+| ID | SiRF name | Parser | Used for |
+| --- | --- | --- | --- |
+| 41 | Geodetic Navigation Data (91-byte payload) | `0x4540` | UTC date and time, latitude and longitude (×1e-7°), altitude MSL (cm), speed over ground (cm/s, converted to km/h), course (°×100), HDOP (×5) |
+| 2 | Measured Navigation Data (41-byte payload) | `0x4758` | mode 1 (fix type and the DGPS bit), the PRNs used in the fix; ECEF X/Y/Z is stored for a valid fix, probably for the `ecef` section of the saved init data **[inferred]** |
+| 4 | Measured Tracker Data (188-byte payload) | `0x48d4` | per channel: SV ID, azimuth (byte×3/2), elevation (byte/2) and the first C/N0 value; channels with SV ID 0 are skipped |
+| 18 | OkToSend | `0x49a8` | flow control in power-save mode **[inferred]** |
+| 11, 12 | Ack / Nack | `0x49d8` | command completion, above |
+
+`sceUsbGpsGetData` (builder at `0x3f34`) combines them:
+
+- `mode` = 3D (2) when `mode1 & 7` is 4 or 6, 2D (1) when it is 1–5, otherwise
+  not available (0).
+- When `mode` is not 0, `quality` = DGPS (2) if bit 7 of `mode1` is set, else GPS (1), and
+  latitude, longitude, altitude, speed and course are copied from message 41.
+- The date, time and HDOP are copied from message 41 in every case.
+- A satellite is marked as used when its ID is in the message 2 PRN list.
+
+The trigonometry at `0x306c` belongs to `sceUsbGpsResetInitialPosition`, which converts a
+latitude/longitude given by the game into ECEF for the reset message; the driver never
+converts the receiver's output.
+
+If the background read times out (`0x800201a8`), the driver calls `sceUsbRestart(2000)`.
+A receiver therefore has to keep the stream flowing, as a real one does at 1 Hz.
+
+**Attach and completion.** The attach callback (`0x2064`) reads the accessory info from
+section 3.3: byte 3 is stored as a version (`0xb1`) and bytes 4–5 as a u16 (`0xb4`).
+With a version of at least `0x16`, each type-3 message completes when a packet arrives on
+EP2. With a lower version it completes when the interrupt transfer finishes, and the
+driver pauses between chunks: 320 ms when the baud is 4,800, 9,600 or 38,400, otherwise
+24 ms. **[static]** Whether the info block has arrived when the attach callback runs is
+**[needs HW]**.
 
 ### 4.4 Saved assistance data **[static]**
 
@@ -353,12 +381,14 @@ The 1seg app enables the bus with PID `0x2CA` (section 3.1).
 **Practical consequence.** Any USB host that answers as the accessory can feed a stock PSP.
 For example, a computer running libusb or a USB-host microcontroller could:
 
-- act as a PSP-290: run the type check with `wValue = 4`, then stream SiRF messages 2 and 4
-  on EP1;
+- act as a PSP-290: run the type check with `wValue = 4`, acknowledge SiRF commands with
+  message 11, and stream SiRF messages 2, 4 and 41 on EP1;
 - send JPEG frames as a camera.
 
 The host must open the PSP after the game has called `sceUsbStart` and `sceUsbActivate`
-with the right PID. **[inferred]** No such emulator has been written or tested.
+with the right PID. **[inferred]** A GPS emulator built on this, with a PSP test program,
+is in [`tools/psp-usb-accessories/`](../tools/psp-usb-accessories/README.md). It passes a
+self-test against a simulated PSP but has not been run against a real PSP.
 
 **Still open:**
 
