@@ -66,7 +66,14 @@ address (normally broadcast). The reply is read with `recvfrom` on the same sock
 a base station must answer **unicast to the source address and port of the `SEARCH`**.
 The `Port:` line is added only in search modes 1 and 2, and its value is the constant 7777.
 
+The player (`0x309cc`) reads a region from the last two characters of `Model`: `JP`, `US`,
+`TW`, `KR` or `EU`, upper case only. Any other ending gives region 0, and registration then
+stops with `0x80108A77` (section 4.6). When `NETIF` is missing, the player uses `0x98`.
+
 ## 4. Registration **[static]**
+
+A base-station server built from sections 3 and 4 is in
+[`tools/locationfree/`](../tools/locationfree/README.md).
 
 Registration pairs the PSP with a base station over HTTP on the base station's NetAV
 port. The middleware contains two clients for it. **Only client A is used in 6.61.**
@@ -153,7 +160,11 @@ block of the buffer is sent as plain zeros. To decrypt, the PSP processes
    - `Service Unavailable (version up)`
    - `Service Unavailable`
 
-   Any other status fails.
+   Any other status fails. The PSP does not read a body after this `401`, so it should
+   carry `Content-Length: 0`; the `POST` follows on the same connection. The challenge
+   values are found with `strstr` (`0x39450`). A value is either quoted, or ends at one of
+   `, \t\r\n`. A `nonce=` preceded by `c` is skipped once, so `cnonce=` is not mistaken
+   for it.
 
 2. The PSP then sends this request and its body (`0x3a0ec`):
    ```
@@ -200,6 +211,14 @@ block of the buffer is sent as plain zeros. To decrypt, the PSP processes
    - `Registration NG: registration disabled`
 
    Each `Registration NG` line maps to its own error.
+
+   With `Content-Length` the PSP reads exactly that many bytes. With chunked encoding it
+   reads `%x` size lines and expects `0\r\n\r\n` at the end. The line break after
+   `Registration OK` may be `\r\n`, `\r` or `\n` (`0x359ec`). The PSP then decrypts
+   `ceil(total / 16)` blocks starting after the break, where `total` is the length of the
+   **whole** body. This runs past the end of the ciphertext, so the plaintext must contain
+   a NUL. The reply lines must each end with a line break: a final line without one is
+   ignored, and a line without `:` makes the PSP report `bad request`.
 
 Client A does not check `Authentication-Info`.
 

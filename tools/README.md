@@ -155,6 +155,9 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 [6.61 USB 配件协议](../docs/psp-usb-accessories-661.md)。
 基于该分析的 PSP-290 GPS 模拟器与 PSP-300 摄像头模拟器（pyusb，在电脑上冒充配件，向 PSP 发送定位或 FFmpeg 视频）及 PSP 端测试程序见
 [`psp-usb-accessories/`](psp-usb-accessories/README.md)，尚未在真机上验证。
+LocationFree 播放器（6.61）的发现与注册协议见 [LocationFree 协议笔记](../docs/locationfree-protocol-661.md)；
+基于该分析的基站服务端（UDP 7777 发现、`/lfx/registration` 注册、`REGISTME.ERD` 生成）见
+[`locationfree/`](locationfree/README.md)，仅通过模拟 PSP 的主机测试，尚未在真机上验证，串流尚未实现。
 
 ## H.264 残差重表达检查：`tools/h264-requant/`
 
