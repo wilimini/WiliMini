@@ -151,6 +151,8 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 可识别 AVC 自定义指令 `avc_rd`/`avc_wr`。解出的固件和反汇编清单不得提交。
 用法见 [README](me-firmware-re/README.md)，分析结果见
 [6.61 ME 固件 AVC 分析](../docs/me-firmware-661-avc-analysis.md) 与 [AVC ASIC 各 Bank 参考](../docs/me-avc-asic-banks.md)。
+`prxdis.py` 还可解析内核 PRX 的重定位与 USB 描述符，USB 配件（摄像头、GPS、麦克风、1seg/T-DMB 电视调谐器）协议见
+[6.61 USB 配件协议](../docs/psp-usb-accessories-661.md)。
 
 ## H.264 残差重表达检查：`tools/h264-requant/`
 
