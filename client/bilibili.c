@@ -526,6 +526,15 @@ static int request(const char *url,Sink *sink) {
     }
     if(headers)curl_easy_setopt(c,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(c,CURLOPT_CAINFO,"cacert.pem");
+    curl_easy_setopt(c,CURLOPT_SSL_CIPHER_LIST,
+                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
+                     "ECDHE-RSA-CHACHA20-POLY1305:"
+                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
+                     "ECDHE-RSA-AES128-GCM-SHA256:"
+                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
+                     "ECDHE-RSA-AES256-GCM-SHA384:"
+                     "ECDHE-ECDSA-AES128-SHA256:"
+                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,authenticated?0L:1L);
     if(sink->response && bili_http_login_host(url))curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
@@ -771,6 +780,11 @@ static BiliStreamCache active_stream;
 #ifndef BILI_RANGE_CACHE_BYTES
 #define BILI_RANGE_CACHE_BYTES (512u * 1024u)
 #endif
+static unsigned bili_video_range_cache_bytes = BILI_RANGE_CACHE_BYTES;
+
+void bili_set_video_range_cache(unsigned bytes) {
+    bili_video_range_cache_bytes = bytes >= BILI_RANGE_CACHE_BYTES ? bytes : BILI_RANGE_CACHE_BYTES;
+}
 #ifndef BILI_RANGE_BACK_BYTES
 #define BILI_RANGE_BACK_BYTES (64u * 1024u)
 #endif
@@ -967,6 +981,17 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+    /* Prefer ChaCha20-Poly1305 on PSP Allegrex (no AES-NI / CLMUL): software
+     * ChaCha20-Poly1305 avoids slow GF(2^128) GHASH in AES-GCM. */
+    curl_easy_setopt(curl, CURLOPT_SSL_CIPHER_LIST,
+                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
+                     "ECDHE-RSA-CHACHA20-POLY1305:"
+                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
+                     "ECDHE-RSA-AES128-GCM-SHA256:"
+                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
+                     "ECDHE-RSA-AES256-GCM-SHA384:"
+                     "ECDHE-ECDSA-AES128-SHA256:"
+                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, write_data);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
@@ -1197,9 +1222,15 @@ static int range_start(const BiliMediaUrl *media, const char *label,
     }
     snprintf(stream->label, sizeof(stream->label), "%s", label ? label : "media");
     stream->lock = stream->wake = stream->space = stream->sized = stream->thread = -1;
-    stream->capacity = BILI_RANGE_CACHE_BYTES;
+    stream->capacity = (label && strcmp(label, "video") == 0)
+        ? bili_video_range_cache_bytes
+        : BILI_RANGE_CACHE_BYTES;
     stream->power_generation = network_generation();
     stream->ring = malloc(stream->capacity);
+    if (!stream->ring && stream->capacity > BILI_RANGE_CACHE_BYTES) {
+        stream->capacity = BILI_RANGE_CACHE_BYTES;
+        stream->ring = malloc(stream->capacity);
+    }
     if (!stream->ring) {
         snprintf(error, error_size, "range_start_alloc_buffer");
         goto fail;
@@ -1217,7 +1248,11 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x28,
+    /* Run bili_range at the same priority (0x20) as user_main: PSP ThreadMan
+     * is non-preemptive for equal priorities, so bili_range never interrupts
+     * user_main mid-CABAC, while user_main's per-frame rotate yields cleanly
+     * between frames so neither video nor audio network rings ever starve. */
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x20,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
@@ -1255,6 +1290,21 @@ static int range_wait(BiliRangeStream *stream, int64_t deadline, int64_t *size,
         snprintf(error, error_size, "range_wait media=%s reason=%.120s", stream->label,
                  transfer_cancel ? "cancelled" : stream->error[0] ? stream->error : "size_timeout");
         return -1;
+    }
+    /* On extended-RAM PSPs (2 MB video ring), pre-buffer up to 1 MB (capped at
+     * 2.5 s) before starting playback so avformat_find_stream_info is instant
+     * and high-bitrate opening bursts never stall av_read_frame() on 802.11b. */
+    if (strcmp(stream->label, "video") == 0 && stream->capacity >= 2048u * 1024u) {
+        unsigned target = 1024u * 1024u;
+        if ((unsigned long long)stream->size < target) target = (unsigned)stream->size;
+        uint64_t prefill_end = sceKernelGetSystemTimeWide() + 2500000u;
+        while (!transfer_cancel && !stream->failed && !stream->complete &&
+               !network_interrupted(stream->power_generation) &&
+               stream->available < target &&
+               (uint64_t)sceKernelGetSystemTimeWide() < prefill_end) {
+            SceUInt wait = 50000;
+            sceKernelWaitSemaCB(stream->wake, 1, &wait);
+        }
     }
     stream->source = (PspVideoSource){stream, stream->size, range_read_at, range_cancel, NULL, range_interrupt_reads};
     *size = stream->size;

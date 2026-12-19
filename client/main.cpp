@@ -155,6 +155,11 @@ int main(int argc, char** argv) {
     WLOG_I(WLC_CLIENT, "root=%s", root);
     WLOG_I(WLC_CLIENT, "heap_kib=%d default_buffer_frames=%d",
            BILI_CLIENT_HEAP_KB, pspapp::defaultPlaybackBufferFrames());
+#if BILI_EXTENDED_FEATURES
+    bili_set_video_range_cache(2048u * 1024u);
+#else
+    bili_set_video_range_cache(512u * 1024u);
+#endif
     const int callback = sceKernelCreateThread("wiliwili_callbacks", callbackThread, 0x11, 0x4000,
                                                PSP_THREAD_ATTR_USER, nullptr);
     const int callbackStart = callback >= 0 ? sceKernelStartThread(callback, 0, nullptr) : callback;
@@ -258,7 +263,7 @@ int main(int argc, char** argv) {
             }
             ui_render(app);
             ui_prepare_playback();
-            if (pspapp::defaultPlaybackBufferFrames() == 2) {
+            if (pspapp::defaultPlaybackBufferFrames() <= 4) {
                 logMemory("before_http_trim");
                 network_trim_idle_http();
             }
@@ -270,6 +275,7 @@ int main(int argc, char** argv) {
             options.audio_source = bili_playback_audio_source(&app.playback());
             options.start_ms = app.playbackStartMs();
             options.buffer_frames = app.preferences().playbackBufferFrames;
+            options.decode_nonref_frames = app.preferences().decodeNonRefFrames ? 1 : 0;
             options.cancel_button = app.preferences().confirmWithCircle
                 ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
             options.backend = BILI_PPSSPP_SCE_MPEG &&

@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     assert(argc == 3);
     const char* path = argv[1];
     const int defaultFrames = std::atoi(argv[2]);
-    assert(defaultFrames == 2 || defaultFrames == 8);
+    assert(defaultFrames == 2 || defaultFrames == 4 || defaultFrames == 8);
     pspapp::Preferences value;
     // Existing version-1 settings must still load after adding playback buffers.
     std::ofstream(path) << R"({"version":1,"dark_theme":true,"body_size":16,"show_covers":false,"slow_repeat":true})";
@@ -24,12 +24,13 @@ int main(int argc, char** argv) {
         pspapp::Preferences restored;
         assert(pspapp::loadPreferences(path, restored) && restored.meBackend == backend);
     }
-    for (int frames : {2, 4, 8}) {
+    for (int frames : {2, 4, 8, 16}) {
         value.playbackBufferFrames = frames;
         assert(pspapp::savePreferences(path, value));
         pspapp::Preferences restored;
         assert(pspapp::loadPreferences(path, restored));
-        assert(restored.playbackBufferFrames == frames && restored.darkTheme);
+        const int expected = (defaultFrames <= 4 && frames > 4) ? 4 : frames;
+        assert(restored.playbackBufferFrames == expected && restored.darkTheme);
     }
     value.playbackBufferFrames = 3;
     assert(!pspapp::savePreferences(path, value));
@@ -183,16 +184,32 @@ int main(int argc, char** argv) {
            value.logLevel == pspapp::LogVerbosity::Debug);
     assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::LogLevel, 1) &&
            value.logLevel == pspapp::LogVerbosity::Error);
-    if (defaultFrames == 2) {
-        assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1));
+    if (defaultFrames <= 4) {
+        value.playbackBufferFrames = 4;
+        assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1) &&
+               value.playbackBufferFrames == 2);
+        assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, -1) &&
+               value.playbackBufferFrames == 4);
     } else {
         value.playbackBufferFrames = 2;
         assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, -1) &&
-               value.playbackBufferFrames == 8);
+               value.playbackBufferFrames == 16);
         assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::PlaybackBufferFrames, 1) &&
                value.playbackBufferFrames == 2);
     }
     assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::Wifi, 1));
+    // Decode non-reference frames defaults to off and persists cleanly.
+    value = pspapp::Preferences{};
+    assert(!value.decodeNonRefFrames);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::DecodeNonRefFrames, 1) &&
+           value.decodeNonRefFrames);
+    assert(pspapp::savePreferences(path, value));
+    pspapp::Preferences nonRefRestored;
+    assert(pspapp::loadPreferences(path, nonRefRestored) && nonRefRestored.decodeNonRefFrames);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::DecodeNonRefFrames, -1) &&
+           !value.decodeNonRefFrames);
+    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"decode_nonref_frames":"yes"})";
+    assert(!pspapp::loadPreferences(path, nonRefRestored));
     std::remove(path);
     std::puts("Preference migration, round trips, invalid buffers and log settings: passed");
 }

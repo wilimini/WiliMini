@@ -42,5 +42,13 @@ int mefp_stop(void);
 /* Unlocks Partition 5 volatile memory after FFmpeg has released all AVFrames. */
 void mefp_release_vmem(void);
 void mefp_get_stats(MefpStats *out);
+/* Offload one raw AAC-LC packet to the running ME worker.
+ * Returns decoded stereo sample count (>0) on success, 0 if ME AAC is
+ * disabled/unavailable, or <0 on decode error (caller falls back to SC). */
+int mefp_aac_decode(struct AVCodecContext *avctx, const uint8_t *buf,
+                    int size, int16_t *pcm_out);
+/* Stop accepting new ME AAC jobs and wait for any in-flight job before
+ * tearing down the ME worker. */
+void mefp_aac_disable(void);
 
 #endif /* PSP_ME_FRAME_PIPELINE_H */

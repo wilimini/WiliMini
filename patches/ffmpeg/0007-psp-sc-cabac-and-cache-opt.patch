@@ -1,0 +1,165 @@
+--- a/libavcodec/aacdec_template.c
++++ b/libavcodec/aacdec_template.c
+@@ -3606,8 +3606,7 @@
+ 
+     if (buf_size <= 0 || nb_ch < 1 || nb_ch > 2)
+         return -10;
+-    if (((uintptr_t)ac->imdct_and_windowing & 0x80000000u) == 0)
+-        psp_me_patch_aac_ptrs(ac, 0x80000000u, 0xffffffffu);
++    psp_me_patch_aac_ptrs(ac, 0x80000000u, 0xffffffffu);
+     for (type = 0; type < 4; type++) {
+         for (id = 0; id < MAX_ELEM_ID; id++) {
+             ChannelElement *che = ac->che[type][id];
+--- a/libavcodec/cabac_functions.h
++++ b/libavcodec/cabac_functions.h
+@@ -258,7 +258,7 @@
+     return (val ^ mask) - mask;
+ }
+ 
+-static av_noinline av_unused int decode_significance_psp(
++static av_always_inline int decode_significance_psp(
+     CABACContext *restrict c, int max_coeff,
+     uint8_t *restrict significant_coeff_ctx_base,
+     int *restrict index, intptr_t last_off)
+@@ -287,7 +287,7 @@
+     return coeff_count;
+ }
+ 
+-static av_noinline av_unused int decode_significance_8x8_psp(
++static av_always_inline int decode_significance_8x8_psp(
+     CABACContext *restrict c,
+     uint8_t *restrict significant_coeff_ctx_base,
+     int *restrict index,
+--- a/libavcodec/h264_cabac.c
++++ b/libavcodec/h264_cabac.c
+@@ -26,6 +26,9 @@
+  */
+ 
+ #define CABAC(h) 1
++#if defined(__PSP__) && PSP_CABAC_MOVN
++#undef ALLOW_INTERLACE
++#endif
+ #define UNCHECKED_BITSTREAM_READER 1
+ #define INT_BIT (CHAR_BIT * sizeof(int))
+ 
+@@ -35,6 +38,30 @@
+ #include "cabac.h"
+ #include "cabac_functions.h"
+ #include "h264dec.h"
++#if defined(__PSP__) && PSP_CABAC_MOVN
++#undef MB_MBAFF
++#define MB_MBAFF(h) 0
++#undef MB_FIELD
++#define MB_FIELD(sl) 0
++#undef FRAME_MBAFF
++#define FRAME_MBAFF(h) 0
++#undef FIELD_PICTURE
++#define FIELD_PICTURE(h) 0
++#undef IS_INTERLACED
++#define IS_INTERLACED(mb_type) 0
++#undef LEFT_MBS
++#define LEFT_MBS 1
++#undef LTOP
++#define LTOP 0
++#undef LBOT
++#define LBOT 0
++#undef LEFT
++#define LEFT(i) 0
++#undef CHROMA422
++#define CHROMA422(h) 0
++#undef CHROMA444
++#define CHROMA444(h) 0
++#endif
+ #include "h264data.h"
+ #include "h264_mvpred.h"
+ #include "mpegutils.h"
+@@ -1857,7 +1884,11 @@
+     } while ( coeff_count );
+ #endif
+ 
++#if defined(__PSP__) && PSP_CABAC_MOVN
++    if (0) {
++#else
+     if (__builtin_expect(h->pixel_shift, 0)) {
++#endif
+         do {
+             uint8_t *ctx = coeff_abs_level1_ctx[node_ctx] + abs_level_m1_ctx_base;
+             int j = scantable[index[--coeff_count]];
+@@ -2034,6 +2065,9 @@
+  * Decode a macroblock.
+  * @return 0 if OK, ER_AC_ERROR / ER_DC_ERROR / ER_MV_ERROR if an error is noticed
+  */
++#if defined(__PSP__) && PSP_CABAC_MOVN
++__attribute__((optimize("Os")))
++#endif
+ int ff_h264_decode_mb_cabac(const H264Context *h, H264SliceContext *sl)
+ {
+     const SPS *sps = h->ps.sps;
+--- a/libavcodec/h264_direct.c
++++ b/libavcodec/h264_direct.c
+@@ -27,6 +27,26 @@
+ 
+ #include "avcodec.h"
+ #include "h264dec.h"
++#if defined(__PSP__) && PSP_CABAC_MOVN
++#undef MB_MBAFF
++#define MB_MBAFF(h) 0
++#undef MB_FIELD
++#define MB_FIELD(sl) 0
++#undef FRAME_MBAFF
++#define FRAME_MBAFF(h) 0
++#undef FIELD_PICTURE
++#define FIELD_PICTURE(h) 0
++#undef IS_INTERLACED
++#define IS_INTERLACED(mb_type) 0
++#undef LEFT_MBS
++#define LEFT_MBS 1
++#undef LTOP
++#define LTOP 0
++#undef LBOT
++#define LBOT 0
++#undef LEFT
++#define LEFT(i) 0
++#endif
+ #include "h264_ps.h"
+ #include "mpegutils.h"
+ #include "rectangle.h"
+--- a/libavutil/mem.c
++++ b/libavutil/mem.c
+@@ -62,7 +62,14 @@
+ 
+ #endif /* MALLOC_PREFIX */
+ 
++#ifdef __PSP__
++/* PSP SC/ME D-cache line size is 64 bytes: prevent false-sharing between
++ * ME-owned decoder structs (AACContext, AVFloatDSPContext, AVTXContext) and
++ * neighboring SC heap allocations. */
++#define ALIGN 64
++#else
+ #define ALIGN (HAVE_AVX512 ? 64 : (HAVE_AVX ? 32 : 16))
++#endif
+ 
+ /* NOTE: if you want to override these functions with your own
+  * implementations (not recommended) you have to link libav* as
+@@ -99,6 +106,10 @@
+ 
+     if (size > atomic_load_explicit(&max_alloc_size, memory_order_relaxed))
+         return NULL;
++#ifdef __PSP__
++    if (size > 0 && size <= (size_t)INT_MAX - 63u)
++        size = (size + 63u) & ~(size_t)63u;
++#endif
+ 
+ #if HAVE_POSIX_MEMALIGN
+     if (size) //OS X on SDK 10.6 has a broken posix_memalign implementation
+@@ -155,6 +166,10 @@
+     void *ret;
+     if (size > atomic_load_explicit(&max_alloc_size, memory_order_relaxed))
+         return NULL;
++#ifdef __PSP__
++    if (size > 0 && size <= (size_t)INT_MAX - 63u)
++        size = (size + 63u) & ~(size_t)63u;
++#endif
+ 
+ #if HAVE_ALIGNED_MALLOC
+     ret = _aligned_realloc(ptr, size + !size, ALIGN);

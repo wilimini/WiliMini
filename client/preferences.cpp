@@ -60,7 +60,6 @@ T cycleOption(const T (&options)[N], T current, int direction) {
 } // namespace
 
 bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction) {
-    if (defaultPlaybackBufferFrames() == 2 && item == SettingItem::PlaybackBufferFrames) return false;
     switch (item) {
         case SettingItem::DarkTheme: preferences.darkTheme = !preferences.darkTheme; return true;
         case SettingItem::HomeStyle: {
@@ -76,11 +75,20 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
         case SettingItem::ShowCovers: preferences.showCovers = !preferences.showCovers; return true;
         case SettingItem::SlowRepeat: preferences.slowRepeat = !preferences.slowRepeat; return true;
         case SettingItem::PlaybackBufferFrames: {
-            static constexpr int kBuffers[] = {2, 4, 8};
-            preferences.playbackBufferFrames =
-                cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
+            if (defaultPlaybackBufferFrames() <= 4) {
+                static constexpr int kSlimBuffers[] = {2, 4};
+                preferences.playbackBufferFrames =
+                    cycleOption(kSlimBuffers, preferences.playbackBufferFrames, direction);
+            } else {
+                static constexpr int kBuffers[] = {2, 4, 8, 16};
+                preferences.playbackBufferFrames =
+                    cycleOption(kBuffers, preferences.playbackBufferFrames, direction);
+            }
             return true;
         }
+        case SettingItem::DecodeNonRefFrames:
+            preferences.decodeNonRefFrames = !preferences.decodeNonRefFrames;
+            return true;
         case SettingItem::MeBackend:
             preferences.meBackend = preferences.meBackend == MeBackend::Mist
                                       ? MeBackend::CustomCore : MeBackend::Mist;
@@ -134,6 +142,11 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         loaded.musicRepeat = root.value("music_repeat", 0);
         if (loaded.musicRepeat < 0 || loaded.musicRepeat > 2) loaded.musicRepeat = 0;
         loaded.playbackBufferFrames = root.value("playback_buffer_frames", defaultPlaybackBufferFrames());
+        const auto decodeNonRef = root.find("decode_nonref_frames");
+        if (decodeNonRef != root.end()) {
+            if (!decodeNonRef->is_boolean()) return false;
+            loaded.decodeNonRefFrames = decodeNonRef->get<bool>();
+        }
         // "playback_pixel_format" from earlier builds is ignored: frames are
         // now always converted by the GE.
         const std::string meBackend = root.value("me_backend", std::string("custom-core"));
@@ -201,7 +214,9 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         if (!validLogChannels(loaded.logChannels)) return false;
         if (loaded.bodySize != 14 && loaded.bodySize != 16) return false;
         if (loaded.playbackBufferFrames != 2 && loaded.playbackBufferFrames != 4 &&
-            loaded.playbackBufferFrames != 8) return false;
+            loaded.playbackBufferFrames != 8 && loaded.playbackBufferFrames != 16) return false;
+        if (defaultPlaybackBufferFrames() <= 4 && loaded.playbackBufferFrames > 4)
+            loaded.playbackBufferFrames = 4;
         preferences = loaded;
         return true;
     } catch (...) {
@@ -212,7 +227,7 @@ bool loadPreferences(const char* path, Preferences& preferences) {
 bool savePreferences(const char* path, const Preferences& preferences) {
     if (preferences.bodySize != 14 && preferences.bodySize != 16) return false;
     if (preferences.playbackBufferFrames != 2 && preferences.playbackBufferFrames != 4 &&
-        preferences.playbackBufferFrames != 8) return false;
+        preferences.playbackBufferFrames != 8 && preferences.playbackBufferFrames != 16) return false;
     if (preferences.locale != Locale::ZhHans && preferences.locale != Locale::EnUs) return false;
     if (!validLogChannels(preferences.logChannels)) return false;
     const std::string text = nlohmann::json({{"version", 1},
@@ -220,6 +235,7 @@ bool savePreferences(const char* path, const Preferences& preferences) {
         {"show_covers", preferences.showCovers}, {"slow_repeat", preferences.slowRepeat},
         {"music_repeat", preferences.musicRepeat},
         {"playback_buffer_frames", preferences.playbackBufferFrames},
+        {"decode_nonref_frames", preferences.decodeNonRefFrames},
         {"me_backend", meBackendCode(preferences.meBackend)},
         {"confirm_with_circle", preferences.confirmWithCircle},
         {"confirm_button", preferences.confirmWithCircle ? "circle" : "cross"},

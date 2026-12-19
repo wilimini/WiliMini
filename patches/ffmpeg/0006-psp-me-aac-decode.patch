@@ -1,0 +1,219 @@
+--- a/libavcodec/aacdec_template.c	2026-12-17 10:58:18.760776975 +0800
++++ b/libavcodec/aacdec_template.c	2026-12-17 10:58:18.760776975 +0800
+@@ -3480,3 +3480,216 @@
+     .option     = options,
+     .version    = LIBAVUTIL_VERSION_INT,
+ };
++
++#if !USE_FIXED
++#include "libavutil/tx_priv.h"
++
++int ff_psp_aac_me_ready(AVCodecContext *avctx);
++int ff_psp_aac_me_decode(AVCodecContext *avctx, const uint8_t *buf,
++                         int buf_size, int16_t *pcm_out);
++
++static void psp_me_patch_tx(AVTXContext *s, uintptr_t set_bit, uintptr_t clr_mask)
++{
++    if (!s) return;
++    for (int i = 0; i < s->nb_sub; ++i) {
++        if (s->fn[i])
++            s->fn[i] = (av_tx_fn)(((uintptr_t)s->fn[i] & clr_mask) | set_bit);
++        if (s->sub)
++            psp_me_patch_tx(&s->sub[i], set_bit, clr_mask);
++    }
++}
++
++static void psp_me_vector_fmul(float *dst, const float *src0, const float *src1, int len)
++{
++    for (int i = 0; i < len; ++i)
++        dst[i] = src0[i] * src1[i];
++}
++static void psp_me_vector_fmul_scalar(float *dst, const float *src, float mul, int len)
++{
++    for (int i = 0; i < len; ++i)
++        dst[i] = src[i] * mul;
++}
++static void psp_me_vector_fmul_add(float *dst, const float *src0, const float *src1,
++                                   const float *src2, int len)
++{
++    for (int i = 0; i < len; ++i)
++        dst[i] = src0[i] * src1[i] + src2[i];
++}
++static void psp_me_vector_fmul_reverse(float *dst, const float *src0, const float *src1, int len)
++{
++    src1 += len - 1;
++    for (int i = 0; i < len; ++i)
++        dst[i] = src0[i] * src1[-i];
++}
++static void psp_me_vector_fmul_window(float *dst, const float *src0, const float *src1,
++                                      const float *win, int len)
++{
++    dst  += len;
++    win  += len;
++    src0 += len;
++    for (int i = -len, j = len - 1; i < 0; ++i, --j) {
++        float s0 = src0[i];
++        float s1 = src1[j];
++        float wi = win[i];
++        float wj = win[j];
++        dst[i] = s0 * wj - s1 * wi;
++        dst[j] = s0 * wi + s1 * wj;
++    }
++}
++
++static void psp_me_patch_aac_ptrs(AACContext *ac, uintptr_t set_bit, uintptr_t clr_mask)
++{
++#define PATCH_FP(fp) do { uintptr_t _v; memcpy(&_v, &(fp), sizeof(_v)); if (_v) { _v = (_v & clr_mask) | set_bit; memcpy(&(fp), &_v, sizeof(_v)); } } while (0)
++    PATCH_FP(ac->imdct_and_windowing);
++    PATCH_FP(ac->apply_ltp);
++    PATCH_FP(ac->apply_tns);
++    PATCH_FP(ac->windowing_and_mdct_ltp);
++    PATCH_FP(ac->update_ltp);
++    PATCH_FP(ac->mdct1024_fn);
++    PATCH_FP(ac->mdct128_fn);
++    PATCH_FP(ac->mdct960_fn);
++    PATCH_FP(ac->mdct120_fn);
++    PATCH_FP(ac->mdct512_fn);
++    PATCH_FP(ac->mdct480_fn);
++#undef PATCH_FP
++    if (ac->fdsp) {
++        AVFloatDSPContext *fd = ac->fdsp;
++        uintptr_t *fp = (uintptr_t *)fd;
++        size_t n = sizeof(AVFloatDSPContext) / sizeof(uintptr_t);
++        if (set_bit) {
++            /* Replace SC VFPU hooks from audio_vfpu.c with ME-safe COP1 FPU C loops. */
++            fd->vector_fmul         = psp_me_vector_fmul;
++            fd->vector_fmul_scalar  = psp_me_vector_fmul_scalar;
++            fd->vector_fmul_add     = psp_me_vector_fmul_add;
++            fd->vector_fmul_reverse = psp_me_vector_fmul_reverse;
++            fd->vector_fmul_window  = psp_me_vector_fmul_window;
++        }
++        for (size_t i = 0; i < n; ++i)
++            if (fp[i]) fp[i] = (fp[i] & clr_mask) | set_bit;
++    }
++    psp_me_patch_tx(ac->mdct1024, set_bit, clr_mask);
++    psp_me_patch_tx(ac->mdct128,  set_bit, clr_mask);
++    psp_me_patch_tx(ac->mdct960,  set_bit, clr_mask);
++    psp_me_patch_tx(ac->mdct120,  set_bit, clr_mask);
++    psp_me_patch_tx(ac->mdct512,  set_bit, clr_mask);
++    psp_me_patch_tx(ac->mdct480,  set_bit, clr_mask);
++}
++
++int ff_psp_aac_me_ready(AVCodecContext *avctx)
++{
++    AACContext *ac;
++    int nb_ch;
++    if (!avctx || !avctx->priv_data || avctx->codec_id != AV_CODEC_ID_AAC)
++        return 0;
++    ac = avctx->priv_data;
++    nb_ch = avctx->ch_layout.nb_channels;
++    if (ac->oc[1].status != OC_LOCKED)
++        return 0;
++    if (ac->oc[1].m4ac.object_type != AOT_AAC_LC || ac->oc[1].m4ac.sbr == 1)
++        return 0;
++    if (nb_ch < 1 || nb_ch > 2)
++        return 0;
++    if (!ac->output_element[0] || (nb_ch == 2 && !ac->output_element[1]))
++        return 0;
++    return 1;
++}
++
++int ff_psp_aac_me_decode(AVCodecContext *avctx, const uint8_t *buf,
++                         int buf_size, int16_t *pcm_out)
++{
++    AACContext *ac = avctx->priv_data;
++    GetBitContext gb;
++    enum RawDataBlockType elem_type;
++    int err = 0, elem_id, type, id, samples = 0, audio_found = 0;
++    const int nb_ch = avctx->ch_layout.nb_channels;
++    uint8_t che_presence[4][MAX_ELEM_ID];
++
++    if (buf_size <= 0 || nb_ch < 1 || nb_ch > 2)
++        return -10;
++    if (((uintptr_t)ac->imdct_and_windowing & 0x80000000u) == 0)
++        psp_me_patch_aac_ptrs(ac, 0x80000000u, 0xffffffffu);
++    for (type = 0; type < 4; type++) {
++        for (id = 0; id < MAX_ELEM_ID; id++) {
++            ChannelElement *che = ac->che[type][id];
++            che_presence[type][id] = 0;
++            if (che) {
++                che->ch[0].ret = che->ch[0].ret_buf;
++                che->ch[1].ret = che->ch[1].ret_buf;
++                che->present = 0;
++            }
++        }
++    }
++    if (init_get_bits8(&gb, buf, buf_size) < 0) {
++        psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++        return -11;
++    }
++    if (show_bits(&gb, 12) == 0xfff) {
++        psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++        return -12;
++    }
++
++    ac->tags_mapped = 0;
++    while ((elem_type = get_bits(&gb, 3)) != TYPE_END) {
++        elem_id = get_bits(&gb, 4);
++        if (elem_type == TYPE_SCE || elem_type == TYPE_CPE) {
++            ChannelElement *che;
++            if (che_presence[elem_type][elem_id]) {
++                psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++                return -13;
++            }
++            che_presence[elem_type][elem_id] = 1;
++            che = ac->tag_che_map[elem_type][elem_id];
++            if (!che)
++                che = ac->che[elem_type][elem_id];
++            if (!che) {
++                psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++                return -14;
++            }
++            samples = ac->oc[1].m4ac.frame_length_short ? 960 : 1024;
++            che->present = 1;
++            if (elem_type == TYPE_SCE)
++                err = decode_ics(ac, &che->ch[0], &gb, 0, 0);
++            else
++                err = decode_cpe(ac, &gb, che);
++            audio_found = 1;
++        } else if (elem_type == TYPE_DSE) {
++            err = skip_data_stream_element(ac, &gb);
++        } else if (elem_type == TYPE_FIL) {
++            if (elem_id == 15)
++                elem_id += get_bits(&gb, 8) - 1;
++            if (get_bits_left(&gb) < 8 * elem_id) {
++                psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++                return -15;
++            }
++            skip_bits_long(&gb, 8 * elem_id);
++        } else {
++            psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++            return -16;
++        }
++        if (err || get_bits_left(&gb) < 3) {
++            psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++            return err ? -17 : -18;
++        }
++    }
++    if (!audio_found || samples <= 0 || samples > 1024) {
++        psp_me_patch_aac_ptrs(ac, 0, 0x7fffffffu);
++        return -19;
++    }
++
++    spectral_to_sample(ac, samples);
++
++    {
++        const float *ch0 = ac->output_element[0]->ret;
++        const float *ch1 = (nb_ch == 2) ? ac->output_element[1]->ret : ch0;
++        for (int i = 0; i < samples; ++i) {
++            float v0 = ch0[i] * 32768.0f;
++            float v1 = ch1[i] * 32768.0f;
++            int s0 = v0 >= 32767.0f ? 32767 : (v0 <= -32768.0f ? -32768 : (int)v0);
++            int s1 = v1 >= 32767.0f ? 32767 : (v1 <= -32768.0f ? -32768 : (int)v1);
++            pcm_out[i * 2 + 0] = (int16_t)s0;
++            pcm_out[i * 2 + 1] = (int16_t)s1;
++        }
++    }
++    return samples;
++}
++#endif /* !USE_FIXED */
