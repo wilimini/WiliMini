@@ -270,8 +270,6 @@ int main(int argc, char** argv) {
             options.audio_source = bili_playback_audio_source(&app.playback());
             options.start_ms = app.playbackStartMs();
             options.buffer_frames = app.preferences().playbackBufferFrames;
-            options.cancel_button = app.preferences().confirmWithCircle
-                ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
             options.backend = BILI_PPSSPP_SCE_MPEG &&
                               psp_runtime_detect() == PSP_RUNTIME_PPSSPP
                                   ? PSP_VIDEO_BACKEND_PPSSPP_SCE_MPEG
@@ -296,11 +294,15 @@ int main(int argc, char** argv) {
             settings.quality = app.playback().quality;
             settings.quality_count = app.playback().quality_count;
             for (int i = 0; i < settings.quality_count; ++i) settings.qualities[i] = app.playback().qualities[i];
-            options.settings = &settings;
+            options.start_speed_pct = settings.speed_pct;
             options.cancel_requested = &sleepRequested;
             PspVideoResult result{};
             playbackActive = 1;
-            const int error = psp_video_play(&options, &result);
+            const int prepared = osd->prepareControls(settings, options.start_paused);
+            const int error = prepared < 0 ? prepared : psp_video_play(&options, &result);
+            if (prepared < 0) result.error_stage = PSP_VIDEO_STAGE_SETUP;
+            else app.setPlayerSettings(osd->settings());
+            const int requestedQuality = osd->requestedQuality();
             osd.reset();
             playbackActive = 0;
             if (result.cleanup_error < 0) {
@@ -309,9 +311,8 @@ int main(int argc, char** argv) {
             }
             logMemory("after_playback");
             ui_resume();
-            app.setPlayerSettings(result.settings);
-            if (result.quality_requested && !exiting && !sleepPending() && error >= 0)
-                app.seekPlayback(result.position_ms, result.seek_paused != 0, result.quality_requested);
+            if (requestedQuality && !exiting && !sleepPending() && error >= 0)
+                app.seekPlayback(result.position_ms, result.seek_paused != 0, requestedQuality);
             else if (result.seek_requested && !exiting && !sleepPending() && error >= 0)
                 app.seekPlayback(result.seek_ms, result.seek_paused != 0);
             else app.finishPlayback(error, result.frames, result.eof, result.cancelled, result.error_stage, result.position_ms, !exiting && !sleepPending());

@@ -1,4 +1,4 @@
-#include "../decoder/include/playback_controls.h"
+#include "../client/playback_controls.h"
 #include <assert.h>
 #include <stdio.h>
 static void init(PlaybackControls *s) {
@@ -13,11 +13,11 @@ int main(void) {
     assert(pc_input(&s, PC_LEFT, 1100000) == PC_NONE && !s.seeking);
     pc_input(&s, 0, 1200000);
     pc_input(&s, PC_PAUSE, 2000000);
-    assert(s.paused && pc_clock(&s, 9000000) == 2000000);
+    assert(s.paused);
     pc_input(&s, PC_PAUSE, 8000000); assert(s.paused);
     pc_input(&s, 0, 9000000);
     pc_input(&s, PC_PAUSE, 10000000);
-    assert(!s.paused && pc_clock(&s, 11000000) == 3000000);
+    assert(!s.paused);
     init(&s);
     pc_input(&s, PC_RIGHT, 1100000); assert(s.preview_ms == 21000);
     pc_input(&s, PC_RIGHT, 1200000); assert(s.preview_ms == 21000);
@@ -185,5 +185,22 @@ int main(void) {
     }
     assert(s.seeking && s.preview_ms >= 600000); /* > 10 minutes in 1 fast turn */
 
+    /* Host-only choices never send IDs or overlay values to the engine. */
+    PspVideoCommand command = {0};
+    init(&s);
+    s.settings.qualities[1] = 64; s.quality_index = 1;
+    assert(pc_command(&s, PC_QUALITY, t, &command) == 64);
+    assert(command.stop && !command.seek);
+    command = (PspVideoCommand){0};
+    s.paused = 1; s.settings.speed_pct = 150;
+    s.preview_ms = 12000; s.seeking = 1;
+    assert(pc_command(&s, PC_SEEK, t, &command) == 0);
+    assert(command.seek && !command.stop && command.seek_ms == 12000);
+    assert(command.paused && command.speed_pct == 150 && !s.seeking);
+    command = (PspVideoCommand){0};
+    s.seekable = 0;
+    assert(pc_command(&s, PC_SEEK, t, &command) == 0 && !command.seek);
+    pc_input(&s, PC_DANMAKU, t);
+    assert(pc_command(&s, PC_NONE, t, &command) == 0 && !command.seek && !command.stop);
     puts("playback controls: PASS");
 }

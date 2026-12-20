@@ -80,7 +80,7 @@ int psp_audio_open(const PspAudioOptions *options) {
         audio_api_release();
         return error;
     }
-    pc_init(&controls, sceKernelGetSystemTimeWide(), options->start_paused);
+    clock_init(options->start_paused);
     quit_requested = 0;
     playback_seeking = 0;
     audio_seek_aborted = 0;
@@ -172,7 +172,7 @@ void psp_audio_interrupt(void) {
 void psp_audio_pause(int paused) {
     if (controls_lock < 0) return;
     sceKernelWaitSema(controls_lock, 1, NULL);
-    if (!!controls.paused != !!paused) pc_pause(&controls, sceKernelGetSystemTimeWide());
+    clock_set_paused(paused, sceKernelGetSystemTimeWide());
     sceKernelSignalSema(controls_lock, 1);
 }
 

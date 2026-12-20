@@ -58,6 +58,10 @@ int bilibiliBenchmark(FILE* configFile) {
                 options.buffer_frames = config.value("buffer_frames", 2);
                 // Native playback presents through the GE; the OSD shows only video here.
                 pspapp::PlaybackOsd osd("", pspapp::Preferences{});
+                if (osd.prepareControls(PspVideoSettings{16, 1, {16, 0, 0}, 1, 1, 75, 0, 0, 100}, false) < 0) {
+                    status = -1;
+                    break;
+                }
                 options.presenter = osd.presenter();
                 options.diagnostic_profile = config.value("profile", false);
                 const auto before = mallinfo();
