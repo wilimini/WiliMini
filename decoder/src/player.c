@@ -852,7 +852,6 @@ decode_again:
         if (ret < 0) { ++stats->errors; goto done; }
         ret = receive_frames(codec, frame, stats, full,
                              &output_count, &measure_start);
-        sceKernelRotateThreadReadyQueue(0);
         if (playback_seeking) continue;
         if (ret == 1) { ret = 0; goto done; }
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;

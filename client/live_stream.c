@@ -74,15 +74,6 @@ static int live_download(SceSize args, void *opaque) {
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "wiliwili");
   curl_easy_setopt(curl, CURLOPT_REFERER, "https://live.bilibili.com/");
   curl_easy_setopt(curl, CURLOPT_CAINFO, "cacert.pem");
-  curl_easy_setopt(curl, CURLOPT_SSL_CIPHER_LIST,
-                   "ECDHE-ECDSA-CHACHA20-POLY1305:"
-                   "ECDHE-RSA-CHACHA20-POLY1305:"
-                   "ECDHE-ECDSA-AES128-GCM-SHA256:"
-                   "ECDHE-RSA-AES128-GCM-SHA256:"
-                   "ECDHE-ECDSA-AES256-GCM-SHA384:"
-                   "ECDHE-RSA-AES256-GCM-SHA384:"
-                   "ECDHE-ECDSA-AES128-SHA256:"
-                   "ECDHE-RSA-AES128-SHA256");
   curl_easy_setopt(curl, CURLOPT_CAPATH, (char *)NULL);
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
   curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");

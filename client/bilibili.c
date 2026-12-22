@@ -526,15 +526,6 @@ static int request(const char *url,Sink *sink) {
     }
     if(headers)curl_easy_setopt(c,CURLOPT_HTTPHEADER,headers);
     curl_easy_setopt(c,CURLOPT_CAINFO,"cacert.pem");
-    curl_easy_setopt(c,CURLOPT_SSL_CIPHER_LIST,
-                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
-                     "ECDHE-RSA-CHACHA20-POLY1305:"
-                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
-                     "ECDHE-RSA-AES128-GCM-SHA256:"
-                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
-                     "ECDHE-RSA-AES256-GCM-SHA384:"
-                     "ECDHE-ECDSA-AES128-SHA256:"
-                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,authenticated?0L:1L);
     if(sink->response && bili_http_login_host(url))curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
@@ -981,17 +972,6 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
-    /* Prefer ChaCha20-Poly1305 on PSP Allegrex (no AES-NI / CLMUL): software
-     * ChaCha20-Poly1305 avoids slow GF(2^128) GHASH in AES-GCM. */
-    curl_easy_setopt(curl, CURLOPT_SSL_CIPHER_LIST,
-                     "ECDHE-ECDSA-CHACHA20-POLY1305:"
-                     "ECDHE-RSA-CHACHA20-POLY1305:"
-                     "ECDHE-ECDSA-AES128-GCM-SHA256:"
-                     "ECDHE-RSA-AES128-GCM-SHA256:"
-                     "ECDHE-ECDSA-AES256-GCM-SHA384:"
-                     "ECDHE-RSA-AES256-GCM-SHA384:"
-                     "ECDHE-ECDSA-AES128-SHA256:"
-                     "ECDHE-RSA-AES128-SHA256");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, write_data);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
@@ -1248,11 +1228,7 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    /* Run audio bili_range slightly above user_main (0x1E vs 0x20) so low-bitrate
-     * audio (~10 KB/s) never starves behind video downloads or CABAC. Keep video
-     * bili_range at 0x20 (cooperative with user_main's per-frame yield). */
-    const int range_prio = (label && strcmp(label, "audio") == 0) ? 0x1E : 0x20;
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, range_prio,
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x28,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
