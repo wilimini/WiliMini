@@ -145,9 +145,24 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
         return;
     }
 
-    /* Check if mode 0 fits >= 2 Luma slots + 1 non-overlapping Chroma dummy slot (e.g. 640x360) */
+    /* Try mode 1 (0x0112 = 1, 1 MB/bank, 2 MB total) for full Luma+Chroma when
+     * >= 3 slots fit (e.g. 640x360: 5 slots * 192 KB = 960 KB <= 1014 KB). */
+    if ((y_slot + c_slot) * 3u <= usable1) {
+        int slots = (int)(usable1 / (y_slot + c_slot));
+        if (slots > 8) slots = 8;
+        st->edram_mode  = 1u;
+        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
+        st->max_slots   = slots;
+        st->has_chroma  = 1;
+        st->y_base_16b  = 0x0400u;
+        st->y_step_16b  = y_half >> 3;
+        st->c_base_16b  = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
+        st->c_step_16b  = c_half >> 3;
+        return;
+    }
+
+    /* Luma-only fallback: use mode 0 if >= 2 Luma + 1 C fit, else mode 1 (480p) */
     if (y_slot * 2u + c_slot > usable0) {
-        /* Switch to mode 1 (1 MB/bank, 2 MB total) for 480p (3 Luma + 1 C = 896 KB <= 1014 KB) */
         st->edram_mode  = 1u;
         st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
         usable          = usable1;
@@ -551,33 +566,6 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     if (!has_inter) return 0;
 
     const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
-    unsigned elig_mb_cnt = 0, qpel_mb_cnt = 0;
-    for (unsigned i = 0; i < s->mb_count; ++i) {
-        const MefpMbCmd *mb = &s->mbs[i];
-        if (mb->kind != MEFP_MB_INTER || mb->mc_count == 0) continue;
-        unsigned sidx = (mb->flags >> 1) & 7u;
-        const MefpSliceInfo *sl = &s->slices[sidx];
-        int mb_ok = 1, mb_qpel = 0;
-        for (unsigned p = 0; p < mb->mc_count; ++p) {
-            const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
-            if (!part_hw_eligible(sl, mb, mp)) { mb_ok = 0; break; }
-            const int l0 = mp->dir_mask & 1u;
-            const int l1 = (mp->dir_mask >> 1) & 1u;
-            if (l0 && !sl->ref_data[0][mp->ref0 & 15u][0]) { mb_ok = 0; break; }
-            if (l1 && !sl->ref_data[1][mp->ref1 & 15u][0]) { mb_ok = 0; break; }
-            if (l0 && l1) mb_qpel = 1; /* bi-pred is always faster on HW */
-            if (l0 && ((mp->mv[0][0] & 3) || (mp->mv[0][1] & 3))) mb_qpel = 1;
-            if (l1 && ((mp->mv[1][0] & 3) || (mp->mv[1][1] & 3))) mb_qpel = 1;
-        }
-        if (mb_ok) {
-            ++elig_mb_cnt;
-            if (mb_qpel) ++qpel_mb_cnt;
-        }
-    }
-    /* Only dispatch hardware MC when >= 50% of MBs are HW-eligible and >= 25%
-     * require sub-pixel interpolation or bi-prediction. */
-    if (elig_mb_cnt * 2u < s->mb_count || qpel_mb_cnt * 4u < s->mb_count)
-        return 0;
 
     const int out_slot = st->max_slots - 1;
     st->slot_y[out_slot] = NULL;
