@@ -18,6 +18,7 @@
 #include <pspsuspend.h>
 #include <me-core-mapper/me-core-mapper.h>
 #include <kubridge.h>
+#include <psp_runtime.h>
 #include <wili_log.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -1165,8 +1166,9 @@ int mefp_start(void)
         /* Sony's ME driver picks the PSP-1000 AVC driver for Tachyon
          * <= 0x004FFFFF, which is exactly model 0 (PSP-1000). */
         mefp_ring.avc_legacy_dpb = (kuKernelGetModel() == 0) ? 1u : 0u;
-        WLOG_I(WLC_MEM, "avc_mc register model=%s",
-               mefp_ring.avc_legacy_dpb ? "psp1000" : "slim");
+        mefp_ring.avc_hw_enable  = (psp_runtime_detect() != PSP_RUNTIME_PPSSPP) ? 1u : 0u;
+        WLOG_I(WLC_MEM, "avc_mc register model=%s hw=%u",
+               mefp_ring.avc_legacy_dpb ? "psp1000" : "slim", mefp_ring.avc_hw_enable);
     } else {
         entry = (unsigned)me_mist_entry;
         mefp_scratch = memalign(64, MEFP_EMU_BUF_BYTES + MEFP_BIPRED_BUF_BYTES);

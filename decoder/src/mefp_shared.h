@@ -127,7 +127,8 @@ typedef struct __attribute__((aligned(64))) {
     uint8_t          *emu_buf;     /* MEFP_EMU_BUF_BYTES of ME scratch */
     uint8_t          *bipred_buf;  /* MEFP_BIPRED_BUF_BYTES of ME scratch */
     unsigned          avc_legacy_dpb; /* 1 = PSP-1000 AVC register model (me_avc_mc.h) */
-    unsigned          producer_pad[11];
+    unsigned          avc_hw_enable;  /* 1 = real PSP with Bank 0x04xx AVC ASIC */
+    unsigned          producer_pad[10];
     /* Cache line 1: written by ME only */
     volatile unsigned completed;
     volatile unsigned ready;
