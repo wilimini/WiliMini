@@ -520,6 +520,9 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     (void)dsp; (void)emu_buf; (void)bipred_buf;
     if (!st->active || s->mb_count == 0) return 0;
 
+    configure_dpb_geometry(st, s->mb_width, s->mb_height);
+    if (st->max_slots < 2) return 0;
+
     int has_inter = 0;
     for (unsigned i = 0; i < s->mb_count; ++i) {
         if (s->mbs[i].kind == MEFP_MB_INTER) { has_inter = 1; break; }
@@ -560,9 +563,6 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
      * require sub-pixel interpolation or bi-prediction. */
     if (elig_mb_cnt * 2u < s->mb_count || qpel_mb_cnt * 4u < s->mb_count)
         return 0;
-
-    configure_dpb_geometry(st, s->mb_width, s->mb_height);
-    if (st->max_slots < 2) return 0;
 
     const int out_slot = st->max_slots - 1;
     st->slot_y[out_slot] = NULL;
