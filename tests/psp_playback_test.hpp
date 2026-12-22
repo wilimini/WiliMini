@@ -124,7 +124,7 @@ int controlledPlaybackTest() {
             options.start_paused = requestedPaused;
             options.sample = config.value("sample", false);
             options.buffer_frames = config.value("buffer_frames", pspapp::defaultPlaybackBufferFrames());
-            options.decode_nonref_frames = config.value("decode_nonref_frames", 1);
+            options.skip_nonref_frames = config.value("skip_nonref_frames", 0);
             if (config.contains("buffers"))
                 options.buffer_frames = config.at("buffers").at(i).get<int>();
             if (mode == "range") {

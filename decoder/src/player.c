@@ -35,7 +35,7 @@ static volatile int playback_seeking;
 static volatile int seek_pending; /* re-target requested while a seek runs; guarded by controls_lock */
 static unsigned playback_seeks;
 static int native_seek_enabled;
-static int playback_decode_nonref;
+static int playback_skip_nonref;
 static int quality_requested;
 static void begin_playback_seek(void);
 static int64_t seek_target_ms;
@@ -526,7 +526,7 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
         fprintf(out, "  \"audio_stats_valid\": %s,\n", diagnostic_audio_valid ? "true" : "false");
         if (diagnostic_audio_valid) audio_report(out);
         fprintf(out, "  \"skip_frame\": %d,\n  \"media_us\": %lld,\n",
-                playback_decode_nonref ? AVDISCARD_DEFAULT : AVDISCARD_NONREF, (long long)s->media_us);
+                playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT, (long long)s->media_us);
         fprintf(out, "  \"skip_loop_filter\": %d,\n", PSP_SKIP_LOOP_FILTER);
         fprintf(out, "  \"packed_chroma\": %d,\n", PSP_PACKED_CHROMA);
         fprintf(out, "  \"integer_unaligned_copy\": %d,\n", PSP_INTEGER_UNALIGNED_COPY);
@@ -741,7 +741,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (client_playback) codec->max_pixels = 1280 * 720;
     codec->pkt_timebase = format->streams[video_index]->time_base;
     stats->media_time_base = codec->pkt_timebase;
-    codec->skip_frame = playback_decode_nonref ? AVDISCARD_DEFAULT : AVDISCARD_NONREF;
+    codec->skip_frame = playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     codec->skip_loop_filter = (enum AVDiscard)PSP_SKIP_LOOP_FILTER;
 #if PSP_ME_PIPELINE
     codec->get_buffer2 = mefp_get_buffer2;
@@ -797,7 +797,7 @@ decode_again:
          * no longer has enough time before its audio-clock presentation. */
         const int speed = playback_current_speed_pct();
         const enum AVDiscard base_skip =
-            playback_decode_nonref ? AVDISCARD_DEFAULT : AVDISCARD_NONREF;
+            playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 #if BILI_EXTENDED_FEATURES
         codec->skip_frame = speed > 100 ? AVDISCARD_NONREF : base_skip;
 #else
@@ -1017,7 +1017,7 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     playback_position_us = 0;
     first_video_us = -1;
     pacer_slots = options->buffer_frames ? options->buffer_frames : PACER_MAX_SLOTS;
-    playback_decode_nonref = options->decode_nonref_frames != 0;
+    playback_skip_nonref = options->skip_nonref_frames != 0;
     char local_source[1024];
     if (options->source) video_source="custom:stream.mp4";
     else if (strncmp(options->path, "file:", 5)) {
