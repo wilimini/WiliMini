@@ -26,7 +26,12 @@ def check(lps, transitions):
         for state in range(128):
             width = lps[2 * (span & 0xC0) + state]
             split = (span - width) << 17
-            word = words[((span >> 6) & 3) * 128 + state]
+            # Model the Allegrex ins offset and signed lw displacement.
+            offset = ((span << 3) & ~(127 << 2)) | (state << 2)
+            offset -= 2048
+            if offset != 4 * (((span >> 6) & 3) * 128 + state):
+                raise ValueError((span, state, offset))
+            word = words[offset // 4]
             size = word >> 24
             threshold = (span - size) << 17
             for low in (1, split - 1, split, split + 1, (span << 17) - 1):

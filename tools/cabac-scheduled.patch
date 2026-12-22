@@ -1,0 +1,62 @@
+--- a/libavcodec/cabac_functions.h
++++ b/libavcodec/cabac_functions.h
+@@ -257,26 +257,33 @@
+ {
+-    int s = *state;
+     int range = *p_range;
+     int low = *p_low;
+-    unsigned packed = psp_packed[2 * (range & 0xC0) + s];
+-    int RangeLPS = packed >> 24;
+-    range -= RangeLPS;
+-    int split = range << (CABAC_BITS + 1);
+-    int lps_mask, alternate;
++    unsigned bit, word, lps, tmp, take;
++    /* range is normalized to 256..511. Fold state into the byte offset and
++     * cancel the constant high bit with the load displacement. */
+     __asm__ (
+-        "sltu  %[mask], %[split], %[low]\n\t"
+-        "subu  %[alternate], %[low], %[split]\n\t"
+-        "movn  %[low], %[alternate], %[mask]\n\t"
+-        "movn  %[range], %[lps], %[mask]\n\t"
+-        "srl   %[alternate], %[packed], 8\n\t"
+-        "xor   %[state], %[state], %[mask]\n\t"
+-        "movn  %[packed], %[alternate], %[mask]\n\t"
+-        "clz   %[mask], %[range]\n\t"
+-        "addiu %[mask], %[mask], -23\n\t"
+-        "sllv  %[range], %[range], %[mask]\n\t"
+-        "sllv  %[low], %[low], %[mask]"
+-        : [mask] "=&r" (lps_mask), [alternate] "=&r" (alternate),
+-          [low] "+&r" (low), [range] "+&r" (range), [state] "+&r" (s), [packed] "+&r" (packed)
+-        : [split] "r" (split), [lps] "r" (RangeLPS));
+-    *state = packed;
++        "lbu   %[bit], %[ctx]\n\t"
++        "sll   %[tmp], %[range], 3\n\t"
++        "ins   %[tmp], %[bit], 2, 7\n\t"
++        "addu  %[tmp], %[tmp], %[table]\n\t"
++        "lw    %[word], -2048(%[tmp])\n\t"
++        "andi  %[bit], %[bit], 1\n\t"
++        "srl   %[lps], %[word], 24\n\t"
++        "subu  %[range], %[range], %[lps]\n\t"
++        "sll   %[tmp], %[range], 17\n\t"
++        "sltu  %[take], %[tmp], %[low]\n\t"
++        "subu  %[tmp], %[low], %[tmp]\n\t"
++        "movn  %[range], %[lps], %[take]\n\t"
++        "movn  %[low], %[tmp], %[take]\n\t"
++        "clz   %[tmp], %[range]\n\t"
++        "srl   %[lps], %[word], 8\n\t"
++        "addiu %[tmp], %[tmp], -23\n\t"
++        "movn  %[word], %[lps], %[take]\n\t"
++        "xor   %[bit], %[bit], %[take]\n\t"
++        "sllv  %[range], %[range], %[tmp]\n\t"
++        "sllv  %[low], %[low], %[tmp]"
++        : [bit] "=&r" (bit), [word] "=&r" (word), [lps] "=&r" (lps),
++          [tmp] "=&r" (tmp), [take] "=&r" (take),
++          [low] "+&r" (low), [range] "+&r" (range)
++        : [ctx] "m" (*state), [table] "r" (psp_packed));
++    *state = word;
+     if (__builtin_expect(!(low & CABAC_MASK), 0)) {
+@@ -290,3 +297,3 @@
+     *p_range = range;
+-    return s & 1;
++    return bit;
+ }
