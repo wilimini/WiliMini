@@ -873,6 +873,10 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
             ++inter_cnt;
             const int mb_hw_y = hw_mc_ran && me_avc_mc_mb_done(avc_mc, idx);
             const int mb_hw_c = mb_hw_y && avc_mc->has_chroma;
+            if (mb_hw_y) {
+                me_avc_mc_readback_mb(avc_mc, mb->mb_x, mb->mb_y,
+                                      dest_y, dest_cb, dest_cr, linesize, uvlinesize);
+            }
             if (!mb_hw_c) {
                 const MefpSliceInfo *sl = &s->slices[(mb->flags >> 1) & 7u];
                 for (unsigned p = 0; p < mb->mc_count; ++p) {

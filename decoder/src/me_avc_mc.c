@@ -255,12 +255,12 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
 }
 
 /* Read back one predicted Inter MB (16x16 Y, and optionally 8x8 Cb/Cr) from
- * the output EDRAM slot into linear `cur_y`/`cur_cb`/`cur_cr`. */
-static inline void readback_mb(const MeAvcMcState *st, int out_slot,
-                               int mb_x, int mb_y,
-                               uint8_t *dest_y, uint8_t *dest_cb, uint8_t *dest_cr,
-                               int linesize, int uvlinesize)
+ * `st->last_out_slot` into linear `dest_y`/`dest_cb`/`dest_cr`. */
+void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
+                           uint8_t *dest_y, uint8_t *dest_cb, uint8_t *dest_cr,
+                           int linesize, int uvlinesize)
 {
+    const int out_slot = st->last_out_slot;
     const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
     const uint32_t band_idx = (uint32_t)(mb_x >> 1);
     const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
@@ -749,16 +749,11 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
     uint32_t v2 = 0;
     for (int pw = 0; pw < 100000; ++pw) { AVC_RD(0x0002, v2); if (v2 == target) break; }
     __asm__ volatile("sync" ::: "memory");
-    /* Invalidate ME D-cache so cached EDRAM reads see fresh AVC ASIC output */
+    /* Invalidate ME D-cache so cached EDRAM reads see fresh AVC ASIC output.
+     * Actual readback is fused per-MB in me_reconstruct_frame() right before
+     * IDCT residual addition so dest_y/cb/cr stay hot in ME's 16 KB D-cache. */
     meCoreDcacheWritebackInvalidateAll();
-
-    for (unsigned i = 0; i < s->mb_count; ++i) {
-        if (!me_avc_mc_mb_done(st, i)) continue;
-        const MefpMbCmd *mb = &s->mbs[i];
-        uint8_t *dy  = cur_y  + (mb->mb_y * 16) * s->linesize   + mb->mb_x * 16;
-        uint8_t *dcb = cur_cb + (mb->mb_y * 8)  * s->uvlinesize + mb->mb_x * 8;
-        uint8_t *dcr = cur_cr + (mb->mb_y * 8)  * s->uvlinesize + mb->mb_x * 8;
-        readback_mb(st, out_slot, mb->mb_x, mb->mb_y, dy, dcb, dcr, s->linesize, s->uvlinesize);
-    }
+    st->last_out_slot = out_slot;
+    (void)cur_y; (void)cur_cb; (void)cur_cr;
     return 1;
 }
