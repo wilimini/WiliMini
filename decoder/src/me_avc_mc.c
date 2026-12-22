@@ -101,18 +101,8 @@ void me_avc_mc_shutdown(MeAvcMcState *st)
     st->active = 0;
 }
 
-static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
+static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h, int single_ref)
 {
-    if (st->mb_w == mb_w && st->mb_h == mb_h && st->max_slots > 0)
-        return;
-
-    st->mb_w = mb_w;
-    st->mb_h = mb_h;
-    for (int i = 0; i < 8; ++i) {
-        st->slot_y[i] = NULL;
-        st->slot_age[i] = 0;
-    }
-
     const uint32_t bands_even = (uint32_t)((mb_w + 1) >> 1);
     const uint32_t y_half_raw = bands_even * (uint32_t)(mb_h * 8) * 16u;
     /* Hardware 0x0404/0x0406 require 0x1000/0x0800 (32KB/16KB) step alignment */
@@ -127,59 +117,70 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
      * behavior unchanged; fall back to mode 1 (0x0112 = 1, 1 MB/bank, 2 MB
      * total) for larger resolutions such as 852x480. */
     const uint32_t usable0 = EDRAM_USABLE_END_MODE0 - 0x002000u; /* 502 KB per bank */
-    const uint32_t usable1 = EDRAM_USABLE_END_MODE1 - 0x002000u; /* 1014 KB per bank */
+    const uint32_t usable1 = EDRAM_USABLE_END_MODE1 - 0x002000u; /* 896 KB per bank */
 
-    uint32_t usable = usable0;
-    st->edram_mode  = 0u;
-    st->bank_stride = EDRAM_BANK_STRIDE_MODE0;
+    uint32_t new_mode   = 0u;
+    uint32_t new_stride = EDRAM_BANK_STRIDE_MODE0;
+    int      new_slots  = 0;
+    int      new_chroma = 0;
 
     if ((y_slot + c_slot) * 3u <= usable0) {
         int slots = (int)(usable0 / (y_slot + c_slot));
         if (slots > 8) slots = 8;
-        st->max_slots  = slots;
-        st->has_chroma = 1;
-        st->y_base_16b = 0x0400u; /* 0x002000 */
-        st->y_step_16b = y_half >> 3;
-        st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b = c_half >> 3;
-        return;
-    }
-
-    /* Try mode 1 (0x0112 = 1, 1 MB/bank, 2 MB total) for full Luma+Chroma when
-     * >= 3 slots fit (e.g. 640x360: 4 slots * 192 KB = 768 KB <= 896 KB). */
-    if ((y_slot + c_slot) * 3u <= usable1) {
+        new_slots  = slots;
+        new_chroma = 1;
+    } else if ((y_slot + c_slot) * 3u <= usable1) {
+        /* Mode 1 full Luma+Chroma when >= 3 slots fit (e.g. 640x360: 4 * 192 KB = 768 KB). */
         int slots = (int)(usable1 / (y_slot + c_slot));
         if (slots > 8) slots = 8;
-        st->edram_mode  = 1u;
-        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
-        st->max_slots   = slots;
-        st->has_chroma  = 1;
-        st->y_base_16b  = 0x0400u;
-        st->y_step_16b  = y_half >> 3;
-        st->c_base_16b  = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b  = c_half >> 3;
-        return;
-    }
-
-    /* Luma-only fallback: use mode 0 if >= 2 Luma + 1 C fit, else mode 1 (480p) */
-    if (y_slot * 2u + c_slot > usable0) {
-        st->edram_mode  = 1u;
-        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
-        usable          = usable1;
-    }
-
-    uint32_t y_usable = (usable > c_slot) ? (usable - c_slot) : usable;
-    int slots = (int)(y_usable / y_slot);
-    if (slots > 8) slots = 8;
-    if (slots >= 2 && (uint32_t)slots * y_slot + c_slot <= usable) {
-        st->max_slots  = slots;
-        st->has_chroma = 0;
-        st->y_base_16b = 0x0400u;
-        st->y_step_16b = y_half >> 3;
-        st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b = c_half >> 3;
+        new_mode   = 1u;
+        new_stride = EDRAM_BANK_STRIDE_MODE1;
+        new_slots  = slots;
+        new_chroma = 1;
+    } else if (single_ref && (y_slot + c_slot) * 2u <= usable1) {
+        /* Mode 1 2-slot full Luma+Chroma for single-ref frames (e.g. 852x480 P-frames:
+         * 1 ref + 1 output = 2 * 384 KB = 768 KB <= 896 KB). */
+        new_mode   = 1u;
+        new_stride = EDRAM_BANK_STRIDE_MODE1;
+        new_slots  = 2;
+        new_chroma = 1;
     } else {
-        st->max_slots = 0;
+        /* Luma-only fallback: use mode 0 if >= 2 Luma + 1 C fit, else mode 1 (480p multi-ref) */
+        uint32_t usable = usable0;
+        if (y_slot * 2u + c_slot > usable0) {
+            new_mode   = 1u;
+            new_stride = EDRAM_BANK_STRIDE_MODE1;
+            usable     = usable1;
+        }
+        uint32_t y_usable = (usable > c_slot) ? (usable - c_slot) : usable;
+        int slots = (int)(y_usable / y_slot);
+        if (slots > 8) slots = 8;
+        if (slots >= 2 && (uint32_t)slots * y_slot + c_slot <= usable) {
+            new_slots  = slots;
+            new_chroma = 0;
+        }
+    }
+
+    if (st->mb_w == mb_w && st->mb_h == mb_h &&
+        st->max_slots == new_slots && st->has_chroma == new_chroma &&
+        st->edram_mode == new_mode && st->max_slots > 0)
+        return;
+
+    st->mb_w        = mb_w;
+    st->mb_h        = mb_h;
+    st->edram_mode  = new_mode;
+    st->bank_stride = new_stride;
+    st->max_slots   = new_slots;
+    st->has_chroma  = new_chroma;
+    for (int i = 0; i < 8; ++i) {
+        st->slot_y[i] = NULL;
+        st->slot_age[i] = 0;
+    }
+    if (new_slots >= 2) {
+        st->y_base_16b = 0x0400u; /* 0x002000 */
+        st->y_step_16b = y_half >> 3;
+        st->c_base_16b = st->y_base_16b + (uint32_t)new_slots * st->y_step_16b * 2u;
+        st->c_step_16b = c_half >> 3;
     }
 }
 
@@ -685,12 +686,37 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
 {
     if (!st->active || s->mb_count == 0) return 0;
 
-    configure_dpb_geometry(st, s->mb_width, s->mb_height);
-    if (st->max_slots < 2) return 0;
+    const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
 
+    /* Quick scan: detect whether this frame has Inter MBs and whether it
+     * references at most 1 unique picture (enables 2-slot full Luma+Chroma
+     * on 852x480: 2 * 384 KB = 768 KB <= 896 KB). */
     int has_inter = 0;
+    const uint8_t *first_ref = NULL;
+    int single_ref = 1;
     for (unsigned i = 0; i < s->mb_count; ++i) {
-        if (s->mbs[i].kind == MEFP_MB_INTER) { has_inter = 1; break; }
+        const MefpMbCmd *mb = &s->mbs[i];
+        if (mb->kind != MEFP_MB_INTER || mb->mc_count == 0) continue;
+        has_inter = 1;
+        if (!single_ref) break;
+        const MefpSliceInfo *sl = &s->slices[(mb->flags >> 1) & 7u];
+        for (unsigned p = 0; p < mb->mc_count; ++p) {
+            const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
+            if (mp->dir_mask & 1u) {
+                const uint8_t *ry = sl->ref_data[0][mp->ref0 & 15u][0];
+                if (ry) {
+                    if (!first_ref) first_ref = ry;
+                    else if (first_ref != ry) { single_ref = 0; break; }
+                }
+            }
+            if (mp->dir_mask & 2u) {
+                const uint8_t *ry = sl->ref_data[1][mp->ref1 & 15u][0];
+                if (ry) {
+                    if (!first_ref) first_ref = ry;
+                    else if (first_ref != ry) { single_ref = 0; break; }
+                }
+            }
+        }
     }
     for (int i = 0; i < 8; ++i) {
         if (st->slot_y[i] == s->cur_data[0]) {
@@ -700,7 +726,8 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
     }
     if (!has_inter) return 0;
 
-    const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
+    configure_dpb_geometry(st, s->mb_width, s->mb_height, single_ref);
+    if (st->max_slots < 2) return 0;
 
     const int out_slot = st->max_slots - 1;
     st->slot_y[out_slot] = NULL;
