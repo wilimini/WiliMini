@@ -784,9 +784,6 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
 {
     if (mefp_open_slot_idx < 0 || mefp_frame_fallback) return 0;
 
-    if (sl->mb_x == 0 && (sl->mb_y == 8 || sl->mb_y == 16))
-        sceKernelRotateThreadReadyQueue(0);
-
     MefpFrameSlot *s = mefp_slots[mefp_open_slot_idx];
     const int mb_xy   = sl->mb_xy;
     const int mb_type = h->cur_pic.mb_type[mb_xy];
@@ -1245,7 +1242,10 @@ static void mefp_aac_start_locked(void)
         mefp_aac_in_buf = memalign(64, MEFP_AAC_MAX_PACKET);
     if (!mefp_aac_pcm_out)
         mefp_aac_pcm_out = memalign(64, MEFP_AAC_MAX_SAMPLES * 2 * sizeof(int16_t));
-    mefp_aac_enabled = (mefp_aac_in_buf && mefp_aac_pcm_out) ? 1 : 0;
+    /* Keep AAC decoding on SC (VFPU-accelerated, ~6% SC CPU). Offloading AAC to
+     * ME forces scalar C float loops + 47 full ME D-cache flushes/s and causes
+     * audio underruns whenever ME is busy on heavy 360p/480p video frames. */
+    mefp_aac_enabled = 0;
 }
 
 void mefp_aac_disable(void)

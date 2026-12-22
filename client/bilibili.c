@@ -1248,11 +1248,11 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    /* Run bili_range at the same priority (0x20) as user_main: PSP ThreadMan
-     * is non-preemptive for equal priorities, so bili_range never interrupts
-     * user_main mid-CABAC, while user_main's per-frame rotate yields cleanly
-     * between frames so neither video nor audio network rings ever starve. */
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x20,
+    /* Run audio bili_range slightly above user_main (0x1E vs 0x20) so low-bitrate
+     * audio (~10 KB/s) never starves behind video downloads or CABAC. Keep video
+     * bili_range at 0x20 (cooperative with user_main's per-frame yield). */
+    const int range_prio = (label && strcmp(label, "audio") == 0) ? 0x1E : 0x20;
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, range_prio,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
