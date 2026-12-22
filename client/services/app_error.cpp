@@ -82,6 +82,8 @@ std::string errorMessage(const AppError &e) {
             text = "ME 固件不兼容";
         else if (e.rawCode == -6)
             text = "ME 初始化 DMA 超时 · 请重启 PSP";
+        else if (e.rawCode == -16)
+            text = "ME 已锁死或被占用 · 请重启 PSP";
         else if (e.rawCode == -202 || e.rawCode == -212)
             text = "ME 启动超时 · 请重启 PSP";
         else
@@ -106,10 +108,13 @@ std::string errorMessage(const AppError &e) {
                     text = "视频解码器初始化失败";
                 else
                     text = "视频流读取失败";
-            } else if (e.operation == ErrorOperation::Cleanup)
-                text = "播放收尾失败";
-            else
+            } else if (e.operation == ErrorOperation::Cleanup) {
+                text = "ME 回收失败 · 请重启 PSP";
+            } else if (e.rawCode == -211) {
+                text = "ME 解码超时 · 请重启 PSP";
+            } else {
                 text = "播放失败";
+            }
         }
         break;
     }

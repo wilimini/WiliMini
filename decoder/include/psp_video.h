@@ -78,6 +78,9 @@ typedef struct {
     /* Decoded frames queued for presentation: 0 keeps the default 8;
      * otherwise 2, 4 or 8. Each queued frame keeps its decoder picture. */
     int buffer_frames;
+    /* 0 (default) decodes all frames (AVDISCARD_DEFAULT) for full frame rate;
+     * nonzero skips non-reference frames (AVDISCARD_NONREF) to save CPU. */
+    int skip_nonref_frames;
     PspVideoBackend backend;
     PspVideoCancelButton cancel_button; /* 0 keeps Circle as the default. */
     int diagnostic_profile; /* Nonzero enables sampled H.264 timings; adds overhead. */

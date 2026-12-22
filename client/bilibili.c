@@ -771,6 +771,11 @@ static BiliStreamCache active_stream;
 #ifndef BILI_RANGE_CACHE_BYTES
 #define BILI_RANGE_CACHE_BYTES (512u * 1024u)
 #endif
+static unsigned bili_video_range_cache_bytes = BILI_RANGE_CACHE_BYTES;
+
+void bili_set_video_range_cache(unsigned bytes) {
+    bili_video_range_cache_bytes = bytes >= BILI_RANGE_CACHE_BYTES ? bytes : BILI_RANGE_CACHE_BYTES;
+}
 #ifndef BILI_RANGE_BACK_BYTES
 #define BILI_RANGE_BACK_BYTES (64u * 1024u)
 #endif
@@ -1197,9 +1202,15 @@ static int range_start(const BiliMediaUrl *media, const char *label,
     }
     snprintf(stream->label, sizeof(stream->label), "%s", label ? label : "media");
     stream->lock = stream->wake = stream->space = stream->sized = stream->thread = -1;
-    stream->capacity = BILI_RANGE_CACHE_BYTES;
+    stream->capacity = (label && strcmp(label, "video") == 0)
+        ? bili_video_range_cache_bytes
+        : BILI_RANGE_CACHE_BYTES;
     stream->power_generation = network_generation();
     stream->ring = malloc(stream->capacity);
+    if (!stream->ring && stream->capacity > BILI_RANGE_CACHE_BYTES) {
+        stream->capacity = BILI_RANGE_CACHE_BYTES;
+        stream->ring = malloc(stream->capacity);
+    }
     if (!stream->ring) {
         snprintf(error, error_size, "range_start_alloc_buffer");
         goto fail;
@@ -1255,6 +1266,21 @@ static int range_wait(BiliRangeStream *stream, int64_t deadline, int64_t *size,
         snprintf(error, error_size, "range_wait media=%s reason=%.120s", stream->label,
                  transfer_cancel ? "cancelled" : stream->error[0] ? stream->error : "size_timeout");
         return -1;
+    }
+    /* On extended-RAM PSPs (2 MB video ring), pre-buffer up to 1 MB (capped at
+     * 2.5 s) before starting playback so avformat_find_stream_info is instant
+     * and high-bitrate opening bursts never stall av_read_frame() on 802.11b. */
+    if (strcmp(stream->label, "video") == 0 && stream->capacity >= 2048u * 1024u) {
+        unsigned target = 1024u * 1024u;
+        if ((unsigned long long)stream->size < target) target = (unsigned)stream->size;
+        uint64_t prefill_end = sceKernelGetSystemTimeWide() + 2500000u;
+        while (!transfer_cancel && !stream->failed && !stream->complete &&
+               !network_interrupted(stream->power_generation) &&
+               stream->available < target &&
+               (uint64_t)sceKernelGetSystemTimeWide() < prefill_end) {
+            SceUInt wait = 50000;
+            sceKernelWaitSemaCB(stream->wake, 1, &wait);
+        }
     }
     stream->source = (PspVideoSource){stream, stream->size, range_read_at, range_cancel, NULL, range_interrupt_reads};
     *size = stream->size;

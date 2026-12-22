@@ -35,6 +35,7 @@ static volatile int playback_seeking;
 static volatile int seek_pending; /* re-target requested while a seek runs; guarded by controls_lock */
 static unsigned playback_seeks;
 static int native_seek_enabled;
+static int playback_skip_nonref;
 static int quality_requested;
 static void begin_playback_seek(void);
 static int64_t seek_target_ms;
@@ -525,7 +526,7 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
         fprintf(out, "  \"audio_stats_valid\": %s,\n", diagnostic_audio_valid ? "true" : "false");
         if (diagnostic_audio_valid) audio_report(out);
         fprintf(out, "  \"skip_frame\": %d,\n  \"media_us\": %lld,\n",
-                PSP_SKIP_FRAME, (long long)s->media_us);
+                playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT, (long long)s->media_us);
         fprintf(out, "  \"skip_loop_filter\": %d,\n", PSP_SKIP_LOOP_FILTER);
         fprintf(out, "  \"packed_chroma\": %d,\n", PSP_PACKED_CHROMA);
         fprintf(out, "  \"integer_unaligned_copy\": %d,\n", PSP_INTEGER_UNALIGNED_COPY);
@@ -740,7 +741,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (client_playback) codec->max_pixels = 1280 * 720;
     codec->pkt_timebase = format->streams[video_index]->time_base;
     stats->media_time_base = codec->pkt_timebase;
-    codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+    codec->skip_frame = playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     codec->skip_loop_filter = (enum AVDiscard)PSP_SKIP_LOOP_FILTER;
 #if PSP_ME_PIPELINE
     codec->get_buffer2 = mefp_get_buffer2;
@@ -795,12 +796,12 @@ decode_again:
         /* Keep I/P reconstruction, but shed B reconstruction when the packet
          * no longer has enough time before its audio-clock presentation. */
         const int speed = playback_current_speed_pct();
+        const enum AVDiscard base_skip =
+            playback_skip_nonref ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 #if BILI_EXTENDED_FEATURES
-        /* Slow playback has extra decode headroom: decode all frames unless
-         * falling behind, while >=1.0x keeps the production skip_frame default. */
-        codec->skip_frame = speed < 100 ? AVDISCARD_DEFAULT : (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = speed > 100 ? AVDISCARD_NONREF : base_skip;
 #else
-        codec->skip_frame = (enum AVDiscard)PSP_SKIP_FRAME;
+        codec->skip_frame = base_skip;
 #endif
         if (!client_playback && packet->pts != AV_NOPTS_VALUE &&
             (uint64_t)sceKernelGetSystemTimeWide() + PSP_AUDIO_VIDEO_LEAD_US >
@@ -809,20 +810,15 @@ decode_again:
             ++audio.adaptive_packets;
         }
         /* A different stream can contain reference B pictures. Discarding all
-         * B pictures to catch up corrupts their descendants. First shed only
-         * non-reference frames (AVDISCARD_NONREF never breaks B-pyramid refs)
-         * when slightly behind; fall back to keyframe catch-up only if severely
-         * behind (>400 ms wall time). */
+         * B pictures to catch up corrupts their descendants. Fall back to
+         * keyframe catch-up only if severely behind (>1200 ms wall time), so
+         * transient bitrate spikes can recover smoothly without skipping. */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
-            if (!catchup_to_key && codec->skip_frame == AVDISCARD_DEFAULT && behind_wall_us > 50000) {
-                codec->skip_frame = AVDISCARD_NONREF;
-                ++audio.adaptive_packets;
-            }
-            if (!catchup_to_key && behind_wall_us > 400000) {
+            if (!catchup_to_key && behind_wall_us > 1200000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }
@@ -966,7 +962,8 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     if (result) *result = (PspVideoResult){.error = -1, .error_stage = PSP_VIDEO_STAGE_SETUP};
     if (!options || !options->log_root || (!options->source && !options->path) ||
         (options->buffer_frames != 0 && options->buffer_frames != 2 &&
-         options->buffer_frames != 4 && options->buffer_frames != 8) ||
+         options->buffer_frames != 4 && options->buffer_frames != 8 &&
+         options->buffer_frames != 16) ||
         /* Native playback presents every frame through the GE presenter. */
         (options->backend == PSP_VIDEO_BACKEND_NATIVE_ME &&
          (!options->presenter || !options->presenter->present)) ||
@@ -1017,6 +1014,7 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     playback_position_us = 0;
     first_video_us = -1;
     pacer_slots = options->buffer_frames ? options->buffer_frames : PACER_MAX_SLOTS;
+    playback_skip_nonref = options->skip_nonref_frames != 0;
     char local_source[1024];
     if (options->source) video_source="custom:stream.mp4";
     else if (strncmp(options->path, "file:", 5)) {

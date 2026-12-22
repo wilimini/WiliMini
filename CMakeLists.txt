@@ -134,9 +134,11 @@ add_library(pspvideo_common OBJECT
     decoder/me/me_entry.S
     "${ME_CORE_ROOT}/me-core-mapping.c")
 if(NOT BILI_DEVICE_PLAYBACK_CPU_RENDER)
-    target_sources(pspvideo_common PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c)
+    target_sources(pspvideo_common PRIVATE decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c decoder/src/me_avc_mc.c)
     set_source_files_properties(decoder/src/me_frame_pipeline.c decoder/src/mefp_recon.c
         PROPERTIES COMPILE_OPTIONS "-O3")
+    set_source_files_properties(decoder/src/me_avc_mc.c
+        PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns;-fno-builtin")
 endif()
 set(PSPVIDEO_INCLUDE_DIRS
     "${CMAKE_BINARY_DIR}/generated"
@@ -213,7 +215,7 @@ endfunction()
 add_me_bridge(me_bridge me_bridge
     decoder/me/bridge.c decoder/me/mist_backend.c "${ME_MIST_ROOT}/me-mist-utils.c")
 add_me_bridge(me_bridge_custom_core me_bridge_custom_core
-    decoder/me/custom_core_bridge.c decoder/me/custom_core_runtime.c "${ME_CORE_ROOT}/me-lib.c")
+    decoder/me/custom_core_bridge.c decoder/me/custom_core_runtime.c decoder/me/syscon_avc_stub.S "${ME_CORE_ROOT}/me-lib.c")
 # Keep PSP export roots while discarding the upstream user-mode kcall loader.
 target_link_options(me_bridge_custom_core PRIVATE -Wl,--gc-sections -Wl,-u,__library_exports)
 target_link_libraries(me_bridge_custom_core PRIVATE psppower)
@@ -336,8 +338,8 @@ foreach(client_target wili_mini wili_mini_1000)
     add_dependencies(${client_target} generate_localization)
     if(client_target STREQUAL "wili_mini_1000")
         target_compile_definitions(${client_target} PRIVATE
-            BILI_CLIENT_HEAP_KB=12288
-            BILI_DEFAULT_BUFFER_FRAMES=2
+            BILI_CLIENT_HEAP_KB=13312
+            BILI_DEFAULT_BUFFER_FRAMES=4
             BILI_EXTENDED_FEATURES=0)
     else()
         target_compile_definitions(${client_target} PRIVATE

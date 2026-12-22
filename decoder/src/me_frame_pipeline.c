@@ -17,6 +17,7 @@
 #include <pspkernel.h>
 #include <pspsuspend.h>
 #include <me-core-mapper/me-core-mapper.h>
+#include <kubridge.h>
 #include <wili_log.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -44,6 +45,8 @@ static MeJob mefp_job __attribute__((aligned(64)));
 
 /* SC-only state */
 static MefpFrameSlot *mefp_slots[MEFP_FRAME_SLOTS];
+static MefpMcPart    *mefp_slot_vmem_mc[MEFP_FRAME_SLOTS];
+static int16_t       *mefp_slot_vmem_coeff[MEFP_FRAME_SLOTS];
 static uint32_t       mefp_slot_seq[MEFP_FRAME_SLOTS];
 static AVFrame       *mefp_slot_cur[MEFP_FRAME_SLOTS];
 static AVFrame       *mefp_slot_refs[MEFP_FRAME_SLOTS][MEFP_MAX_HELD_REFS];
@@ -138,7 +141,7 @@ void mefp_release_vmem(void)
 
 /* Recently submitted target planes, so the presenter can find the sequence
  * number that finishes a decoded frame. */
-#define MEFP_RECON_HIST 16
+#define MEFP_RECON_HIST 32
 static const uint8_t *mefp_recon_y[MEFP_RECON_HIST];
 static uint32_t       mefp_recon_seq[MEFP_RECON_HIST];
 static unsigned       mefp_recon_hist_pos;
@@ -216,6 +219,22 @@ static void mefp_release_slot_refs(int idx)
     for (int i = 0; i < mefp_slot_ref_count[idx]; ++i)
         if (mefp_slot_refs[idx][i]) av_frame_unref(mefp_slot_refs[idx][i]);
     mefp_slot_ref_count[idx] = 0;
+    /* Reclaim temporary heap overflow pools once ME has finished the slot,
+     * returning to the fixed vmem pools so rare dense frames do not pin
+     * multi-megabyte buffers across all 4 slots. */
+    MefpFrameSlot *s = mefp_slots[idx];
+    if (s) {
+        if (mefp_slot_vmem_mc[idx] && s->mc_parts != mefp_slot_vmem_mc[idx]) {
+            free(s->mc_parts);
+            s->mc_parts = mefp_slot_vmem_mc[idx];
+            s->mc_cap = MEFP_VMEM_MC_PARTS;
+        }
+        if (mefp_slot_vmem_coeff[idx] && s->coeff_pool != mefp_slot_vmem_coeff[idx]) {
+            free(s->coeff_pool);
+            s->coeff_pool = mefp_slot_vmem_coeff[idx];
+            s->coeff_cap = MEFP_VMEM_COEFFS;
+        }
+    }
 }
 
 static void mefp_abort_open_slot(void)
@@ -438,73 +457,139 @@ static inline void mefp_emit_mc(MefpFrameSlot *s, const H264SliceContext *sl,
     pt->y_off    = y_off;
     pt->shape    = shape;
     pt->dir_mask = (uint8_t)((list0 ? 1u : 0u) | (list1 ? 2u : 0u));
-    pt->pad0 = pt->pad1 = 0;
     const int s8 = scan8[n];
     if (list0) {
         pt->ref0     = (uint8_t)sl->ref_cache[0][s8];
         pt->mv[0][0] = sl->mv_cache[0][s8][0];
         pt->mv[0][1] = sl->mv_cache[0][s8][1];
-    } else {
-        pt->ref0 = 0; pt->mv[0][0] = 0; pt->mv[0][1] = 0;
     }
     if (list1) {
         pt->ref1     = (uint8_t)sl->ref_cache[1][s8];
         pt->mv[1][0] = sl->mv_cache[1][s8][0];
         pt->mv[1][1] = sl->mv_cache[1][s8][1];
-    } else {
-        pt->ref1 = 0; pt->mv[1][0] = 0; pt->mv[1][1] = 0;
     }
 }
 
 /* Copy 16 or 64 int16_t coefficients from sl->mb to coeff_pool and zero sl->mb
- * in a single pass. Note: cp may be 2-byte aligned after a DC-only block, while
- * blk is always 16-byte aligned (sl->mb + n*16). */
-static inline void mefp_copy_zero_16(int16_t *restrict cp, int16_t *restrict blk)
+ * in a single pass using VFPU 128-bit quads. cp is always 4-byte aligned
+ * (DC-only blocks advance by 2 int16_t), blk is always 16-byte aligned. */
+static __attribute__((noinline)) void mefp_copy_zero_16(int16_t *restrict cp, int16_t *restrict blk)
 {
-    uint32_t *b = (uint32_t *)blk;
-    if (!((uintptr_t)cp & 3u)) {
-        uint32_t *d = (uint32_t *)cp;
-        for (int i = 0; i < 8; ++i) {
-            d[i] = b[i];
-            b[i] = 0;
-        }
+    if (!((uintptr_t)cp & 15u)) {
+        __asm__ volatile(
+            "vzero.q C000\n\t"
+            "lv.q    C100,  0(%1)\n\t"
+            "lv.q    C110, 16(%1)\n\t"
+            "sv.q    C000,  0(%1)\n\t"
+            "sv.q    C000, 16(%1)\n\t"
+            "sv.q    C100,  0(%0)\n\t"
+            "sv.q    C110, 16(%0)\n\t"
+            :: "r"(cp), "r"(blk) : "memory");
     } else {
-        for (int i = 0; i < 8; ++i) {
-            uint32_t v = b[i];
-            b[i] = 0;
-            __asm__ volatile("usw %0, 0(%1)" :: "r"(v), "r"(cp + i * 2) : "memory");
-        }
+        __asm__ volatile(
+            "vzero.q C000\n\t"
+            "lv.q    C100,  0(%1)\n\t"
+            "lv.q    C110, 16(%1)\n\t"
+            "sv.q    C000,  0(%1)\n\t"
+            "sv.q    C000, 16(%1)\n\t"
+            "svl.q   C100, 12(%0)\n\t"
+            "svr.q   C100,  0(%0)\n\t"
+            "svl.q   C110, 28(%0)\n\t"
+            "svr.q   C110, 16(%0)\n\t"
+            :: "r"(cp), "r"(blk) : "memory");
     }
 }
 
-static inline void mefp_copy_zero_64(int16_t *restrict cp, int16_t *restrict blk)
+static __attribute__((noinline)) void mefp_copy_zero_64(int16_t *restrict cp, int16_t *restrict blk)
 {
-    uint32_t *b = (uint32_t *)blk;
-    if (!((uintptr_t)cp & 3u)) {
-        uint32_t *d = (uint32_t *)cp;
-        for (int i = 0; i < 32; ++i) {
-            d[i] = b[i];
-            b[i] = 0;
-        }
+    if (!((uintptr_t)cp & 15u)) {
+        __asm__ volatile(
+            "vzero.q C000\n\t"
+            "lv.q    C100,   0(%1)\n\t"
+            "lv.q    C110,  16(%1)\n\t"
+            "lv.q    C120,  32(%1)\n\t"
+            "lv.q    C130,  48(%1)\n\t"
+            "sv.q    C000,   0(%1)\n\t"
+            "sv.q    C000,  16(%1)\n\t"
+            "sv.q    C000,  32(%1)\n\t"
+            "sv.q    C000,  48(%1)\n\t"
+            "sv.q    C100,   0(%0)\n\t"
+            "sv.q    C110,  16(%0)\n\t"
+            "sv.q    C120,  32(%0)\n\t"
+            "sv.q    C130,  48(%0)\n\t"
+            "lv.q    C100,  64(%1)\n\t"
+            "lv.q    C110,  80(%1)\n\t"
+            "lv.q    C120,  96(%1)\n\t"
+            "lv.q    C130, 112(%1)\n\t"
+            "sv.q    C000,  64(%1)\n\t"
+            "sv.q    C000,  80(%1)\n\t"
+            "sv.q    C000,  96(%1)\n\t"
+            "sv.q    C000, 112(%1)\n\t"
+            "sv.q    C100,  64(%0)\n\t"
+            "sv.q    C110,  80(%0)\n\t"
+            "sv.q    C120,  96(%0)\n\t"
+            "sv.q    C130, 112(%0)\n\t"
+            :: "r"(cp), "r"(blk) : "memory");
     } else {
-        for (int i = 0; i < 32; ++i) {
-            uint32_t v = b[i];
-            b[i] = 0;
-            __asm__ volatile("usw %0, 0(%1)" :: "r"(v), "r"(cp + i * 2) : "memory");
-        }
+        __asm__ volatile(
+            "vzero.q C000\n\t"
+            "lv.q    C100,   0(%1)\n\t"
+            "lv.q    C110,  16(%1)\n\t"
+            "lv.q    C120,  32(%1)\n\t"
+            "lv.q    C130,  48(%1)\n\t"
+            "sv.q    C000,   0(%1)\n\t"
+            "sv.q    C000,  16(%1)\n\t"
+            "sv.q    C000,  32(%1)\n\t"
+            "sv.q    C000,  48(%1)\n\t"
+            "svl.q   C100,  12(%0)\n\t"
+            "svr.q   C100,   0(%0)\n\t"
+            "svl.q   C110,  28(%0)\n\t"
+            "svr.q   C110,  16(%0)\n\t"
+            "svl.q   C120,  44(%0)\n\t"
+            "svr.q   C120,  32(%0)\n\t"
+            "svl.q   C130,  60(%0)\n\t"
+            "svr.q   C130,  48(%0)\n\t"
+            "lv.q    C100,  64(%1)\n\t"
+            "lv.q    C110,  80(%1)\n\t"
+            "lv.q    C120,  96(%1)\n\t"
+            "lv.q    C130, 112(%1)\n\t"
+            "sv.q    C000,  64(%1)\n\t"
+            "sv.q    C000,  80(%1)\n\t"
+            "sv.q    C000,  96(%1)\n\t"
+            "sv.q    C000, 112(%1)\n\t"
+            "svl.q   C100,  76(%0)\n\t"
+            "svr.q   C100,  64(%0)\n\t"
+            "svl.q   C110,  92(%0)\n\t"
+            "svr.q   C110,  80(%0)\n\t"
+            "svl.q   C120, 108(%0)\n\t"
+            "svr.q   C120,  96(%0)\n\t"
+            "svl.q   C130, 124(%0)\n\t"
+            "svr.q   C130, 112(%0)\n\t"
+            :: "r"(cp), "r"(blk) : "memory");
     }
 }
 
-static inline uint16_t mefp_pack_chroma(const H264Context *h, H264SliceContext *sl,
-                                        int mb_type, MefpFrameSlot *s)
+static inline void mefp_chroma_dc_dequant_idct(int16_t *block, int qmul)
 {
-    if (!(sl->cbp & 0x30)) return 0;
+    const int a = block[0] + block[16];
+    const int b = block[0] - block[16];
+    const int c = block[32] + block[48];
+    const int d = block[32] - block[48];
+    block[0]  = (int16_t)(((a + c) * qmul) >> 7);
+    block[16] = (int16_t)(((b + d) * qmul) >> 7);
+    block[32] = (int16_t)(((a - c) * qmul) >> 7);
+    block[48] = (int16_t)(((b - d) * qmul) >> 7);
+}
+
+static __attribute__((noinline)) uint16_t mefp_pack_chroma_slow(
+    const H264Context *h, H264SliceContext *sl, int mb_type, MefpFrameSlot *s)
+{
     if (sl->non_zero_count_cache[scan8[CHROMA_DC_BLOCK_INDEX + 0]])
-        h->h264dsp.h264_chroma_dc_dequant_idct(
+        mefp_chroma_dc_dequant_idct(
             sl->mb + 256,
             h->ps.pps->dequant4_coeff[IS_INTRA(mb_type) ? 1 : 4][sl->chroma_qp[0]][0]);
     if (sl->non_zero_count_cache[scan8[CHROMA_DC_BLOCK_INDEX + 1]])
-        h->h264dsp.h264_chroma_dc_dequant_idct(
+        mefp_chroma_dc_dequant_idct(
             sl->mb + 512,
             h->ps.pps->dequant4_coeff[IS_INTRA(mb_type) ? 2 : 5][sl->chroma_qp[1]][0]);
 
@@ -519,7 +604,8 @@ static inline uint16_t mefp_pack_chroma(const H264Context *h, H264SliceContext *
                 cp += 16;
                 mask |= (uint16_t)(2u << (j * 8 + k * 2));
             } else if (blk[0]) {
-                *cp++ = blk[0];
+                cp[0] = blk[0];
+                cp += 2;
                 blk[0] = 0;
                 mask |= (uint16_t)(1u << (j * 8 + k * 2));
             }
@@ -529,11 +615,145 @@ static inline uint16_t mefp_pack_chroma(const H264Context *h, H264SliceContext *
     return mask;
 }
 
+static inline uint16_t mefp_pack_chroma(const H264Context *h, H264SliceContext *sl,
+                                        int mb_type, MefpFrameSlot *s)
+{
+    if (!(sl->cbp & 0x30)) return 0;
+    return mefp_pack_chroma_slow(h, sl, mb_type, s);
+}
+
+static __attribute__((noinline)) void mefp_capture_intra_mb(
+    const H264Context *h, H264SliceContext *sl, int mb_type,
+    MefpFrameSlot *s, MefpMbCmd *mb)
+{
+    mb->chroma_pred_mode  = (uint8_t)sl->chroma_pred_mode;
+    mb->intra16_pred_mode = (uint8_t)sl->intra16x16_pred_mode;
+    mb->mc_start          = (uint16_t)s->mc_count;
+    mb->mc_count          = 0;
+    mb->tl_avail          = (uint16_t)sl->topleft_samples_available;
+    mb->tr_avail          = (uint16_t)sl->topright_samples_available;
+    mb->intra4_start      = (uint16_t)s->intra4_count;
+    mb->luma_res_mask     = 0;
+    mb->chroma_res_mask   = 0;
+    if (IS_INTRA_PCM(mb_type)) {
+        mb->kind = MEFP_MB_PCM;
+        uint8_t *dst_pcm = (uint8_t *)(s->coeff_pool + s->coeff_count);
+        memcpy(dst_pcm, sl->intra_pcm_ptr, 384);
+        s->coeff_count += 192;
+        return;
+    }
+    if (IS_INTRA4x4(mb_type)) {
+        if (IS_8x8DCT(mb_type)) {
+            mb->kind = MEFP_MB_INTRA8;
+            uint8_t *modes = s->intra4_modes + s->intra4_count;
+            int16_t *cp = s->coeff_pool + s->coeff_count;
+            uint32_t lmask = 0;
+            for (int k = 0; k < 4; ++k) {
+                int i = k * 4;
+                modes[k] = (uint8_t)sl->intra4x4_pred_mode_cache[scan8[i]];
+                int nnz = sl->non_zero_count_cache[scan8[i]];
+                if (nnz) {
+                    int16_t *blk = sl->mb + i * 16;
+                    if (nnz == 1 && blk[0]) {
+                        cp[0] = blk[0];
+                        cp += 2;
+                        blk[0] = 0;
+                        lmask |= (1u << (2 * k));
+                    } else {
+                        mefp_copy_zero_64(cp, blk);
+                        cp += 64;
+                        lmask |= (2u << (2 * k));
+                    }
+                }
+            }
+            s->intra4_count += 4;
+            s->coeff_count = (unsigned)(cp - s->coeff_pool);
+            mb->luma_res_mask = lmask;
+        } else {
+            mb->kind = MEFP_MB_INTRA4;
+            uint8_t *modes = s->intra4_modes + s->intra4_count;
+            int16_t *cp = s->coeff_pool + s->coeff_count;
+            uint32_t lmask = 0;
+            for (int i = 0; i < 16; ++i) {
+                modes[i] = (uint8_t)sl->intra4x4_pred_mode_cache[scan8[i]];
+                int nnz = sl->non_zero_count_cache[scan8[i]];
+                if (nnz) {
+                    int16_t *blk = sl->mb + i * 16;
+                    if (nnz == 1 && blk[0]) {
+                        cp[0] = blk[0];
+                        cp += 2;
+                        blk[0] = 0;
+                        lmask |= (1u << (2 * i));
+                    } else {
+                        mefp_copy_zero_16(cp, blk);
+                        cp += 16;
+                        lmask |= (2u << (2 * i));
+                    }
+                }
+            }
+            s->intra4_count += 16;
+            s->coeff_count = (unsigned)(cp - s->coeff_pool);
+            mb->luma_res_mask = lmask;
+        }
+    } else {
+        mb->kind = MEFP_MB_INTRA16;
+        if (sl->non_zero_count_cache[scan8[LUMA_DC_BLOCK_INDEX]]) {
+            h->h264dsp.h264_luma_dc_dequant_idct(
+                sl->mb, sl->mb_luma_dc[0],
+                h->ps.pps->dequant4_coeff[0][sl->qscale][0]);
+        }
+        int16_t *cp = s->coeff_pool + s->coeff_count;
+        uint32_t lmask = 0;
+        for (int i = 0; i < 16; ++i) {
+            int16_t *blk = sl->mb + i * 16;
+            if (sl->non_zero_count_cache[scan8[i]]) {
+                mefp_copy_zero_16(cp, blk);
+                cp += 16;
+                lmask |= (2u << (2 * i));
+            } else if (blk[0]) {
+                cp[0] = blk[0];
+                cp += 2;
+                blk[0] = 0;
+                lmask |= (1u << (2 * i));
+            }
+        }
+        s->coeff_count = (unsigned)(cp - s->coeff_pool);
+        mb->luma_res_mask = lmask;
+    }
+    mb->chroma_res_mask = mefp_pack_chroma(h, sl, mb_type, s);
+}
+
+static __attribute__((noinline)) void mefp_emit_sub_mc(MefpFrameSlot *s, const H264SliceContext *sl)
+{
+    for (int i = 0; i < 4; ++i) {
+        const int sub = sl->sub_mb_type[i];
+        const int n   = 4 * i;
+        const uint8_t x_off = (uint8_t)((i & 1) << 2);
+        const uint8_t y_off = (uint8_t)((i & 2) << 1);
+        const int l0 = IS_DIR(sub, 0, 0), l1 = IS_DIR(sub, 0, 1);
+        if (IS_SUB_8X8(sub)) {
+            mefp_emit_mc(s, sl, n, MEFP_PART_8x8, x_off, y_off, l0, l1);
+        } else if (IS_SUB_8X4(sub)) {
+            mefp_emit_mc(s, sl, n,     MEFP_PART_8x4, x_off, y_off,     l0, l1);
+            mefp_emit_mc(s, sl, n + 2, MEFP_PART_8x4, x_off, y_off + 2, l0, l1);
+        } else if (IS_SUB_4X8(sub)) {
+            mefp_emit_mc(s, sl, n,     MEFP_PART_4x8, x_off,     y_off, l0, l1);
+            mefp_emit_mc(s, sl, n + 1, MEFP_PART_4x8, x_off + 2, y_off, l0, l1);
+        } else {
+            for (int j = 0; j < 4; ++j) {
+                uint8_t sx = (uint8_t)(x_off + 2 * (j & 1));
+                uint8_t sy = (uint8_t)(y_off + (j & 2));
+                mefp_emit_mc(s, sl, n + j, MEFP_PART_4x4, sx, sy, l0, l1);
+            }
+        }
+    }
+}
+
 static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_coeff)
 {
     if (s->mc_count + need_mc > s->mc_cap) {
-        unsigned ncap = s->mc_cap ? s->mc_cap * 2 : MEFP_INIT_MC_PARTS;
-        while (ncap < s->mc_count + need_mc) ncap *= 2;
+        unsigned ncap = s->mc_cap ? s->mc_cap + 4096u : MEFP_INIT_MC_PARTS;
+        while (ncap < s->mc_count + need_mc) ncap += 4096u;
         if (ncap > MEFP_MAX_MC_PARTS) ncap = MEFP_MAX_MC_PARTS;
         if (s->mc_count + need_mc > ncap) return -1;
         MefpMcPart *nbuf = memalign(64, ncap * sizeof(MefpMcPart));
@@ -545,8 +765,8 @@ static int mefp_ensure_pools(MefpFrameSlot *s, unsigned need_mc, unsigned need_c
         s->mc_cap = ncap;
     }
     if (s->coeff_count + need_coeff > s->coeff_cap) {
-        unsigned ncap = s->coeff_cap ? s->coeff_cap * 2 : MEFP_INIT_COEFFS;
-        while (ncap < s->coeff_count + need_coeff) ncap *= 2;
+        unsigned ncap = s->coeff_cap ? s->coeff_cap + 65536u : MEFP_INIT_COEFFS;
+        while (ncap < s->coeff_count + need_coeff) ncap += 65536u;
         if (ncap > MEFP_MAX_COEFFS) ncap = MEFP_MAX_COEFFS;
         if (s->coeff_count + need_coeff > ncap) return -1;
         int16_t *nbuf = memalign(64, ncap * sizeof(int16_t));
@@ -586,112 +806,21 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
     sl->mb_uvlinesize = sl->uvlinesize;
 
     MefpMbCmd *mb = &s->mbs[s->mb_count++];
-    mb->mb_x              = (uint8_t)sl->mb_x;
-    mb->mb_y              = (uint8_t)sl->mb_y;
-    mb->flags             = (uint8_t)((mefp_open_slice_idx & 7) << 1);
-    mb->chroma_pred_mode  = (uint8_t)sl->chroma_pred_mode;
-    mb->intra16_pred_mode = (uint8_t)sl->intra16x16_pred_mode;
-    mb->mc_start          = (uint16_t)s->mc_count;
-    mb->mc_count          = 0;
-    mb->tl_avail          = (uint16_t)sl->topleft_samples_available;
-    mb->tr_avail          = (uint16_t)sl->topright_samples_available;
-    mb->intra4_start      = (uint16_t)s->intra4_count;
-    mb->coeff_start       = s->coeff_count;
-    mb->luma_res_mask     = 0;
-    mb->chroma_res_mask   = 0;
-    mb->pad0 = 0; mb->pad1 = 0;
+    mb->mb_x        = (uint8_t)sl->mb_x;
+    mb->mb_y        = (uint8_t)sl->mb_y;
+    mb->flags       = (uint8_t)((mefp_open_slice_idx & 7) << 1);
+    mb->coeff_start = s->coeff_count;
 
-    if (IS_INTRA_PCM(mb_type)) {
-        mb->kind = MEFP_MB_PCM;
-        uint8_t *dst_pcm = (uint8_t *)(s->coeff_pool + s->coeff_count);
-        memcpy(dst_pcm, sl->intra_pcm_ptr, 384);
-        s->coeff_count += 192;
-        return 1;
-    }
-
-    if (IS_INTRA(mb_type)) {
-        if (IS_INTRA4x4(mb_type)) {
-            if (IS_8x8DCT(mb_type)) {
-                mb->kind = MEFP_MB_INTRA8;
-                uint8_t *modes = s->intra4_modes + s->intra4_count;
-                int16_t *cp = s->coeff_pool + s->coeff_count;
-                uint32_t lmask = 0;
-                for (int k = 0; k < 4; ++k) {
-                    int i = k * 4;
-                    modes[k] = (uint8_t)sl->intra4x4_pred_mode_cache[scan8[i]];
-                    int nnz = sl->non_zero_count_cache[scan8[i]];
-                    if (nnz) {
-                        int16_t *blk = sl->mb + i * 16;
-                        if (nnz == 1 && blk[0]) {
-                            *cp++ = blk[0];
-                            blk[0] = 0;
-                            lmask |= (1u << (2 * k));
-                        } else {
-                            mefp_copy_zero_64(cp, blk);
-                            cp += 64;
-                            lmask |= (2u << (2 * k));
-                        }
-                    }
-                }
-                s->intra4_count += 4;
-                s->coeff_count = (unsigned)(cp - s->coeff_pool);
-                mb->luma_res_mask = lmask;
-            } else {
-                mb->kind = MEFP_MB_INTRA4;
-                uint8_t *modes = s->intra4_modes + s->intra4_count;
-                int16_t *cp = s->coeff_pool + s->coeff_count;
-                uint32_t lmask = 0;
-                for (int i = 0; i < 16; ++i) {
-                    modes[i] = (uint8_t)sl->intra4x4_pred_mode_cache[scan8[i]];
-                    int nnz = sl->non_zero_count_cache[scan8[i]];
-                    if (nnz) {
-                        int16_t *blk = sl->mb + i * 16;
-                        if (nnz == 1 && blk[0]) {
-                            *cp++ = blk[0];
-                            blk[0] = 0;
-                            lmask |= (1u << (2 * i));
-                        } else {
-                            mefp_copy_zero_16(cp, blk);
-                            cp += 16;
-                            lmask |= (2u << (2 * i));
-                        }
-                    }
-                }
-                s->intra4_count += 16;
-                s->coeff_count = (unsigned)(cp - s->coeff_pool);
-                mb->luma_res_mask = lmask;
-            }
-        } else {
-            mb->kind = MEFP_MB_INTRA16;
-            if (sl->non_zero_count_cache[scan8[LUMA_DC_BLOCK_INDEX]]) {
-                h->h264dsp.h264_luma_dc_dequant_idct(
-                    sl->mb, sl->mb_luma_dc[0],
-                    h->ps.pps->dequant4_coeff[0][sl->qscale][0]);
-            }
-            int16_t *cp = s->coeff_pool + s->coeff_count;
-            uint32_t lmask = 0;
-            for (int i = 0; i < 16; ++i) {
-                int16_t *blk = sl->mb + i * 16;
-                if (sl->non_zero_count_cache[scan8[i]]) {
-                    mefp_copy_zero_16(cp, blk);
-                    cp += 16;
-                    lmask |= (2u << (2 * i));
-                } else if (blk[0]) {
-                    *cp++ = blk[0];
-                    blk[0] = 0;
-                    lmask |= (1u << (2 * i));
-                }
-            }
-            s->coeff_count = (unsigned)(cp - s->coeff_pool);
-            mb->luma_res_mask = lmask;
-        }
-        mb->chroma_res_mask = mefp_pack_chroma(h, sl, mb_type, s);
+    if (__builtin_expect(IS_INTRA(mb_type), 0)) {
+        mefp_capture_intra_mb(h, sl, mb_type, s, mb);
         return 1;
     }
 
     /* INTER macroblock */
     mb->kind = MEFP_MB_INTER;
     unsigned mc0 = s->mc_count;
+    mb->mc_start = (uint16_t)mc0;
+    mb->luma_res_mask = 0;
     if (IS_16X16(mb_type)) {
         mefp_emit_mc(s, sl, 0, MEFP_PART_16x16, 0, 0,
                      IS_DIR(mb_type, 0, 0), IS_DIR(mb_type, 0, 1));
@@ -706,43 +835,30 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
         mefp_emit_mc(s, sl, 4, MEFP_PART_8x16, 4, 0,
                      IS_DIR(mb_type, 1, 0), IS_DIR(mb_type, 1, 1));
     } else {
-        for (int i = 0; i < 4; ++i) {
-            const int sub = sl->sub_mb_type[i];
-            const int n   = 4 * i;
-            const uint8_t x_off = (uint8_t)((i & 1) << 2);
-            const uint8_t y_off = (uint8_t)((i & 2) << 1);
-            const int l0 = IS_DIR(sub, 0, 0), l1 = IS_DIR(sub, 0, 1);
-            if (IS_SUB_8X8(sub)) {
-                mefp_emit_mc(s, sl, n, MEFP_PART_8x8, x_off, y_off, l0, l1);
-            } else if (IS_SUB_8X4(sub)) {
-                mefp_emit_mc(s, sl, n,     MEFP_PART_8x4, x_off, y_off,     l0, l1);
-                mefp_emit_mc(s, sl, n + 2, MEFP_PART_8x4, x_off, y_off + 2, l0, l1);
-            } else if (IS_SUB_4X8(sub)) {
-                mefp_emit_mc(s, sl, n,     MEFP_PART_4x8, x_off,     y_off, l0, l1);
-                mefp_emit_mc(s, sl, n + 1, MEFP_PART_4x8, x_off + 2, y_off, l0, l1);
-            } else {
-                for (int j = 0; j < 4; ++j) {
-                    uint8_t sx = (uint8_t)(x_off + 2 * (j & 1));
-                    uint8_t sy = (uint8_t)(y_off + (j & 2));
-                    mefp_emit_mc(s, sl, n + j, MEFP_PART_4x4, sx, sy, l0, l1);
-                }
-            }
-        }
+        mefp_emit_sub_mc(s, sl);
     }
     mb->mc_count = (uint8_t)(s->mc_count - mc0);
 
-    if (sl->cbp & 15) {
+    if (!sl->cbp) {
+        mb->chroma_res_mask = 0;
+        return 1;
+    }
+
+    const int cbp_luma = sl->cbp & 15;
+    if (cbp_luma) {
         int16_t *cp = s->coeff_pool + s->coeff_count;
         uint32_t lmask = 0;
         if (IS_8x8DCT(mb_type)) {
             mb->flags |= MEFP_FLAG_DCT8;
             for (int k = 0; k < 4; ++k) {
+                if (!(cbp_luma & (1 << k))) continue;
                 int i = k * 4;
                 int nnz = sl->non_zero_count_cache[scan8[i]];
                 if (nnz) {
                     int16_t *blk = sl->mb + i * 16;
                     if (nnz == 1 && blk[0]) {
-                        *cp++ = blk[0];
+                        cp[0] = blk[0];
+                        cp += 2;
                         blk[0] = 0;
                         lmask |= (1u << (2 * k));
                     } else {
@@ -753,18 +869,22 @@ static int mefp_hook_capture_mb(const H264Context *h, H264SliceContext *sl)
                 }
             }
         } else {
-            for (int i = 0; i < 16; ++i) {
-                int nnz = sl->non_zero_count_cache[scan8[i]];
-                if (nnz) {
-                    int16_t *blk = sl->mb + i * 16;
-                    if (nnz == 1 && blk[0]) {
-                        *cp++ = blk[0];
-                        blk[0] = 0;
-                        lmask |= (1u << (2 * i));
-                    } else {
-                        mefp_copy_zero_16(cp, blk);
-                        cp += 16;
-                        lmask |= (2u << (2 * i));
+            for (int q = 0; q < 4; ++q) {
+                if (!(cbp_luma & (1 << q))) continue;
+                for (int i = q * 4; i < q * 4 + 4; ++i) {
+                    int nnz = sl->non_zero_count_cache[scan8[i]];
+                    if (nnz) {
+                        int16_t *blk = sl->mb + i * 16;
+                        if (nnz == 1 && blk[0]) {
+                            cp[0] = blk[0];
+                            cp += 2;
+                            blk[0] = 0;
+                            lmask |= (1u << (2 * i));
+                        } else {
+                            mefp_copy_zero_16(cp, blk);
+                            cp += 16;
+                            lmask |= (2u << (2 * i));
+                        }
                     }
                 }
             }
@@ -971,11 +1091,14 @@ static void mefp_free_slots(void)
         }
         if (!mefp_in_vmem(mefp_slots[i])) free(mefp_slots[i]);
         mefp_slots[i] = NULL;
+        mefp_slot_vmem_mc[i] = NULL;
+        mefp_slot_vmem_coeff[i] = NULL;
         av_frame_free(&mefp_slot_cur[i]);
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r)
             av_frame_free(&mefp_slot_refs[i][r]);
     }
 }
+
 
 int mefp_start(void)
 {
@@ -1021,6 +1144,8 @@ int mefp_start(void)
         if (!mefp_slots[i]->mc_parts || !mefp_slots[i]->coeff_pool) goto oom;
         mefp_slots[i]->mc_cap = init_mc;
         mefp_slots[i]->coeff_cap = init_coeff;
+        mefp_slot_vmem_mc[i] = mefp_in_vmem(mefp_slots[i]->mc_parts) ? mefp_slots[i]->mc_parts : NULL;
+        mefp_slot_vmem_coeff[i] = mefp_in_vmem(mefp_slots[i]->coeff_pool) ? mefp_slots[i]->coeff_pool : NULL;
         for (int r = 0; r < MEFP_MAX_HELD_REFS; ++r) {
             mefp_slot_refs[i][r] = av_frame_alloc();
             if (!mefp_slot_refs[i][r]) goto oom;
@@ -1037,6 +1162,11 @@ int mefp_start(void)
         entry = (unsigned)mefp_me_worker;
         mefp_ring.emu_buf = (uint8_t *)MEFP_EDRAM_EMU_BUF;
         mefp_ring.bipred_buf = (uint8_t *)MEFP_EDRAM_BIPRED_BUF;
+        /* Sony's ME driver picks the PSP-1000 AVC driver for Tachyon
+         * <= 0x004FFFFF, which is exactly model 0 (PSP-1000). */
+        mefp_ring.avc_legacy_dpb = (kuKernelGetModel() == 0) ? 1u : 0u;
+        WLOG_I(WLC_MEM, "avc_mc register model=%s",
+               mefp_ring.avc_legacy_dpb ? "psp1000" : "slim");
     } else {
         entry = (unsigned)me_mist_entry;
         mefp_scratch = memalign(64, MEFP_EMU_BUF_BYTES + MEFP_BIPRED_BUF_BYTES);

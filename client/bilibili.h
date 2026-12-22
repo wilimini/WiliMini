@@ -50,6 +50,7 @@ int bili_prepare_stream_playback(const BiliStream *stream, const char *cache_key
 int bili_prepare_live_playback(const char *url, BiliPlayback *out);
 const PspVideoSource *bili_live_source(BiliLiveStream *stream, int audio);
 int bili_live_finish(BiliLiveStream *stream);
+void bili_set_video_range_cache(unsigned bytes);
 int bili_prepare_range_playback(const BiliVideo *video, const BiliMediaUrl *video_url,
                                 const BiliMediaUrl *audio_url, BiliPlayback *out);
 int bili_prepare_audio_playback(const BiliMediaUrl *audio_url, BiliPlayback *out);

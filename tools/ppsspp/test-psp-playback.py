@@ -59,10 +59,10 @@ for name, config in cases.items():
     (game/'playback-test.json').write_text(json.dumps(config))
     env = dict(os.environ, BILI_HEADLESS_CLIENT_DIR=str(build), BILI_HEADLESS_PACKAGE=str(package),
                BILI_HEADLESS_MEMSTICK=str(memstick), BILI_HEADLESS_TIMEOUT='180',
-               BILI_HEADLESS_TIMEOUT_EMULATED='40' if name == 'repeat' else '24',
+               BILI_HEADLESS_TIMEOUT_EMULATED='40' if name in ('repeat', 'high-bframes') else '24',
                BILI_HEADLESS_SCREENSHOT_AT=f'4:{out}/{name}.png')
     if name.endswith('cancel'):
-        env['BILI_HEADLESS_PRESS_SCRIPT'] = '4:0x2000:0.2'
+        env['BILI_HEADLESS_PRESS_SCRIPT'] = '5:0x2000:0.2'
     with (out/(name+'.log')).open('w') as log:
         subprocess.run(['sh', str(root/'tools/ppsspp/run-client-headless.sh')], env=env, check=True,
                        stdout=log, stderr=subprocess.STDOUT)
