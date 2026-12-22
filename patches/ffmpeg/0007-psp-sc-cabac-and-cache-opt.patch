@@ -1,15 +1,3 @@
---- a/libavcodec/aacdec_template.c
-+++ b/libavcodec/aacdec_template.c
-@@ -3606,8 +3606,7 @@
- 
-     if (buf_size <= 0 || nb_ch < 1 || nb_ch > 2)
-         return -10;
--    if (((uintptr_t)ac->imdct_and_windowing & 0x80000000u) == 0)
--        psp_me_patch_aac_ptrs(ac, 0x80000000u, 0xffffffffu);
-+    psp_me_patch_aac_ptrs(ac, 0x80000000u, 0xffffffffu);
-     for (type = 0; type < 4; type++) {
-         for (id = 0; id < MAX_ELEM_ID; id++) {
-             ChannelElement *che = ac->che[type][id];
 --- a/libavcodec/cabac_functions.h
 +++ b/libavcodec/cabac_functions.h
 @@ -258,7 +258,7 @@

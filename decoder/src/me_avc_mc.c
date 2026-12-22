@@ -146,7 +146,7 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
     }
 
     /* Try mode 1 (0x0112 = 1, 1 MB/bank, 2 MB total) for full Luma+Chroma when
-     * >= 3 slots fit (e.g. 640x360: 5 slots * 192 KB = 960 KB <= 1014 KB). */
+     * >= 3 slots fit (e.g. 640x360: 4 slots * 192 KB = 768 KB <= 896 KB). */
     if ((y_slot + c_slot) * 3u <= usable1) {
         int slots = (int)(usable1 / (y_slot + c_slot));
         if (slots > 8) slots = 8;
@@ -312,7 +312,7 @@ static inline uint32_t pack_mv(int16_t mvx, int16_t mvy)
 /* Return 1 if partition `mp` can be executed bit-exact by Bank 0x04xx HW MC
  * (L0-only, L1-only, or unweighted/equal-weight L0+L1 bi-prediction). */
 static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
-                                   const MefpMcPart *mp)
+                                   const MefpMcPart *mp, int check_chroma)
 {
     const int l0 = mp->dir_mask & 1u;
     const int l1 = (mp->dir_mask >> 1) & 1u;
@@ -329,6 +329,21 @@ static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
             uint8_t r1 = mp->ref1 & 15u;
             if (sl->luma_weight[r1][1][0] != unit || sl->luma_weight[r1][1][1] != 0)
                 return 0;
+        }
+        if (check_chroma && sl->use_weight_chroma) {
+            int16_t c_unit = (int16_t)(1 << sl->chroma_log2_denom);
+            if (l0) {
+                uint8_t r0 = mp->ref0 & 15u;
+                if (sl->chroma_weight[r0][0][0][0] != c_unit || sl->chroma_weight[r0][0][0][1] != 0 ||
+                    sl->chroma_weight[r0][0][1][0] != c_unit || sl->chroma_weight[r0][0][1][1] != 0)
+                    return 0;
+            }
+            if (l1) {
+                uint8_t r1 = mp->ref1 & 15u;
+                if (sl->chroma_weight[r1][1][0][0] != c_unit || sl->chroma_weight[r1][1][0][1] != 0 ||
+                    sl->chroma_weight[r1][1][1][0] != c_unit || sl->chroma_weight[r1][1][1][1] != 0)
+                    return 0;
+            }
         }
     } else if (sl->use_weight == 2 && l0 && l1) {
         if (sl->implicit_weight[mp->ref0 & 15u][mp->ref1 & 15u][mb->mb_y & 1] != 32)
@@ -595,7 +610,7 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
         int mb_ok = 1;
         for (unsigned p = 0; p < mb->mc_count; ++p) {
             const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
-            if (!part_hw_eligible(sl, mb, mp)) { mb_ok = 0; continue; }
+            if (!part_hw_eligible(sl, mb, mp, st->has_chroma)) { mb_ok = 0; continue; }
             for (int list = 0; list < 2; ++list) {
                 if (!((mp->dir_mask >> list) & 1u)) continue;
                 uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;

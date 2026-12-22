@@ -62,8 +62,8 @@ struct Preferences {
     int musicRepeat = 0;
     // Decoded frames queued for presentation; each keeps one decoder picture.
     int playbackBufferFrames = defaultPlaybackBufferFrames();
-    // Off by default (skip non-reference frames via AVDISCARD_NONREF to save CPU).
-    // Turning on decodes all frames (AVDISCARD_DEFAULT) for full frame rate.
+    // Off by default (decode all frames via AVDISCARD_DEFAULT for full frame rate).
+    // Turning on skips non-reference frames (AVDISCARD_NONREF) to save CPU on heavy videos.
     bool skipNonRefFrames = false;
     MeBackend meBackend = MeBackend::CustomCore;
     bool confirmWithCircle = false;
