@@ -159,14 +159,14 @@ typedef struct __attribute__((aligned(64))) {
 _Static_assert(offsetof(MefpRing, completed) == 64, "ring controls must be on separate cache lines");
 _Static_assert(offsetof(MefpRing, cmds) == 128, "ring cmds must be 64-byte aligned");
 
-/* ME scratch buffers. Custom Core places them in ME-local eDRAM (cached KSEG0
- * 0x80120000..0x80130000, clear of the low vectors and the ME stack at the top
- * of eDRAM). MIST keeps the firmware's eDRAM layout, so SC allocates them in
- * main RAM instead. */
+/* ME scratch buffers. Custom Core places them in ME-local eDRAM at
+ * 0x801E2000..0x801F2000, above mode 1 Bank 1 DPB (0x80102000..0x801E2000)
+ * and below the ME stack at the top of eDRAM (0x801F2000..0x80200000).
+ * MIST keeps the firmware's eDRAM layout, so SC allocates them in main RAM. */
 #define MEFP_EMU_BUF_BYTES    (MEFP_MAX_STRIDE * 28)
 #define MEFP_BIPRED_BUF_BYTES (MEFP_MAX_STRIDE * 32)
-#define MEFP_EDRAM_EMU_BUF    0x80120000u
-#define MEFP_EDRAM_BIPRED_BUF 0x80128000u
+#define MEFP_EDRAM_EMU_BUF    0x801E2000u
+#define MEFP_EDRAM_BIPRED_BUF 0x801EA000u
 
 typedef struct __attribute__((aligned(64))) {
     H264QpelContext   qpel;

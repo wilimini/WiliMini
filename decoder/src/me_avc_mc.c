@@ -32,7 +32,7 @@ static void avc_zero(void *p, size_t n)
 #define EDRAM_BANK_STRIDE_MODE0 0x080000u /* 512 KB/bank (1 MB total), verified on PSP-3000 */
 #define EDRAM_USABLE_END_MODE0  0x07f800u
 #define EDRAM_BANK_STRIDE_MODE1 0x100000u /* 1 MB/bank (2 MB total), 0x0112 = 1 */
-#define EDRAM_USABLE_END_MODE1  0x0ff800u
+#define EDRAM_USABLE_END_MODE1  0x0e2000u /* 896 KB usable/bank; leaves 0x1e2000..0x200000 for scratch + ME stack */
 
 static void avc_delay(unsigned n)
 {
