@@ -28,9 +28,11 @@ static void avc_zero(void *p, size_t n)
     __asm__ volatile(".word %0\n\t" : : "i"(0xb0e20000u | ((reg) & 0xffffu)), "r"(_v) : "memory"); \
 } while (0)
 
-#define EDRAM_CACHED      0x80000000u
-#define EDRAM_BANK_STRIDE 0x080000u /* verified 100% bit-exact on PSP-3000 */
-#define EDRAM_USABLE_END  0x07f800u /* per-bank limit inside 512KB Bank 0/1 */
+#define EDRAM_CACHED            0x80000000u
+#define EDRAM_BANK_STRIDE_MODE0 0x080000u /* 512 KB/bank (1 MB total), verified on PSP-3000 */
+#define EDRAM_USABLE_END_MODE0  0x07f800u
+#define EDRAM_BANK_STRIDE_MODE1 0x100000u /* 1 MB/bank (2 MB total), 0x0112 = 1 */
+#define EDRAM_USABLE_END_MODE1  0x0ff800u
 
 static void avc_delay(unsigned n)
 {
@@ -118,13 +120,21 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
     const uint32_t c_half_raw = bands_even * (uint32_t)(mb_h * 4) * 16u;
     const uint32_t c_half     = (c_half_raw + 0x3fffu) & ~0x3fffu;
 
-    const uint32_t usable = EDRAM_USABLE_END - 0x002000u; /* 502 KB per bank */
     const uint32_t y_slot = y_half * 2u;
     const uint32_t c_slot = c_half * 2u;
 
-    /* Prefer Luma+Chroma in EDRAM whenever >= 3 slots (2 refs for B-frames + 1 out) fit */
-    if ((y_slot + c_slot) * 3u <= usable) {
-        int slots = (int)(usable / (y_slot + c_slot));
+    /* Try mode 0 (512 KB/bank, 1 MB total) first to keep verified 272p/360p
+     * behavior unchanged; fall back to mode 1 (0x0112 = 1, 1 MB/bank, 2 MB
+     * total) for larger resolutions such as 852x480. */
+    const uint32_t usable0 = EDRAM_USABLE_END_MODE0 - 0x002000u; /* 502 KB per bank */
+    const uint32_t usable1 = EDRAM_USABLE_END_MODE1 - 0x002000u; /* 1014 KB per bank */
+
+    uint32_t usable = usable0;
+    st->edram_mode  = 0u;
+    st->bank_stride = EDRAM_BANK_STRIDE_MODE0;
+
+    if ((y_slot + c_slot) * 3u <= usable0) {
+        int slots = (int)(usable0 / (y_slot + c_slot));
         if (slots > 8) slots = 8;
         st->max_slots  = slots;
         st->has_chroma = 1;
@@ -132,24 +142,29 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
         st->y_step_16b = y_half >> 3;
         st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
         st->c_step_16b = c_half >> 3;
-    } else {
-        /* 640x360 (3 Luma slots = 384 KB + 1 dummy C = 64 KB <= 502 KB) or 480p (2 Luma slots) */
-        uint32_t y_usable = (usable > c_slot) ? (usable - c_slot) : usable;
-        int slots = (int)(y_usable / y_slot);
-        if (slots < 2) slots = (int)(usable / y_slot);
-        if (slots > 8) slots = 8;
-        if (slots < 2) slots = 2;
+        return;
+    }
+
+    /* Check if mode 0 fits >= 2 Luma slots + 1 non-overlapping Chroma dummy slot (e.g. 640x360) */
+    if (y_slot * 2u + c_slot > usable0) {
+        /* Switch to mode 1 (1 MB/bank, 2 MB total) for 480p (3 Luma + 1 C = 896 KB <= 1014 KB) */
+        st->edram_mode  = 1u;
+        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
+        usable          = usable1;
+    }
+
+    uint32_t y_usable = (usable > c_slot) ? (usable - c_slot) : usable;
+    int slots = (int)(y_usable / y_slot);
+    if (slots > 8) slots = 8;
+    if (slots >= 2 && (uint32_t)slots * y_slot + c_slot <= usable) {
         st->max_slots  = slots;
         st->has_chroma = 0;
         st->y_base_16b = 0x0400u;
         st->y_step_16b = y_half >> 3;
-        if ((uint32_t)slots * y_slot + c_slot <= usable) {
-            st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-            st->c_step_16b = c_half >> 3;
-        } else {
-            /* Resolution too large to fit >=2 Luma slots + 1 non-overlapping C slot in Bank 0/1 */
-            st->max_slots = 0;
-        }
+        st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
+        st->c_step_16b = c_half >> 3;
+    } else {
+        st->max_slots = 0;
     }
 }
 
@@ -173,8 +188,8 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
     const uint32_t ye = slot_y_even_16b(st, slot);
     const uint32_t yo = ye + st->y_step_16b;
     const uint32_t y_buf[4] = {
-        ye * 8u, ye * 8u + EDRAM_BANK_STRIDE,
-        yo * 8u, yo * 8u + EDRAM_BANK_STRIDE
+        ye * 8u, ye * 8u + st->bank_stride,
+        yo * 8u, yo * 8u + st->bank_stride
     };
     const uint8_t *sy = (const uint8_t *)((uintptr_t)src_y | 0x80000000u);
     uint32_t *ed32 = (uint32_t *)EDRAM_CACHED;
@@ -198,8 +213,8 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
         const uint32_t ce = slot_c_even_16b(st, slot);
         const uint32_t co = ce + st->c_step_16b;
         const uint32_t c_buf[4] = {
-            ce * 8u, ce * 8u + EDRAM_BANK_STRIDE,
-            co * 8u, co * 8u + EDRAM_BANK_STRIDE
+            ce * 8u, ce * 8u + st->bank_stride,
+            co * 8u, co * 8u + st->bank_stride
         };
         const uint8_t *scb = (const uint8_t *)((uintptr_t)src_cb | 0x80000000u);
         const uint8_t *scr = (const uint8_t *)((uintptr_t)src_cr | 0x80000000u);
@@ -231,7 +246,7 @@ static inline void readback_mb(const MeAvcMcState *st, int out_slot,
                                uint8_t *dest_y, uint8_t *dest_cb, uint8_t *dest_cr,
                                int linesize, int uvlinesize)
 {
-    const uint32_t bank_off = (mb_x & 1) ? EDRAM_BANK_STRIDE : 0u;
+    const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
     const uint32_t band_idx = (uint32_t)(mb_x >> 1);
     const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
     const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
@@ -661,7 +676,7 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
             ce[k] = st->has_chroma ? slot_c_even_16b(st, e) : st->c_base_16b;
             co[k] = ce[k] + st->c_step_16b;
         }
-        AVC_WR(0x0112, 0);
+        AVC_WR(0x0112, st->edram_mode);
         AVC_WR(0x0403, ye[0]); AVC_WR(0x0404, yo[0]);
         AVC_WR(0x0405, ye[1]); AVC_WR(0x0406, yo[1]);
         AVC_WR(0x0407, ye[2]); AVC_WR(0x0408, yo[2]);
@@ -671,6 +686,7 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
         AVC_WR(0x040f, ce[2]); AVC_WR(0x0410, co[2]);
         AVC_WR(0x0411, ce[3]); AVC_WR(0x0412, co[3]);
     } else {
+        AVC_WR(0x0112, st->edram_mode);
         AVC_WR(0x0403, st->y_base_16b); AVC_WR(0x0404, st->y_step_16b);
         AVC_WR(0x0405, st->c_base_16b); AVC_WR(0x0406, st->c_step_16b);
     }

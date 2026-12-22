@@ -22,12 +22,15 @@ typedef struct __attribute__((aligned(64))) {
 
     /* Current EDRAM DPB geometry */
     int      mb_w, mb_h;
-    int      max_slots;       /* total DPB slots in 0x002000..0x07ffff per bank */
-    int      has_chroma;      /* 1 = Luma+Chroma in EDRAM, 0 = Luma-only (e.g. 480p) */
+    int      max_slots;       /* total DPB slots per bank */
+    int      has_chroma;      /* 1 = Luma+Chroma in EDRAM, 0 = Luma-only (e.g. 360p/480p) */
+    uint32_t edram_mode;      /* 0x0112: 0 = 512KB/bank (1MB), 1 = 1MB/bank (2MB) */
+    uint32_t bank_stride;     /* 0x080000 for mode 0, 0x100000 for mode 1 */
     uint32_t y_base_16b;
     uint32_t y_step_16b;      /* half-bank step (even->odd rows) */
     uint32_t c_base_16b;
     uint32_t c_step_16b;
+    uint32_t _pad[14];        /* keep 64-byte cache-line multiple */
 
     /* Cached reference frame Y pointers mapped to EDRAM DPB slot index */
     const uint8_t *slot_y[8];
