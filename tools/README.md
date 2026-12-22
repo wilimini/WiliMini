@@ -145,6 +145,32 @@ SRAM 启动、缓存操作、电源锁及固件恢复仍需真机验证。
 发给真机测试者的完整安装包由 `make package` 生成；播放后收集的
 `diagnostics.txt` 及字段说明见 [播放器故障日志](../decoder/README.md#播放故障日志)。
 
+## CABAC 合表主机检查
+
+运行 `python3 tools/check_cabac_packed.py`，可追加 FFmpeg 6.1.2 源码目录，默认读取
+`build/ffmpeg-source`。脚本在内存中按 range 分组和概率状态生成 512 个 32 位表项。
+从低到高四个字节依次为 MPS 后继状态、LPS 后继状态、保留、RangeLPS。
+对每个归一化 range 和状态，检查区间两端以及 split 前、等于、后三个位置，
+比较输出 bin、后继状态和归一化前的 range、low。等于 split 用来检查比较符号。
+检查不覆盖 refill、目标机汇编或性能，不改变 FFmpeg 构建。
+
+实验版用一条 `sltu` 判断 LPS，复用结果选择算术区间和后继状态，并异或输出 bin 的低位。
+原有汇编使用全位掩码作为状态表索引，合表后只需要 0 或 1。
+
+要复现合表实验，在独立工作目录完成基线构建，保留基线包与反汇编，然后执行以下命令。
+默认源码目录须已应用仓库的 PSP 补丁，并开启 `BILI_FFMPEG_CABAC_MOVN`。
+`--patch` 仅新建补丁文件。以下步骤会改动独立工作目录里的 FFmpeg 源码和安装产物。
+
+```sh
+python3 tools/check_cabac_packed.py --patch build/cabac-packed.patch
+patch -d build/ffmpeg-source -p1 < build/cabac-packed.patch
+make -C build/ffmpeg-audio install
+make package CMAKE_ARGS=-DBILI_DEVICE_PLAYBACK_TEST=ON
+```
+
+真机对照使用同一份 `playback-test.json` 和本地样片，按 `docs/debug.md` 核对包路径、
+保存各轮结果并检查退出。重新生成干净的 FFmpeg 依赖即可撤销实验改动。
+
 ## 热门视频性能数据集
 
 [`benchmarks/bilibili/`](../benchmarks/bilibili/README.md) 提供冻结的 20 个热门视频
