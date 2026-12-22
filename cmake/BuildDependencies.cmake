@@ -104,10 +104,6 @@ ExternalProject_Add(psp_ffmpeg
             -P "${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake"
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${BILI_FFMPEG_SOURCE_DIR}"
-            "-DPATCH_FILES=${CMAKE_SOURCE_DIR}/patches/ffmpeg/0006-psp-me-aac-decode.patch"
-            -P "${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake"
-        COMMAND "${CMAKE_COMMAND}"
-            "-DSOURCE_DIR=${BILI_FFMPEG_SOURCE_DIR}"
             "-DPATCH_FILES=${CMAKE_SOURCE_DIR}/patches/ffmpeg/0007-psp-sc-cabac-and-cache-opt.patch"
             -P "${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake"
         CONFIGURE_COMMAND <SOURCE_DIR>/configure

@@ -5,7 +5,7 @@
 
 /* Standalone PSP AVC ASIC Bank 0x04xx Motion Compensation engine for the
  * Custom Core ME worker. Uses verified ME EDRAM dual-bank tiled layout
- * (bank_stride = 0x080000, byte_addr = slot_16b * 8 + bank * 0x080000). */
+ * (mode 0: 512 KB/bank, mode 1: 1 MB/bank; byte_addr = slot_16b * 8 + bank * bank_stride). */
 
 typedef struct __attribute__((aligned(64))) {
     int      active;
@@ -23,7 +23,7 @@ typedef struct __attribute__((aligned(64))) {
     /* Current EDRAM DPB geometry */
     int      mb_w, mb_h;
     int      max_slots;       /* total DPB slots per bank */
-    int      has_chroma;      /* 1 = Luma+Chroma in EDRAM, 0 = Luma-only (e.g. 360p/480p) */
+    int      has_chroma;      /* 1 = Luma+Chroma in EDRAM (<=360p), 0 = Luma-only (e.g. 480p) */
     uint32_t edram_mode;      /* 0x0112: 0 = 512KB/bank (1MB), 1 = 1MB/bank (2MB) */
     uint32_t bank_stride;     /* 0x080000 for mode 0, 0x100000 for mode 1 */
     uint32_t y_base_16b;
@@ -59,9 +59,7 @@ void me_avc_mc_shutdown(MeAvcMcState *st);
 /* Run hardware Bank 0x04xx MC for all Inter MBs in `s`, leaving output in
  * `st->last_out_slot` for fused per-MB readback via `me_avc_mc_readback_mb`.
  * Returns 1 if hardware MC ran for this frame, 0 if the frame has no Inter MBs. */
-int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
-                    uint8_t *cur_y, uint8_t *cur_cb, uint8_t *cur_cr,
-                    uint8_t *emu_buf, uint8_t *bipred_buf);
+int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s);
 
 /* Read back one HW-MC Inter MB (16x16 Y, and 8x8 Cb/Cr when `st->has_chroma`)
  * from `st->last_out_slot` into `dest_y`/`dest_cb`/`dest_cr` so the pixels stay

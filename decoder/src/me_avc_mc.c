@@ -543,11 +543,8 @@ static int alloc_ref_slot(MeAvcMcState *st, const uint8_t *ref_y, int out_slot,
     return best;
 }
 
-int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
-                    uint8_t *cur_y, uint8_t *cur_cb, uint8_t *cur_cr,
-                    uint8_t *emu_buf, uint8_t *bipred_buf)
+int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
 {
-    (void)dsp; (void)emu_buf; (void)bipred_buf;
     if (!st->active || s->mb_count == 0) return 0;
 
     configure_dpb_geometry(st, s->mb_width, s->mb_height);
@@ -754,6 +751,5 @@ int me_avc_mc_frame(MeAvcMcState *st, const MefpDsp *dsp, MefpFrameSlot *s,
      * IDCT residual addition so dest_y/cb/cr stay hot in ME's 16 KB D-cache. */
     meCoreDcacheWritebackInvalidateAll();
     st->last_out_slot = out_slot;
-    (void)cur_y; (void)cur_cb; (void)cur_cr;
     return 1;
 }

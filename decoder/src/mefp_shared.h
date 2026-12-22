@@ -141,20 +141,7 @@ typedef struct __attribute__((aligned(64))) {
     unsigned          consumer_pad[7];
     /* Cache line 2+: command ring */
     MefpCmd           cmds[MEFP_RING_DEPTH];
-    /* Dedicated cache lines for ME AAC decode (independent of video ring) */
-    volatile unsigned aac_req __attribute__((aligned(64)));
-    void             *aac_avctx;
-    uint8_t          *aac_in_buf;
-    int16_t          *aac_pcm_out;
-    int               aac_in_size;
-    unsigned          aac_prod_pad[11];
-    volatile unsigned aac_done __attribute__((aligned(64)));
-    volatile int      aac_ret;
-    unsigned          aac_cons_pad[14];
 } MefpRing;
-
-#define MEFP_AAC_MAX_PACKET  8192
-#define MEFP_AAC_MAX_SAMPLES 1024
 
 _Static_assert(offsetof(MefpRing, completed) == 64, "ring controls must be on separate cache lines");
 _Static_assert(offsetof(MefpRing, cmds) == 128, "ring cmds must be 64-byte aligned");

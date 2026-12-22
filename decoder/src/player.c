@@ -811,7 +811,7 @@ decode_again:
         }
         /* A different stream can contain reference B pictures. Discarding all
          * B pictures to catch up corrupts their descendants. Fall back to
-         * keyframe catch-up only if severely behind (>800 ms wall time), so
+         * keyframe catch-up only if severely behind (>1200 ms wall time), so
          * transient bitrate spikes can recover smoothly without skipping. */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
@@ -904,9 +904,6 @@ done:
         stats->measured_us = pacer_last_us - pacer_warmup_us;
     if (ret >= 0) video_stage = PSP_VIDEO_STAGE_CLEANUP;
     {
-#if PSP_ME_PIPELINE
-        mefp_aac_disable();
-#endif
         int shutdown = video_output_shutdown();
         playback_diagnostic("video_output_shutdown_end", shutdown);
         if (shutdown < 0) {
