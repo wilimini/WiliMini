@@ -309,47 +309,123 @@ static inline uint32_t pack_mv(int16_t mvx, int16_t mvy)
     return (((uint32_t)(uint16_t)mvy) << 16) | ((uint32_t)(uint16_t)mvx);
 }
 
-/* Return 1 if partition `mp` can be executed bit-exact by Bank 0x04xx HW MC
- * (L0-only, L1-only, or unweighted/equal-weight L0+L1 bi-prediction). */
+/* Pack explicit weight/offset into Bank 0x04xx register format (Sony 6.61 ME
+ * firmware me_t2img 0x88368e24 / 0x8836d394):
+ *   luma entry   (16b) = (luma_offset & 0xff) << 8 | (luma_weight & 0xff)
+ *   chroma entry (32b) = (Cr_off << 24) | (Cr_w << 16) | (Cb_off << 8) | Cb_w */
+static inline uint32_t pack_luma_w(int16_t w, int16_t off)
+{
+    return (((uint32_t)(off & 0xff)) << 8) | ((uint32_t)(w & 0xff));
+}
+
+static inline uint32_t pack_chroma_w(const int16_t cw[2][2])
+{
+    return (((uint32_t)(cw[1][1] & 0xff)) << 24) |
+           (((uint32_t)(cw[1][0] & 0xff)) << 16) |
+           (((uint32_t)(cw[0][1] & 0xff)) << 8)  |
+           ((uint32_t)(cw[0][0] & 0xff));
+}
+
+static inline int weight_fits_s8(int16_t v)
+{
+    return v >= -128 && v <= 127;
+}
+
+/* Return 1 if partition `mp` can be executed bit-exact by Bank 0x04xx HW MC,
+ * including explicit (use_weight == 1) and implicit (use_weight == 2) weights
+ * matching the frame's active 0x0401 / 0x043f weight configuration. */
 static inline int part_hw_eligible(const MefpSliceInfo *sl, const MefpMbCmd *mb,
-                                   const MefpMcPart *mp, int check_chroma)
+                                   const MefpMcPart *mp, int check_chroma,
+                                   uint8_t frame_wmode, uint8_t frame_l_denom,
+                                   uint8_t frame_c_denom)
 {
     const int l0 = mp->dir_mask & 1u;
     const int l1 = (mp->dir_mask >> 1) & 1u;
     if (!l0 && !l1) return 0;
 
+    if (sl->use_weight != frame_wmode)
+        return 0;
+
     if (sl->use_weight == 1) {
-        int16_t unit = (int16_t)(1 << sl->luma_log2_denom);
+        if (sl->luma_log2_denom != frame_l_denom || sl->chroma_log2_denom != frame_c_denom)
+            return 0;
         if (l0) {
             uint8_t r0 = mp->ref0 & 15u;
-            if (sl->luma_weight[r0][0][0] != unit || sl->luma_weight[r0][0][1] != 0)
+            if (!weight_fits_s8(sl->luma_weight[r0][0][0]) ||
+                !weight_fits_s8(sl->luma_weight[r0][0][1]))
                 return 0;
         }
         if (l1) {
             uint8_t r1 = mp->ref1 & 15u;
-            if (sl->luma_weight[r1][1][0] != unit || sl->luma_weight[r1][1][1] != 0)
+            if (!weight_fits_s8(sl->luma_weight[r1][1][0]) ||
+                !weight_fits_s8(sl->luma_weight[r1][1][1]))
                 return 0;
         }
         if (check_chroma && sl->use_weight_chroma) {
-            int16_t c_unit = (int16_t)(1 << sl->chroma_log2_denom);
             if (l0) {
                 uint8_t r0 = mp->ref0 & 15u;
-                if (sl->chroma_weight[r0][0][0][0] != c_unit || sl->chroma_weight[r0][0][0][1] != 0 ||
-                    sl->chroma_weight[r0][0][1][0] != c_unit || sl->chroma_weight[r0][0][1][1] != 0)
+                if (!weight_fits_s8(sl->chroma_weight[r0][0][0][0]) ||
+                    !weight_fits_s8(sl->chroma_weight[r0][0][0][1]) ||
+                    !weight_fits_s8(sl->chroma_weight[r0][0][1][0]) ||
+                    !weight_fits_s8(sl->chroma_weight[r0][0][1][1]))
                     return 0;
             }
             if (l1) {
                 uint8_t r1 = mp->ref1 & 15u;
-                if (sl->chroma_weight[r1][1][0][0] != c_unit || sl->chroma_weight[r1][1][0][1] != 0 ||
-                    sl->chroma_weight[r1][1][1][0] != c_unit || sl->chroma_weight[r1][1][1][1] != 0)
+                if (!weight_fits_s8(sl->chroma_weight[r1][1][0][0]) ||
+                    !weight_fits_s8(sl->chroma_weight[r1][1][0][1]) ||
+                    !weight_fits_s8(sl->chroma_weight[r1][1][1][0]) ||
+                    !weight_fits_s8(sl->chroma_weight[r1][1][1][1]))
                     return 0;
             }
         }
     } else if (sl->use_weight == 2 && l0 && l1) {
-        if (sl->implicit_weight[mp->ref0 & 15u][mp->ref1 & 15u][mb->mb_y & 1] != 32)
+        int16_t w0 = sl->implicit_weight[mp->ref0 & 15u][mp->ref1 & 15u][mb->mb_y & 1];
+        int16_t w1 = (int16_t)(64 - w0);
+        if (!weight_fits_s8(w0) || !weight_fits_s8(w1))
             return 0;
     }
     return 1;
+}
+
+static inline void compute_quad_weights(const MefpSliceInfo *sl, int mb_y,
+                                        uint8_t r0, uint8_t r1, int l0, int l1,
+                                        uint32_t *wa, uint32_t *wb, uint32_t *wc)
+{
+    if (sl->use_weight == 1) {
+        uint32_t lw0 = l0 ? pack_luma_w(sl->luma_weight[r0][0][0], sl->luma_weight[r0][0][1])
+                          : pack_luma_w((int16_t)(1 << sl->luma_log2_denom), 0);
+        uint32_t lw1 = l1 ? pack_luma_w(sl->luma_weight[r1][1][0], sl->luma_weight[r1][1][1])
+                          : pack_luma_w((int16_t)(1 << sl->luma_log2_denom), 0);
+        *wa = (lw1 << 16) | lw0;
+        if (sl->use_weight_chroma) {
+            uint32_t def_c = (uint32_t)(1u << sl->chroma_log2_denom) * 0x00010001u;
+            *wb = l0 ? pack_chroma_w(sl->chroma_weight[r0][0]) : def_c;
+            *wc = l1 ? pack_chroma_w(sl->chroma_weight[r1][1]) : def_c;
+        } else {
+            uint32_t def_c = (uint32_t)(1u << sl->chroma_log2_denom) * 0x00010001u;
+            *wb = def_c;
+            *wc = def_c;
+        }
+    } else {
+        /* Implicit bi-prediction expressed in explicit weight mode (0x043f = 7,
+         * 0x0401 = 0x00000550, denom = 5):
+         *   bi-pred:     w0 = implicit_weight, w1 = 64 - w0, offset = 0
+         *   single-list: w = 32 (1 << 5), offset = 0 (exact identity) */
+        if (l0 && l1) {
+            int16_t w0 = sl->implicit_weight[r0][r1][mb_y & 1];
+            int16_t w1 = (int16_t)(64 - w0);
+            uint32_t lw0 = (uint32_t)(w0 & 0xff);
+            uint32_t lw1 = (uint32_t)(w1 & 0xff);
+            *wa = (lw1 << 16) | lw0;
+            *wb = (lw0 << 16) | lw0;
+            *wc = (lw1 << 16) | lw1;
+        } else {
+            *wa = 0x00200020u;
+            *wb = 0x00200020u;
+            *wc = 0x00200020u;
+        }
+    }
 }
 
 /* Write the per-MB reference selection. f0[k]/f1[k] are the L0/L1 values
@@ -383,7 +459,8 @@ static inline void write_ref_sel(int legacy, const uint8_t f0[4], const uint8_t 
  * quad layout (L0, L1, and L0+L1 bi-prediction) and return 0x0431 mode.
  * `ref_map` holds hardware reference slots: EDRAM DPB slots on PSP-2000 and
  * later, hardware slots 0..3 on PSP-1000 (`legacy`). */
-static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *parts,
+static uint32_t write_mb_mvs(int legacy, const MefpSliceInfo *sl, uint8_t frame_wmode,
+                             const MefpMbCmd *mb, const MefpMcPart *parts,
                              const uint8_t ref_map[2][16])
 {
     /* Fast path 1: 16x16 (most common MB) — only Q0 registers are read by HW */
@@ -392,8 +469,10 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         const int l0 = mp->dir_mask & 1u;
         const int l1 = (mp->dir_mask >> 1) & 1u;
         const uint32_t d = (uint32_t)((l1 << 1) | l0);
-        const uint32_t s0 = l0 ? ((uint32_t)ref_map[0][mp->ref0 & 15u] << 1) : 0u;
-        const uint32_t s1 = l1 ? ((uint32_t)ref_map[1][mp->ref1 & 15u] << 1) : 0u;
+        const uint8_t raw0 = mp->ref0 & 15u;
+        const uint8_t raw1 = mp->ref1 & 15u;
+        const uint32_t s0 = l0 ? ((uint32_t)ref_map[0][raw0] << 1) : 0u;
+        const uint32_t s1 = l1 ? ((uint32_t)ref_map[1][raw1] << 1) : 0u;
         const uint32_t v0 = l0 ? pack_mv(mp->mv[0][0], mp->mv[0][1]) : 0u;
         const uint32_t v1 = l1 ? pack_mv(mp->mv[1][0], mp->mv[1][1]) : 0u;
         /* Slim reads only field 0 here; PSP-1000 gets every field filled
@@ -405,6 +484,11 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         AVC_WR(0x0441, d | (d << 2) | (d << 4) | (d << 6));
         AVC_WR(0x0442, v0);
         AVC_WR(0x0443, v1);
+        if (frame_wmode) {
+            uint32_t wa, wb, wc;
+            compute_quad_weights(sl, mb->mb_y, raw0, raw1, l0, l1, &wa, &wb, &wc);
+            AVC_WR(0x044a, wa); AVC_WR(0x044b, wb); AVC_WR(0x044c, wc);
+        }
         return 0x0000u;
     }
 
@@ -416,10 +500,12 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         const int b0 = pb->dir_mask & 1u, b1 = (pb->dir_mask >> 1) & 1u;
         const uint32_t dt = (uint32_t)((t1 << 1) | t0);
         const uint32_t db = (uint32_t)((b1 << 1) | b0);
-        const uint32_t st0 = t0 ? ((uint32_t)ref_map[0][pt->ref0 & 15u] << 1) : 0u;
-        const uint32_t st1 = t1 ? ((uint32_t)ref_map[1][pt->ref1 & 15u] << 1) : 0u;
-        const uint32_t sb0 = b0 ? ((uint32_t)ref_map[0][pb->ref0 & 15u] << 1) : 0u;
-        const uint32_t sb1 = b1 ? ((uint32_t)ref_map[1][pb->ref1 & 15u] << 1) : 0u;
+        const uint8_t tr0 = pt->ref0 & 15u, tr1 = pt->ref1 & 15u;
+        const uint8_t br0 = pb->ref0 & 15u, br1 = pb->ref1 & 15u;
+        const uint32_t st0 = t0 ? ((uint32_t)ref_map[0][tr0] << 1) : 0u;
+        const uint32_t st1 = t1 ? ((uint32_t)ref_map[1][tr1] << 1) : 0u;
+        const uint32_t sb0 = b0 ? ((uint32_t)ref_map[0][br0] << 1) : 0u;
+        const uint32_t sb1 = b1 ? ((uint32_t)ref_map[1][br1] << 1) : 0u;
         const uint8_t f0[4] = { (uint8_t)st0, (uint8_t)sb0, (uint8_t)sb0, (uint8_t)sb0 };
         const uint8_t f1[4] = { (uint8_t)st1, (uint8_t)sb1, (uint8_t)sb1, (uint8_t)sb1 };
         write_ref_sel(legacy, f0, f1, 1);
@@ -428,6 +514,15 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         AVC_WR(0x0443, t1 ? pack_mv(pt->mv[1][0], pt->mv[1][1]) : 0u);
         AVC_WR(0x0462, b0 ? pack_mv(pb->mv[0][0], pb->mv[0][1]) : 0u);
         AVC_WR(0x0463, b1 ? pack_mv(pb->mv[1][0], pb->mv[1][1]) : 0u);
+        if (frame_wmode) {
+            uint32_t twa, twb, twc, bwa, bwb, bwc;
+            compute_quad_weights(sl, mb->mb_y, tr0, tr1, t0, t1, &twa, &twb, &twc);
+            compute_quad_weights(sl, mb->mb_y, br0, br1, b0, b1, &bwa, &bwb, &bwc);
+            AVC_WR(0x044a, twa); AVC_WR(0x044b, twb); AVC_WR(0x044c, twc);
+            AVC_WR(0x045a, bwa); AVC_WR(0x045b, bwb); AVC_WR(0x045c, bwc);
+            AVC_WR(0x046a, bwa); AVC_WR(0x046b, bwb); AVC_WR(0x046c, bwc);
+            AVC_WR(0x047a, bwa); AVC_WR(0x047b, bwb); AVC_WR(0x047c, bwc);
+        }
         return 0x0010u;
     }
 
@@ -439,10 +534,12 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         const int r0 = pr->dir_mask & 1u, r1 = (pr->dir_mask >> 1) & 1u;
         const uint32_t dl = (uint32_t)((l1 << 1) | l0);
         const uint32_t dr = (uint32_t)((r1 << 1) | r0);
-        const uint32_t sl0 = l0 ? ((uint32_t)ref_map[0][pl->ref0 & 15u] << 1) : 0u;
-        const uint32_t sl1 = l1 ? ((uint32_t)ref_map[1][pl->ref1 & 15u] << 1) : 0u;
-        const uint32_t sr0 = r0 ? ((uint32_t)ref_map[0][pr->ref0 & 15u] << 1) : 0u;
-        const uint32_t sr1 = r1 ? ((uint32_t)ref_map[1][pr->ref1 & 15u] << 1) : 0u;
+        const uint8_t lr0 = pl->ref0 & 15u, lr1 = pl->ref1 & 15u;
+        const uint8_t rr0 = pr->ref0 & 15u, rr1 = pr->ref1 & 15u;
+        const uint32_t sl0 = l0 ? ((uint32_t)ref_map[0][lr0] << 1) : 0u;
+        const uint32_t sl1 = l1 ? ((uint32_t)ref_map[1][lr1] << 1) : 0u;
+        const uint32_t sr0 = r0 ? ((uint32_t)ref_map[0][rr0] << 1) : 0u;
+        const uint32_t sr1 = r1 ? ((uint32_t)ref_map[1][rr1] << 1) : 0u;
         const uint8_t f0[4] = { (uint8_t)sl0, (uint8_t)sr0, (uint8_t)sl0, (uint8_t)sr0 };
         const uint8_t f1[4] = { (uint8_t)sl1, (uint8_t)sr1, (uint8_t)sl1, (uint8_t)sr1 };
         write_ref_sel(legacy, f0, f1, 1);
@@ -451,12 +548,23 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         AVC_WR(0x0443, l1 ? pack_mv(pl->mv[1][0], pl->mv[1][1]) : 0u);
         AVC_WR(0x0452, r0 ? pack_mv(pr->mv[0][0], pr->mv[0][1]) : 0u);
         AVC_WR(0x0453, r1 ? pack_mv(pr->mv[1][0], pr->mv[1][1]) : 0u);
+        if (frame_wmode) {
+            uint32_t lwa, lwb, lwc, rwa, rwb, rwc;
+            compute_quad_weights(sl, mb->mb_y, lr0, lr1, l0, l1, &lwa, &lwb, &lwc);
+            compute_quad_weights(sl, mb->mb_y, rr0, rr1, r0, r1, &rwa, &rwb, &rwc);
+            AVC_WR(0x044a, lwa); AVC_WR(0x044b, lwb); AVC_WR(0x044c, lwc);
+            AVC_WR(0x045a, rwa); AVC_WR(0x045b, rwb); AVC_WR(0x045c, rwc);
+            AVC_WR(0x046a, lwa); AVC_WR(0x046b, lwb); AVC_WR(0x046c, lwc);
+            AVC_WR(0x047a, rwa); AVC_WR(0x047b, rwb); AVC_WR(0x047c, rwc);
+        }
         return 0x0020u;
     }
 
     uint32_t mv0[16], mv1[16];
     uint8_t  r0[4] = {0, 0, 0, 0};
     uint8_t  r1[4] = {0, 0, 0, 0};
+    uint8_t  raw_r0[4] = {0, 0, 0, 0};
+    uint8_t  raw_r1[4] = {0, 0, 0, 0};
     uint8_t  qdir[4] = {1, 1, 1, 1};
     uint8_t  qsub[4] = {0, 0, 0, 0};
     avc_zero32(mv0, 16);
@@ -485,9 +593,11 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
         const uint8_t d = (uint8_t)((l1 << 1) | l0);
         const uint32_t v0 = l0 ? pack_mv(mp->mv[0][0], mp->mv[0][1]) : 0u;
         const uint32_t v1 = l1 ? pack_mv(mp->mv[1][0], mp->mv[1][1]) : 0u;
+        const uint8_t mr0 = mp->ref0 & 15u;
+        const uint8_t mr1 = mp->ref1 & 15u;
         /* Hardware 0x0440/0x0450 take (slot << 1): bit 0 is field bit */
-        const uint8_t s0 = l0 ? (uint8_t)(ref_map[0][mp->ref0 & 15u] << 1) : 0u;
-        const uint8_t s1 = l1 ? (uint8_t)(ref_map[1][mp->ref1 & 15u] << 1) : 0u;
+        const uint8_t s0 = l0 ? (uint8_t)(ref_map[0][mr0] << 1) : 0u;
+        const uint8_t s1 = l1 ? (uint8_t)(ref_map[1][mr1] << 1) : 0u;
 
         for (int dy = 0; dy < bh; ++dy) {
             for (int dx = 0; dx < bw; ++dx) {
@@ -495,11 +605,13 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
                 int quad = ((by >> 1) << 1) | (bx >> 1);
                 int sub  = ((by & 1) << 1) | (bx & 1);
                 int idx  = (quad << 2) | sub;
-                mv0[idx]   = v0;
-                mv1[idx]   = v1;
-                r0[quad]   = s0;
-                r1[quad]   = s1;
-                qdir[quad] = d;
+                mv0[idx]     = v0;
+                mv1[idx]     = v1;
+                r0[quad]     = s0;
+                r1[quad]     = s1;
+                raw_r0[quad] = mr0;
+                raw_r1[quad] = mr1;
+                qdir[quad]   = d;
                 if (sm > qsub[quad]) qsub[quad] = sm;
             }
         }
@@ -532,6 +644,17 @@ static uint32_t write_mb_mvs(int legacy, const MefpMbCmd *mb, const MefpMcPart *
     AVC_WR(0x0474, mv0[13]); AVC_WR(0x0475, mv1[13]);
     AVC_WR(0x0476, mv0[14]); AVC_WR(0x0477, mv1[14]);
     AVC_WR(0x0478, mv0[15]); AVC_WR(0x0479, mv1[15]);
+    if (frame_wmode) {
+        uint32_t wa, wb, wc;
+        compute_quad_weights(sl, mb->mb_y, raw_r0[0], raw_r1[0], qdir[0] & 1, (qdir[0] >> 1) & 1, &wa, &wb, &wc);
+        AVC_WR(0x044a, wa); AVC_WR(0x044b, wb); AVC_WR(0x044c, wc);
+        compute_quad_weights(sl, mb->mb_y, raw_r0[1], raw_r1[1], qdir[1] & 1, (qdir[1] >> 1) & 1, &wa, &wb, &wc);
+        AVC_WR(0x045a, wa); AVC_WR(0x045b, wb); AVC_WR(0x045c, wc);
+        compute_quad_weights(sl, mb->mb_y, raw_r0[2], raw_r1[2], qdir[2] & 1, (qdir[2] >> 1) & 1, &wa, &wb, &wc);
+        AVC_WR(0x046a, wa); AVC_WR(0x046b, wb); AVC_WR(0x046c, wc);
+        compute_quad_weights(sl, mb->mb_y, raw_r0[3], raw_r1[3], qdir[3] & 1, (qdir[3] >> 1) & 1, &wa, &wb, &wc);
+        AVC_WR(0x047a, wa); AVC_WR(0x047b, wb); AVC_WR(0x047c, wc);
+    }
     return reg431;
 }
 
@@ -601,6 +724,10 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
     int     n_hw = 0;
     for (int i = 0; i < 8; ++i) hw_of_edram[i] = -1;
 
+    const uint8_t frame_wmode   = (s->slice_count > 0) ? s->slices[0].use_weight : 0u;
+    const uint8_t frame_l_denom = (s->slice_count > 0) ? s->slices[0].luma_log2_denom : 0u;
+    const uint8_t frame_c_denom = (s->slice_count > 0) ? s->slices[0].chroma_log2_denom : 0u;
+
     unsigned hw_mb_cnt = 0, up_cnt = 0;
     for (unsigned i = 0; i < s->mb_count; ++i) {
         const MefpMbCmd *mb = &s->mbs[i];
@@ -610,7 +737,11 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
         int mb_ok = 1;
         for (unsigned p = 0; p < mb->mc_count; ++p) {
             const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
-            if (!part_hw_eligible(sl, mb, mp, st->has_chroma)) { mb_ok = 0; continue; }
+            if (!part_hw_eligible(sl, mb, mp, st->has_chroma,
+                                  frame_wmode, frame_l_denom, frame_c_denom)) {
+                mb_ok = 0;
+                continue;
+            }
             for (int list = 0; list < 2; ++list) {
                 if (!((mp->dir_mask >> list) & 1u)) continue;
                 uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
@@ -700,7 +831,15 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
     AVC_WR(0x0430, 0); AVC_WR(0x0431, 0); AVC_WR(0x0432, 0); AVC_WR(0x0433, 0);
     AVC_WR(0x0434, 0); AVC_WR(0x0436, 0); AVC_WR(0x0437, 0); AVC_WR(0x0438, 0);
     AVC_WR(0x0400, ((uint32_t)s->mb_height << 8) | (uint32_t)s->mb_width);
-    AVC_WR(0x0401, (uint32_t)s->mb_width << 16);
+    uint32_t reg401 = 0u;
+    if (frame_wmode == 1u) {
+        reg401 = (((uint32_t)(frame_c_denom & 7u)) << 8) |
+                 (((uint32_t)(frame_l_denom & 7u)) << 4);
+    } else if (frame_wmode == 2u) {
+        /* Implicit bi-prediction executed via explicit mode (0x043f = 7, denom = 5). */
+        reg401 = 0x00000550u;
+    }
+    AVC_WR(0x0401, reg401);
     AVC_WR(0x0402, 1);
 
     /* 0x0550/0x0551 exist only in me_t2img; meimg never writes them. */
@@ -717,11 +856,12 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
     AVC_WR(0x0480, 5);
     AVC_WR(0x0432, 0); AVC_WR(0x0434, 0);
     AVC_WR(0x0436, 0); AVC_WR(0x0437, 0);
-    AVC_WR(0x043f, 3);
-    AVC_WR(0x044a, 0x0101); AVC_WR(0x044b, 0x0101); AVC_WR(0x044c, 0x0101);
-    AVC_WR(0x045a, 0x0101); AVC_WR(0x045b, 0x0101); AVC_WR(0x045c, 0x0101);
-    AVC_WR(0x046a, 0x0101); AVC_WR(0x046b, 0x0101); AVC_WR(0x046c, 0x0101);
-    AVC_WR(0x047a, 0x0101); AVC_WR(0x047b, 0x0101); AVC_WR(0x047c, 0x0101);
+    AVC_WR(0x043f, (frame_wmode != 0u) ? 7u : 3u);
+    const uint32_t init_w = (frame_wmode == 2u) ? 0x00200020u : 0x0101u;
+    AVC_WR(0x044a, init_w); AVC_WR(0x044b, init_w); AVC_WR(0x044c, init_w);
+    AVC_WR(0x045a, init_w); AVC_WR(0x045b, init_w); AVC_WR(0x045c, init_w);
+    AVC_WR(0x046a, init_w); AVC_WR(0x046b, init_w); AVC_WR(0x046c, init_w);
+    AVC_WR(0x047a, init_w); AVC_WR(0x047b, init_w); AVC_WR(0x047c, init_w);
     AVC_WR(0x0481, 0);
 
     const uint32_t mb_w = (uint32_t)s->mb_width;
@@ -748,7 +888,8 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
         uint32_t reg431 = 0;
         if (mb && me_avc_mc_mb_done(st, mb_idx)) {
             unsigned sidx = (mb->flags >> 1) & 7u;
-            reg431 = write_mb_mvs(st->legacy_dpb, mb, &mc_parts[mb->mc_start], ref_map[sidx]);
+            reg431 = write_mb_mvs(st->legacy_dpb, &s->slices[sidx], frame_wmode,
+                                  mb, &mc_parts[mb->mc_start], ref_map[sidx]);
         } else {
             AVC_WR(0x0440, 0); AVC_WR(0x0441, 0x55);
             AVC_WR(0x0442, 0); AVC_WR(0x0443, 0);

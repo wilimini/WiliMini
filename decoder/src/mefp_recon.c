@@ -1050,7 +1050,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
     volatile MefpRing *q = (volatile MefpRing *)((uintptr_t)j->output | 0xA0000000u);
     const MefpDsp *dsp = (const MefpDsp *)((uintptr_t)&mefp_dsp | 0x80000000u);
     MeAvcMcState *avc_mc = (MeAvcMcState *)((uintptr_t)&g_avc_mc | 0x80000000u);
-    const int use_hw_mc = (q->emu_buf == (uint8_t *)MEFP_EDRAM_EMU_BUF);
+    const int use_hw_mc = (q->emu_buf == (uint8_t *)MEFP_EDRAM_EMU_BUF) && q->avc_hw_enable;
 
     meCoreDcacheWritebackInvalidateAll();
     if (use_hw_mc)
