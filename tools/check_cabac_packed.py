@@ -98,13 +98,67 @@ def experimental_patch(source, words):
                                         "a/" + name, "b/" + name))
 
 
+def scan_patch(source):
+    """Add the EABI scans to a tree with the packed table already applied."""
+    base = source / "libavcodec"
+    header = (base / "cabac_functions.h").read_text()
+    makefile = (base / "Makefile").read_text()
+    objects = "+= h264dec.o h264_cabac.o"
+    if ("psp_packed[512]" not in header or "ff_psp_sig_scan" in header
+            or makefile.count(objects) != 1 or (base / "cabac-scan.S").exists()):
+        raise ValueError("Expected packed FFmpeg H.264 sources without scan assembly")
+
+    wrapper = ''''''"""#if UNCHECKED_BITSTREAM_READER && CABAC_BITS == 16 && defined(__mips_eabi)
+_Static_assert(__builtin_offsetof(CABACContext, low) == 0 &&
+               __builtin_offsetof(CABACContext, range) == 4 &&
+               __builtin_offsetof(CABACContext, bytestream) == 12, "CABAC scan ABI");
+int ff_psp_sig_scan(CABACContext *, int, uint8_t *, int *, intptr_t, const uint32_t *);
+int ff_psp_sig_scan8(CABACContext *, uint8_t *, uint8_t *, int *,
+                     const uint8_t *, const uint32_t *, const uint8_t *);
+
+static av_always_inline int decode_significance_psp(CABACContext *c, int max_coeff,
+    uint8_t *base, int *index, intptr_t delta)
+{
+    if (max_coeff == 1) {
+        *index = 0;
+        return 1;
+    }
+    return ff_psp_sig_scan(c, max_coeff - 2, base, index, delta, psp_packed);
+}
+
+static av_always_inline int decode_significance_8x8_psp(CABACContext *c, uint8_t *base,
+    int *index, uint8_t *last, const uint8_t *offsets)
+{
+    return ff_psp_sig_scan8(c, last, base, index, offsets, psp_packed,
+                            ff_h264_last_coeff_flag_offset_8x8);
+}
+#else
+"""
+    start = header.rindex("static ", 0, header.index("int decode_significance_psp("))
+    end = header.index("\n#endif", header.index("int decode_significance_8x8_psp("))
+    updated = header[:start] + wrapper + header[start:end] + "\n#endif" + header[end:]
+    assembly = Path(__file__).with_name("cabac-scan.S").read_text()
+    changes = [
+        ("cabac_functions.h", header, updated),
+        ("Makefile", makefile, makefile.replace(objects, "+= cabac-scan.o h264dec.o h264_cabac.o")),
+        ("cabac-scan.S", "", assembly),
+    ]
+    return "".join(line for name, old, new in changes
+                   for line in difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                                    "a/libavcodec/" + name if old else "/dev/null",
+                                                    "b/libavcodec/" + name))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, nargs="?", default=Path("build/ffmpeg-source"))
-    parser.add_argument("--patch", type=Path, help="Write an experimental diff to a new file")
+    output_group = parser.add_mutually_exclusive_group()
+    output_group.add_argument("--scan-patch", type=Path, help="Create scan diff after packing")
+    output_group.add_argument("--patch", type=Path, help="Write an experimental diff to a new file")
     args = parser.parse_args()
     words = check(*read_tables(args.source))
-    if args.patch:
-        patch = experimental_patch(args.source, words)
-        with args.patch.open("x") as output:
+    destination = args.patch or args.scan_patch
+    if destination:
+        patch = scan_patch(args.source) if args.scan_patch else experimental_patch(args.source, words)
+        with destination.open("x") as output:
             output.write(patch)
