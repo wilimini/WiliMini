@@ -764,7 +764,6 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (ret < 0) goto done;
 
     video_stage = PSP_VIDEO_STAGE_PLAY;
-    unsigned last_net_yield_us = tick_us();
 decode_again:
     while (!quit_requested) {
         if (playback_seeking) {
@@ -811,22 +810,15 @@ decode_again:
             ++audio.adaptive_packets;
         }
         /* A different stream can contain reference B pictures. Discarding all
-         * B pictures to catch up corrupts their descendants. Engage
-         * AVDISCARD_NONREF early (>80 ms behind) and only fall back to
-         * keyframe catch-up if severely behind (>2500 ms wall time), so
-         * transient bitrate spikes can recover smoothly without jumping. */
+         * B pictures to catch up corrupts their descendants. Fall back to
+         * keyframe catch-up only if severely behind (>1200 ms wall time), so
+         * transient bitrate spikes can recover smoothly without skipping. */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
-            if (!playback_skip_nonref) {
-                if (behind_wall_us > 80000)
-                    codec->skip_frame = AVDISCARD_NONREF;
-                else if (behind_wall_us < 30000)
-                    codec->skip_frame = AVDISCARD_DEFAULT;
-            }
-            if (!catchup_to_key && behind_wall_us > 2500000) {
+            if (!catchup_to_key && behind_wall_us > 1200000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }
@@ -863,13 +855,6 @@ decode_again:
         if (playback_seeking) continue;
         if (ret == 1) { ret = 0; goto done; }
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;
-        if (client_playback) {
-            unsigned now_us = tick_us();
-            if (now_us - last_net_yield_us >= 25000u) {
-                sceKernelDelayThread(500);
-                last_net_yield_us = tick_us();
-            }
-        }
     }
 
     if (!quit_requested && stats->eof) {
