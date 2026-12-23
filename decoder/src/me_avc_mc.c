@@ -29,48 +29,19 @@ static void avc_zero(void *p, size_t n)
 } while (0)
 
 #define EDRAM_CACHED            0x80000000u
-#define EDRAM_UNCACHED          0xa0000000u
 static void avc_delay(unsigned n)
 {
     for (volatile unsigned i = 0; i < n; ++i)
         __asm__ volatile("nop");
 }
 
-/* Probe whether physical ME EDRAM is 4 MiB (PSP-2000/3000) without aliasing
- * onto the lower 2 MiB and without disturbing ME stack ($sp = 0x80200000) or
- * scratch buffers. Uses uncached KSEG1 accesses and restores original words. */
-static int probe_edram_4mb(void)
-{
-    volatile uint32_t *p0 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x000000u);
-    volatile uint32_t *p2 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x200000u);
-    volatile uint32_t *p3 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x3e0000u);
-
-    const uint32_t s0 = *p0;
-    const uint32_t s2 = *p2;
-    const uint32_t s3 = *p3;
-
-    *p0 = 0x11223344u;
-    *p2 = 0x55667788u;
-    *p3 = 0x99aabbccu;
-    __asm__ volatile("sync" ::: "memory");
-
-    const uint32_t r0 = *p0;
-    const uint32_t r2 = *p2;
-    const uint32_t r3 = *p3;
-
-    *p3 = s3;
-    *p2 = s2;
-    *p0 = s0;
-    __asm__ volatile("sync" ::: "memory");
-
-    return (r0 == 0x11223344u && r2 == 0x55667788u && r3 == 0x99aabbccu) ? 1 : 0;
-}
-
 void me_avc_mc_init(MeAvcMcState *st, int legacy_dpb)
 {
     avc_zero(st, sizeof(*st));
     st->legacy_dpb = legacy_dpb ? 1 : 0;
-    st->has_4mb = st->legacy_dpb ? 0 : probe_edram_4mb();
+    /* PSP-1000 (model 0, legacy_dpb=1) has 2 MiB ME EDRAM (Mode 1);
+     * PSP-2000+ (model >= 1, legacy_dpb=0) has 4 MiB ME EDRAM (Mode 5). */
+    st->has_4mb = st->legacy_dpb ? 0 : 1;
     st->bank_stride = st->has_4mb ? AVC_BANK_STRIDE_MODE5 : AVC_BANK_STRIDE_MODE1;
     st->last_out_slot = -1;
     st->old50   = ME_HW(0xbc100050);
