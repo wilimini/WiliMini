@@ -33,7 +33,7 @@ _Static_assert(sizeof(BiliSceFdSet) == 32, "PSP firmware socket bitmap must be 2
 _Static_assert(sizeof(void *) == 4, "PSPSDK descriptor ABI requires 32-bit pointers");
 #endif
 
-#define SELECT_POLLING_DELAY_IN_us	100
+#define SELECT_POLLING_DELAY_IN_us	2000
 #define SCE_FD_SET(n, p) \
 	((p)->bits[(n) / 32] |= (UINT32_C(1) << ((n) % 32)))
 

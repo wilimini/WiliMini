@@ -1064,7 +1064,12 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
 #endif
     {
         WLOG_I(WLC_PLAYER, "backend=psp-native");
+        int saved_prio = sceKernelGetThreadCurrentPriority();
+        if (saved_prio > 0 && saved_prio < 0x2C)
+            sceKernelChangeThreadPriority(0, 0x2C);
         ret = run_decode(options->sample ? 0 : 1, path, sizeof(path), &stats);
+        if (saved_prio > 0 && saved_prio < 0x2C)
+            sceKernelChangeThreadPriority(0, saved_prio);
     }
     poll_controller = 0;
     stop_run_log();
