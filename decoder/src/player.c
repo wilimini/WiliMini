@@ -864,8 +864,8 @@ decode_again:
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;
         if (client_playback) {
             unsigned now_us = tick_us();
-            if (now_us - last_net_yield_us >= 20000u) {
-                sceKernelDelayThread(1000);
+            if (now_us - last_net_yield_us >= 25000u) {
+                sceKernelDelayThread(500);
                 last_net_yield_us = tick_us();
             }
         }
