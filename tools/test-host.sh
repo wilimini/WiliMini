@@ -5,6 +5,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 out=build/host-tests
 mkdir -p "$out"
+${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/me_avc_dpb_test.c -o "$out/me-avc-dpb-test"
+"$out/me-avc-dpb-test"
 sh tools/test-memory-profiles.sh
 sh tools/test-logging.sh
 sh tools/test-me-bridge.sh

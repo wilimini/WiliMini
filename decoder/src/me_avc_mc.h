@@ -4,8 +4,8 @@
 #include "mefp_shared.h"
 
 /* Standalone PSP AVC ASIC Bank 0x04xx Motion Compensation engine for the
- * Custom Core ME worker. Uses verified ME EDRAM dual-bank tiled layout
- * (mode 0: 512 KB/bank, mode 1: 1 MB/bank; byte_addr = slot_16b * 8 + bank * bank_stride). */
+ * Custom Core ME worker. Uses Mode 1 ME EDRAM dual-bank tiled layout
+ * (1 MiB/bank; byte_addr = slot_16b * 8 + bank * bank_stride). */
 
 typedef struct __attribute__((aligned(64))) {
     int      active;
@@ -23,15 +23,13 @@ typedef struct __attribute__((aligned(64))) {
     /* Current EDRAM DPB geometry */
     int      mb_w, mb_h;
     int      max_slots;       /* total DPB slots per bank */
-    int      has_chroma;      /* 1 = Luma+Chroma in EDRAM (<=360p), 0 = Luma-only (e.g. 480p) */
-    uint32_t edram_mode;      /* 0x0112: 0 = 512KB/bank (1MB), 1 = 1MB/bank (2MB) */
-    uint32_t bank_stride;     /* 0x080000 for mode 0, 0x100000 for mode 1 */
+    int      has_chroma;      /* 1 = full Y+C slots, 0 = luma slots with shared dummy C */
     uint32_t y_base_16b;
     uint32_t y_step_16b;      /* half-bank step (even->odd rows) */
     uint32_t c_base_16b;
     uint32_t c_step_16b;
     int      last_out_slot;   /* EDRAM output slot for fused per-MB readback */
-    uint32_t _pad[13];        /* keep 64-byte cache-line multiple */
+    uint32_t _pad[15];        /* keep 64-byte cache-line multiple */
 
     /* Cached reference frame Y pointers mapped to EDRAM DPB slot index */
     const uint8_t *slot_y[8];
