@@ -35,7 +35,7 @@
 #define BILI_STREAM_CURL_BUFSIZE 0
 #endif
 #ifndef BILI_STREAM_THREAD_PRIORITY
-#define BILI_STREAM_THREAD_PRIORITY 0x28
+#define BILI_STREAM_THREAD_PRIORITY 0x1E
 #endif
 #ifndef BILI_STREAM_USE_RANGE
 #define BILI_STREAM_USE_RANGE 0
@@ -1228,7 +1228,7 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x28,
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x1E,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
