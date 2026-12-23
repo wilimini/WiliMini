@@ -12,6 +12,10 @@ Full C/C++ rewrite of all **16 subsystems** (**1,529 functions**, 100% coverage 
 - `toolchain/`: Dockerfile and open-source PSPDEV patches for `psp-gcc-4.1.0:local`
 - `tools/`: compilation and instruction-diff verification scripts (`progress.py`, `diff_fn.py`)
 
+## Address map
+
+See [ME address spaces and symbol recovery](memory-map.md) and the [address cross-reference](names/address-references.tsv) for the pinned static address inventory, upstream register names, and unresolved relocation questions.
+
 ## Build & Verify
 
 1. Build the vintage Allegrex GCC 4.1.0 container:
