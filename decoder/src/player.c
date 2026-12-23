@@ -764,6 +764,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (ret < 0) goto done;
 
     video_stage = PSP_VIDEO_STAGE_PLAY;
+    unsigned last_net_yield_us = tick_us();
 decode_again:
     while (!quit_requested) {
         if (playback_seeking) {
@@ -861,6 +862,13 @@ decode_again:
         if (playback_seeking) continue;
         if (ret == 1) { ret = 0; goto done; }
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;
+        if (client_playback) {
+            unsigned now_us = tick_us();
+            if (now_us - last_net_yield_us >= 20000u) {
+                sceKernelDelayThread(1000);
+                last_net_yield_us = tick_us();
+            }
+        }
     }
 
     if (!quit_requested && stats->eof) {
@@ -1064,12 +1072,7 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
 #endif
     {
         WLOG_I(WLC_PLAYER, "backend=psp-native");
-        int saved_prio = sceKernelGetThreadCurrentPriority();
-        if (saved_prio > 0 && saved_prio < 0x2C)
-            sceKernelChangeThreadPriority(0, 0x2C);
         ret = run_decode(options->sample ? 0 : 1, path, sizeof(path), &stats);
-        if (saved_prio > 0 && saved_prio < 0x2C)
-            sceKernelChangeThreadPriority(0, saved_prio);
     }
     poll_controller = 0;
     stop_run_log();
