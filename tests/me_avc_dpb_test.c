@@ -20,6 +20,17 @@ int main(void)
     assert(l.slots == 3 && !l.full_chroma);
     assert(me_avc_dpb_layout(80, 45).slots == 0);
 
+    /* Mode 5 (4 MiB EDRAM, 2 MiB/bank, 128 KiB reserved at top of bank 0) */
+    l = me_avc_dpb_layout_for(54, 30, AVC_DPB_END_MODE5);
+    assert(l.slots == 6 && l.full_chroma);
+    assert(end_offset(l) <= AVC_DPB_END_MODE5);
+    l = me_avc_dpb_layout_for(40, 23, AVC_DPB_END_MODE5);
+    assert(l.slots == 8 && l.full_chroma);
+    assert(end_offset(l) <= AVC_DPB_END_MODE5);
+    l = me_avc_dpb_layout_for(80, 45, AVC_DPB_END_MODE5);
+    assert(l.slots == 3 && !l.full_chroma);
+    assert(end_offset(l) <= AVC_DPB_END_MODE5);
+
     for (unsigned w = 1; w <= 64; ++w) {
         for (unsigned h = 1; w * h <= 1680; ++h) {
             l = me_avc_dpb_layout(w, h);

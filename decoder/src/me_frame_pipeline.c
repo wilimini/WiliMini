@@ -347,6 +347,8 @@ static int mefp_hook_slice_begin(const H264Context *h, H264SliceContext *sl)
         mefp_frame_fallback = 1;
         mefp_any_sc_written = 1;
         ++mefp_stat_fallback_frames;
+        if (mefp_running)
+            mefp_sc_ctrl()->sc_fallback_seq++;
         return 0;
     }
 
@@ -395,6 +397,8 @@ static int mefp_hook_slice_begin(const H264Context *h, H264SliceContext *sl)
         mefp_frame_fallback = 1;
         mefp_any_sc_written = 1;
         ++mefp_stat_fallback_frames;
+        if (mefp_running)
+            mefp_sc_ctrl()->sc_fallback_seq++;
         return 0;
     }
 

@@ -29,16 +29,50 @@ static void avc_zero(void *p, size_t n)
 } while (0)
 
 #define EDRAM_CACHED            0x80000000u
+#define EDRAM_UNCACHED          0xa0000000u
 static void avc_delay(unsigned n)
 {
     for (volatile unsigned i = 0; i < n; ++i)
         __asm__ volatile("nop");
 }
 
+/* Probe whether physical ME EDRAM is 4 MiB (PSP-2000/3000) without aliasing
+ * onto the lower 2 MiB and without disturbing ME stack ($sp = 0x80200000) or
+ * scratch buffers. Uses uncached KSEG1 accesses and restores original words. */
+static int probe_edram_4mb(void)
+{
+    volatile uint32_t *p0 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x000000u);
+    volatile uint32_t *p2 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x200000u);
+    volatile uint32_t *p3 = (volatile uint32_t *)(EDRAM_UNCACHED + 0x3e0000u);
+
+    const uint32_t s0 = *p0;
+    const uint32_t s2 = *p2;
+    const uint32_t s3 = *p3;
+
+    *p0 = 0x11223344u;
+    *p2 = 0x55667788u;
+    *p3 = 0x99aabbccu;
+    __asm__ volatile("sync" ::: "memory");
+
+    const uint32_t r0 = *p0;
+    const uint32_t r2 = *p2;
+    const uint32_t r3 = *p3;
+
+    *p3 = s3;
+    *p2 = s2;
+    *p0 = s0;
+    __asm__ volatile("sync" ::: "memory");
+
+    return (r0 == 0x11223344u && r2 == 0x55667788u && r3 == 0x99aabbccu) ? 1 : 0;
+}
+
 void me_avc_mc_init(MeAvcMcState *st, int legacy_dpb)
 {
     avc_zero(st, sizeof(*st));
     st->legacy_dpb = legacy_dpb ? 1 : 0;
+    st->has_4mb = st->legacy_dpb ? 0 : probe_edram_4mb();
+    st->bank_stride = st->has_4mb ? AVC_BANK_STRIDE_MODE5 : AVC_BANK_STRIDE_MODE1;
+    st->last_out_slot = -1;
     st->old50   = ME_HW(0xbc100050);
     st->old54   = ME_HW(0xbc100054);
     st->old5c   = ME_HW(0xbc10005c);
@@ -108,7 +142,8 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
         st->slot_age[i] = 0;
     }
 
-    const MeAvcDpbLayout layout = me_avc_dpb_layout(mb_w, mb_h);
+    const uint32_t dpb_end = st->has_4mb ? AVC_DPB_END_MODE5 : AVC_DPB_END;
+    const MeAvcDpbLayout layout = me_avc_dpb_layout_for(mb_w, mb_h, dpb_end);
     st->max_slots  = (int)layout.slots;
     st->has_chroma = layout.full_chroma;
     st->y_base_16b = AVC_DPB_START >> 3;
@@ -134,11 +169,12 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
 {
     const int W = st->mb_w * 16, H = st->mb_h * 16;
     const int W2 = W >> 1, H2 = H >> 1;
+    const uint32_t stride = st->bank_stride;
     const uint32_t ye = slot_y_even_16b(st, slot);
     const uint32_t yo = ye + st->y_step_16b;
     const uint32_t y_buf[4] = {
-        ye * 8u, ye * 8u + AVC_BANK_STRIDE,
-        yo * 8u, yo * 8u + AVC_BANK_STRIDE
+        ye * 8u, ye * 8u + stride,
+        yo * 8u, yo * 8u + stride
     };
     const uint8_t *sy = (const uint8_t *)((uintptr_t)src_y | 0x80000000u);
     uint32_t *ed32 = (uint32_t *)EDRAM_CACHED;
@@ -162,8 +198,8 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
         const uint32_t ce = slot_c_even_16b(st, slot);
         const uint32_t co = ce + st->c_step_16b;
         const uint32_t c_buf[4] = {
-            ce * 8u, ce * 8u + AVC_BANK_STRIDE,
-            co * 8u, co * 8u + AVC_BANK_STRIDE
+            ce * 8u, ce * 8u + stride,
+            co * 8u, co * 8u + stride
         };
         const uint8_t *scb = (const uint8_t *)((uintptr_t)src_cb | 0x80000000u);
         const uint8_t *scr = (const uint8_t *)((uintptr_t)src_cr | 0x80000000u);
@@ -195,7 +231,7 @@ void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
                            int linesize, int uvlinesize)
 {
     const int out_slot = st->last_out_slot;
-    const uint32_t bank_off = (mb_x & 1) ? AVC_BANK_STRIDE : 0u;
+    const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
     const uint32_t band_idx = (uint32_t)(mb_x >> 1);
     const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
     const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
@@ -236,6 +272,63 @@ void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
             dcb += uvlinesize; dcr += uvlinesize;
         }
     }
+}
+
+void me_avc_mc_store_mb(const MeAvcMcState *st, int mb_x, int mb_y,
+                        const uint8_t *src_y, const uint8_t *src_cb, const uint8_t *src_cr,
+                        int linesize, int uvlinesize, int store_y, int store_c)
+{
+    const int out_slot = st->last_out_slot;
+    const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
+    const uint32_t band_idx = (uint32_t)(mb_x >> 1);
+
+    if (store_y) {
+        const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
+        const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
+        const uint32_t ye = slot_y_even_16b(st, out_slot) * 8u + bank_off + y_mb_off;
+        const uint32_t yo = (slot_y_even_16b(st, out_slot) + st->y_step_16b) * 8u + bank_off + y_mb_off;
+        uint32_t *de = (uint32_t *)(EDRAM_CACHED + ye);
+        uint32_t *do_ = (uint32_t *)(EDRAM_CACHED + yo);
+        const uint8_t *sy = src_y;
+        for (int r = 0; r < 8; ++r, de += 4, do_ += 4) {
+            const uint32_t *s0 = (const uint32_t *)sy;
+            de[0] = s0[0]; de[1] = s0[1]; de[2] = s0[2]; de[3] = s0[3];
+            sy += linesize;
+            const uint32_t *s1 = (const uint32_t *)sy;
+            do_[0] = s1[0]; do_[1] = s1[1]; do_[2] = s1[2]; do_[3] = s1[3];
+            sy += linesize;
+        }
+    }
+
+    if (store_c && st->has_chroma) {
+        const uint32_t c_band_bytes = (uint32_t)(st->mb_h * 4) * 16u;
+        const uint32_t c_mb_off = band_idx * c_band_bytes + (uint32_t)(mb_y * 4) * 16u;
+        const uint32_t ce = slot_c_even_16b(st, out_slot) * 8u + bank_off + c_mb_off;
+        const uint32_t co = (slot_c_even_16b(st, out_slot) + st->c_step_16b) * 8u + bank_off + c_mb_off;
+        uint8_t *dce = (uint8_t *)(EDRAM_CACHED + ce);
+        uint8_t *dco = (uint8_t *)(EDRAM_CACHED + co);
+        const uint8_t *scb = src_cb, *scr = src_cr;
+        for (int r = 0; r < 4; ++r, dce += 16, dco += 16) {
+            for (int k = 0; k < 8; ++k) {
+                dce[k * 2]     = scb[k];
+                dce[k * 2 + 1] = scr[k];
+            }
+            scb += uvlinesize; scr += uvlinesize;
+            for (int k = 0; k < 8; ++k) {
+                dco[k * 2]     = scb[k];
+                dco[k * 2 + 1] = scr[k];
+            }
+            scb += uvlinesize; scr += uvlinesize;
+        }
+    }
+}
+
+void me_avc_mc_commit_ref(MeAvcMcState *st, const uint8_t *cur_y)
+{
+    if (st->last_out_slot < 0 || st->last_out_slot >= st->max_slots)
+        return;
+    st->slot_y[st->last_out_slot] = cur_y;
+    st->slot_age[st->last_out_slot] = ++st->age_counter;
 }
 
 static inline uint32_t pack_mv(int16_t mvx, int16_t mvy)
@@ -592,6 +685,23 @@ static uint32_t write_mb_mvs(int legacy, const MefpSliceInfo *sl, uint8_t frame_
     return reg431;
 }
 
+static int alloc_evict_slot(const MeAvcMcState *st, int exclude_slot,
+                            const uint8_t *pinned[8], int n_pinned)
+{
+    int best = -1;
+    uint32_t best_age = 0xffffffffu;
+    for (int i = 0; i < st->max_slots; ++i) {
+        if (i == exclude_slot) continue;
+        int is_pin = 0;
+        for (int p = 0; p < n_pinned; ++p)
+            if (st->slot_y[i] == pinned[p]) { is_pin = 1; break; }
+        if (is_pin) continue;
+        if (!st->slot_y[i]) return i;
+        if (st->slot_age[i] < best_age) { best_age = st->slot_age[i]; best = i; }
+    }
+    return best;
+}
+
 static int alloc_ref_slot(MeAvcMcState *st, const uint8_t *ref_y, int out_slot,
                           const uint8_t *pinned[8], int n_pinned)
 {
@@ -601,23 +711,21 @@ static int alloc_ref_slot(MeAvcMcState *st, const uint8_t *ref_y, int out_slot,
             return i;
         }
     }
-    int best = -1;
-    uint32_t best_age = 0xffffffffu;
-    for (int i = 0; i < st->max_slots; ++i) {
-        if (i == out_slot) continue;
-        int is_pin = 0;
-        for (int p = 0; p < n_pinned; ++p)
-            if (st->slot_y[i] == pinned[p]) { is_pin = 1; break; }
-        if (is_pin) continue;
-        if (!st->slot_y[i]) { best = i; break; }
-        if (st->slot_age[i] < best_age) { best_age = st->slot_age[i]; best = i; }
-    }
-    return best;
+    return alloc_evict_slot(st, out_slot, pinned, n_pinned);
 }
 
-int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
+int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq)
 {
+    st->last_out_slot = -1;
     if (!st->active || s->mb_count == 0) return 0;
+
+    if (sc_fallback_seq != st->last_fallback_seq) {
+        for (int i = 0; i < 8; ++i) {
+            st->slot_y[i] = NULL;
+            st->slot_age[i] = 0;
+        }
+        st->last_fallback_seq = sc_fallback_seq;
+    }
 
     configure_dpb_geometry(st, s->mb_width, s->mb_height);
     if (st->max_slots < 2) return 0;
@@ -632,11 +740,62 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
             st->slot_age[i] = 0;
         }
     }
-    if (!has_inter) return 0;
+
+    const int full_frame_ref =
+        (!s->is_nonref && s->mb_count == (unsigned)(s->mb_width * s->mb_height));
+
+    if (!has_inter) {
+        /* Reference I-frame: allocate an LRU EDRAM slot so me_reconstruct_frame
+         * writes reconstructed pixels straight into EDRAM (zero DDR upload later). */
+        if (full_frame_ref) {
+            int out_slot = alloc_evict_slot(st, -1, NULL, 0);
+            if (out_slot >= 0) {
+                st->slot_y[out_slot] = NULL;
+                st->slot_age[out_slot] = 0;
+                st->last_out_slot = out_slot;
+            }
+        }
+        return 0;
+    }
 
     const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
 
-    const int out_slot = st->max_slots - 1;
+    const uint8_t frame_wmode   = (s->slice_count > 0) ? s->slices[0].use_weight : 0u;
+    const uint8_t frame_l_denom = (s->slice_count > 0) ? s->slices[0].luma_log2_denom : 0u;
+    const uint8_t frame_c_denom = (s->slice_count > 0) ? s->slices[0].chroma_log2_denom : 0u;
+
+    /* Pre-pin any already-resident reference frames needed by this frame so
+     * selecting the rotating LRU out_slot never evicts an active reference. */
+    const uint8_t *pinned[8];
+    int n_pinned = 0;
+    int max_refs = st->max_slots - 1;
+    if (st->legacy_dpb && max_refs > 4) max_refs = 4;
+    for (unsigned i = 0; i < s->mb_count && n_pinned < max_refs; ++i) {
+        const MefpMbCmd *mb = &s->mbs[i];
+        if (mb->kind != MEFP_MB_INTER || mb->mc_count == 0) continue;
+        unsigned sidx = (mb->flags >> 1) & 7u;
+        const MefpSliceInfo *sl = &s->slices[sidx];
+        for (unsigned p = 0; p < mb->mc_count && n_pinned < max_refs; ++p) {
+            const MefpMcPart *mp = &mc_parts[mb->mc_start + p];
+            for (int list = 0; list < 2 && n_pinned < max_refs; ++list) {
+                if (!((mp->dir_mask >> list) & 1u)) continue;
+                uint8_t ridx = (list == 0 ? mp->ref0 : mp->ref1) & 15u;
+                const uint8_t *ry = sl->ref_data[list][ridx][0];
+                if (!ry) continue;
+                int in_cache = 0;
+                for (int k = 0; k < st->max_slots; ++k)
+                    if (st->slot_y[k] == ry) { in_cache = 1; break; }
+                if (!in_cache) continue;
+                int already = 0;
+                for (int k = 0; k < n_pinned; ++k)
+                    if (pinned[k] == ry) { already = 1; break; }
+                if (!already) pinned[n_pinned++] = ry;
+            }
+        }
+    }
+
+    const int out_slot = alloc_evict_slot(st, -1, pinned, n_pinned);
+    if (out_slot < 0) return 0;
     st->slot_y[out_slot] = NULL;
     st->slot_age[out_slot] = 0;
 
@@ -647,9 +806,6 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
                 ref_map[s0][l][r] = 0xffu;
     avc_zero(st->mb_done_bits, sizeof(st->mb_done_bits));
 
-    const uint8_t *pinned[8];
-    int n_pinned = 0;
-
     /* PSP-1000: the frame can use at most 4 reference pictures, as hardware
      * slots 0..3 that each point at any EDRAM DPB slot. MBs needing a fifth
      * picture stay on the software path. */
@@ -657,10 +813,6 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
     uint8_t edram_of_hw[4] = { 0, 0, 0, 0 };
     int     n_hw = 0;
     for (int i = 0; i < 8; ++i) hw_of_edram[i] = -1;
-
-    const uint8_t frame_wmode   = (s->slice_count > 0) ? s->slices[0].use_weight : 0u;
-    const uint8_t frame_l_denom = (s->slice_count > 0) ? s->slices[0].luma_log2_denom : 0u;
-    const uint8_t frame_c_denom = (s->slice_count > 0) ? s->slices[0].chroma_log2_denom : 0u;
 
     unsigned hw_mb_cnt = 0, up_cnt = 0;
     for (unsigned i = 0; i < s->mb_count; ++i) {
@@ -720,12 +872,16 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
             ++hw_mb_cnt;
         }
     }
-    if (hw_mb_cnt == 0) return 0;
+    if (hw_mb_cnt == 0) {
+        if (full_frame_ref)
+            st->last_out_slot = out_slot;
+        return 0;
+    }
     if (up_cnt) meCoreDcacheWritebackInvalidateAll();
 
     /* Configure Bank 0x04xx for this frame (0x0402 = 1 disables deblocking) */
     AVC_WR(0x0000, 1); avc_delay(100); AVC_WR(0x0000, 0); avc_delay(150);
-    AVC_WR(0x0112, 1); /* Mode 1 on both register models */
+    AVC_WR(0x0112, st->has_4mb ? 5u : 1u);
     if (st->legacy_dpb) {
         /* PSP-1000 (meimg 0x8833a4e8): each reference picture k gets four
          * explicit addresses, in the order the output picture uses

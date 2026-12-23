@@ -21,6 +21,9 @@ typedef struct __attribute__((aligned(64))) {
     uint32_t old00, old20, old30, old40, old70;
 
     /* Current EDRAM DPB geometry */
+    int      has_4mb;         /* 1 = 4 MiB physical ME EDRAM (Mode 5, 2 MiB/bank) */
+    uint32_t bank_stride;     /* 0x100000 (Mode 1) or 0x200000 (Mode 5) */
+    uint32_t last_fallback_seq;
     int      mb_w, mb_h;
     int      max_slots;       /* total DPB slots per bank */
     int      has_chroma;      /* 1 = full Y+C slots, 0 = luma slots with shared dummy C */
@@ -28,8 +31,8 @@ typedef struct __attribute__((aligned(64))) {
     uint32_t y_step_16b;      /* half-bank step (even->odd rows) */
     uint32_t c_base_16b;
     uint32_t c_step_16b;
-    int      last_out_slot;   /* EDRAM output slot for fused per-MB readback */
-    uint32_t _pad[15];        /* keep 64-byte cache-line multiple */
+    int      last_out_slot;   /* EDRAM output slot for fused per-MB readback / write-through */
+    uint32_t _pad[12];        /* keep 64-byte cache-line multiple */
 
     /* Cached reference frame Y pointers mapped to EDRAM DPB slot index */
     const uint8_t *slot_y[8];
@@ -56,8 +59,10 @@ void me_avc_mc_shutdown(MeAvcMcState *st);
 
 /* Run hardware Bank 0x04xx MC for all Inter MBs in `s`, leaving output in
  * `st->last_out_slot` for fused per-MB readback via `me_avc_mc_readback_mb`.
- * Returns 1 if hardware MC ran for this frame, 0 if the frame has no Inter MBs. */
-int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s);
+ * For reference I-frames (no Inter MBs), allocates an LRU `st->last_out_slot`
+ * for EDRAM write-through and returns 0.
+ * Returns 1 if hardware MC ran for this frame, 0 otherwise. */
+int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq);
 
 /* Read back one HW-MC Inter MB (16x16 Y, and 8x8 Cb/Cr when `st->has_chroma`)
  * from `st->last_out_slot` into `dest_y`/`dest_cb`/`dest_cr` so the pixels stay
@@ -65,5 +70,14 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s);
 void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
                            uint8_t *dest_y, uint8_t *dest_cb, uint8_t *dest_cr,
                            int linesize, int uvlinesize);
+
+/* Write one reconstructed MB from ME L1 D-cache into `st->last_out_slot` so
+ * reference frames stay resident in EDRAM without DDR re-upload on later frames. */
+void me_avc_mc_store_mb(const MeAvcMcState *st, int mb_x, int mb_y,
+                        const uint8_t *src_y, const uint8_t *src_cb, const uint8_t *src_cr,
+                        int linesize, int uvlinesize, int store_y, int store_c);
+
+/* Commit `st->last_out_slot` as a resident EDRAM reference frame for `cur_y`. */
+void me_avc_mc_commit_ref(MeAvcMcState *st, const uint8_t *cur_y);
 
 #endif /* PSP_ME_AVC_MC_H */
