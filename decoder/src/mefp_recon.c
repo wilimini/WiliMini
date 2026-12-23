@@ -661,10 +661,10 @@ static void me_mc_dir_part(const MefpDsp *dsp, const MefpFrameSlot *s,
         }
     }
 
-    const int cmx = s->is_nonref ? ((mx + 4) >> 3) : (mx >> 3);
-    const int cmy = s->is_nonref ? ((my + 4) >> 3) : (my >> 3);
-    const int cfx = s->is_nonref ? 0 : (mx & 7);
-    const int cfy = s->is_nonref ? 0 : (my & 7);
+    const int cmx = mx >> 3;
+    const int cmy = my >> 3;
+    const int cfx = mx & 7;
+    const int cfy = my & 7;
     const uint8_t *src_cb = ref_cb + cmx + cmy * uvlinesize;
     const uint8_t *src_cr = ref_cr + cmx + cmy * uvlinesize;
 
