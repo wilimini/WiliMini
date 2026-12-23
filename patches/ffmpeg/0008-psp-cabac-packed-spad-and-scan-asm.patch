@@ -1,0 +1,407 @@
+--- a/libavcodec/cabac_functions.h
++++ b/libavcodec/cabac_functions.h
+@@ -117,44 +117,123 @@
+ 
+ #ifndef get_cabac_inline
+ #if defined(__PSP__) && PSP_CABAC_MOVN
++static const uint32_t psp_packed[512] = {
++    0x80000102, 0x80000003, 0x80000004, 0x80000105, 0x80000206, 0x80000307, 0x7b000408, 0x7b000509,
++    0x7400040a, 0x7400050b, 0x6f00080c, 0x6f00090d, 0x6900080e, 0x6900090f, 0x64000a10, 0x64000b11,
++    0x5f000c12, 0x5f000d13, 0x5a000e14, 0x5a000f15, 0x55001016, 0x55001117, 0x51001218, 0x51001319,
++    0x4d00121a, 0x4d00131b, 0x4900161c, 0x4900171d, 0x4500161e, 0x4500171f, 0x42001820, 0x42001921,
++    0x3e001a22, 0x3e001b23, 0x3b001a24, 0x3b001b25, 0x38001e26, 0x38001f27, 0x35001e28, 0x35001f29,
++    0x3300202a, 0x3300212b, 0x3000202c, 0x3000212d, 0x2e00242e, 0x2e00252f, 0x2b002430, 0x2b002531,
++    0x29002632, 0x29002733, 0x27002634, 0x27002735, 0x25002a36, 0x25002b37, 0x23002a38, 0x23002b39,
++    0x21002c3a, 0x21002d3b, 0x20002c3c, 0x20002d3d, 0x1e002e3e, 0x1e002f3f, 0x1d003040, 0x1d003141,
++    0x1b003042, 0x1b003143, 0x1a003244, 0x1a003345, 0x18003446, 0x18003547, 0x17003448, 0x17003549,
++    0x1600364a, 0x1600374b, 0x1500364c, 0x1500374d, 0x1400384e, 0x1400394f, 0x13003a50, 0x13003b51,
++    0x12003a52, 0x12003b53, 0x11003c54, 0x11003d55, 0x10003c56, 0x10003d57, 0x0f003c58, 0x0f003d59,
++    0x0e003e5a, 0x0e003f5b, 0x0e00405c, 0x0e00415d, 0x0d00405e, 0x0d00415f, 0x0c004260, 0x0c004361,
++    0x0c004262, 0x0c004363, 0x0b004264, 0x0b004365, 0x0b004466, 0x0b004567, 0x0a004468, 0x0a004569,
++    0x0a00466a, 0x0a00476b, 0x0900466c, 0x0900476d, 0x0900466e, 0x0900476f, 0x08004870, 0x08004971,
++    0x08004872, 0x08004973, 0x07004874, 0x07004975, 0x07004a76, 0x07004b77, 0x07004a78, 0x07004b79,
++    0x06004a7a, 0x06004b7b, 0x06004c7c, 0x06004d7d, 0x06004c7c, 0x06004d7d, 0x02007e7e, 0x02007f7f,
++    0xb0000102, 0xb0000003, 0xa7000004, 0xa7000105, 0x9e000206, 0x9e000307, 0x96000408, 0x96000509,
++    0x8e00040a, 0x8e00050b, 0x8700080c, 0x8700090d, 0x8000080e, 0x8000090f, 0x7a000a10, 0x7a000b11,
++    0x74000c12, 0x74000d13, 0x6e000e14, 0x6e000f15, 0x68001016, 0x68001117, 0x63001218, 0x63001319,
++    0x5e00121a, 0x5e00131b, 0x5900161c, 0x5900171d, 0x5500161e, 0x5500171f, 0x50001820, 0x50001921,
++    0x4c001a22, 0x4c001b23, 0x48001a24, 0x48001b25, 0x45001e26, 0x45001f27, 0x41001e28, 0x41001f29,
++    0x3e00202a, 0x3e00212b, 0x3b00202c, 0x3b00212d, 0x3800242e, 0x3800252f, 0x35002430, 0x35002531,
++    0x32002632, 0x32002733, 0x30002634, 0x30002735, 0x2d002a36, 0x2d002b37, 0x2b002a38, 0x2b002b39,
++    0x29002c3a, 0x29002d3b, 0x27002c3c, 0x27002d3d, 0x25002e3e, 0x25002f3f, 0x23003040, 0x23003141,
++    0x21003042, 0x21003143, 0x1f003244, 0x1f003345, 0x1e003446, 0x1e003547, 0x1c003448, 0x1c003549,
++    0x1b00364a, 0x1b00374b, 0x1a00364c, 0x1a00374d, 0x1800384e, 0x1800394f, 0x17003a50, 0x17003b51,
++    0x16003a52, 0x16003b53, 0x15003c54, 0x15003d55, 0x14003c56, 0x14003d57, 0x13003c58, 0x13003d59,
++    0x12003e5a, 0x12003f5b, 0x1100405c, 0x1100415d, 0x1000405e, 0x1000415f, 0x0f004260, 0x0f004361,
++    0x0e004262, 0x0e004363, 0x0e004264, 0x0e004365, 0x0d004466, 0x0d004567, 0x0c004468, 0x0c004569,
++    0x0c00466a, 0x0c00476b, 0x0b00466c, 0x0b00476d, 0x0b00466e, 0x0b00476f, 0x0a004870, 0x0a004971,
++    0x09004872, 0x09004973, 0x09004874, 0x09004975, 0x09004a76, 0x09004b77, 0x08004a78, 0x08004b79,
++    0x08004a7a, 0x08004b7b, 0x07004c7c, 0x07004d7d, 0x07004c7c, 0x07004d7d, 0x02007e7e, 0x02007f7f,
++    0xd0000102, 0xd0000003, 0xc5000004, 0xc5000105, 0xbb000206, 0xbb000307, 0xb2000408, 0xb2000509,
++    0xa900040a, 0xa900050b, 0xa000080c, 0xa000090d, 0x9800080e, 0x9800090f, 0x90000a10, 0x90000b11,
++    0x89000c12, 0x89000d13, 0x82000e14, 0x82000f15, 0x7b001016, 0x7b001117, 0x75001218, 0x75001319,
++    0x6f00121a, 0x6f00131b, 0x6900161c, 0x6900171d, 0x6400161e, 0x6400171f, 0x5f001820, 0x5f001921,
++    0x5a001a22, 0x5a001b23, 0x56001a24, 0x56001b25, 0x51001e26, 0x51001f27, 0x4d001e28, 0x4d001f29,
++    0x4900202a, 0x4900212b, 0x4500202c, 0x4500212d, 0x4200242e, 0x4200252f, 0x3f002430, 0x3f002531,
++    0x3b002632, 0x3b002733, 0x38002634, 0x38002735, 0x36002a36, 0x36002b37, 0x33002a38, 0x33002b39,
++    0x30002c3a, 0x30002d3b, 0x2e002c3c, 0x2e002d3d, 0x2b002e3e, 0x2b002f3f, 0x29003040, 0x29003141,
++    0x27003042, 0x27003143, 0x25003244, 0x25003345, 0x23003446, 0x23003547, 0x21003448, 0x21003549,
++    0x2000364a, 0x2000374b, 0x1e00364c, 0x1e00374d, 0x1d00384e, 0x1d00394f, 0x1b003a50, 0x1b003b51,
++    0x1a003a52, 0x1a003b53, 0x19003c54, 0x19003d55, 0x17003c56, 0x17003d57, 0x16003c58, 0x16003d59,
++    0x15003e5a, 0x15003f5b, 0x1400405c, 0x1400415d, 0x1300405e, 0x1300415f, 0x12004260, 0x12004361,
++    0x11004262, 0x11004363, 0x10004264, 0x10004365, 0x0f004466, 0x0f004567, 0x0f004468, 0x0f004569,
++    0x0e00466a, 0x0e00476b, 0x0d00466c, 0x0d00476d, 0x0c00466e, 0x0c00476f, 0x0c004870, 0x0c004971,
++    0x0b004872, 0x0b004973, 0x0b004874, 0x0b004975, 0x0a004a76, 0x0a004b77, 0x0a004a78, 0x0a004b79,
++    0x09004a7a, 0x09004b7b, 0x09004c7c, 0x09004d7d, 0x08004c7c, 0x08004d7d, 0x02007e7e, 0x02007f7f,
++    0xf0000102, 0xf0000003, 0xe3000004, 0xe3000105, 0xd8000206, 0xd8000307, 0xcd000408, 0xcd000509,
++    0xc300040a, 0xc300050b, 0xb900080c, 0xb900090d, 0xaf00080e, 0xaf00090f, 0xa6000a10, 0xa6000b11,
++    0x9e000c12, 0x9e000d13, 0x96000e14, 0x96000f15, 0x8e001016, 0x8e001117, 0x87001218, 0x87001319,
++    0x8000121a, 0x8000131b, 0x7a00161c, 0x7a00171d, 0x7400161e, 0x7400171f, 0x6e001820, 0x6e001921,
++    0x68001a22, 0x68001b23, 0x63001a24, 0x63001b25, 0x5e001e26, 0x5e001f27, 0x59001e28, 0x59001f29,
++    0x5500202a, 0x5500212b, 0x5000202c, 0x5000212d, 0x4c00242e, 0x4c00252f, 0x48002430, 0x48002531,
++    0x45002632, 0x45002733, 0x41002634, 0x41002735, 0x3e002a36, 0x3e002b37, 0x3b002a38, 0x3b002b39,
++    0x38002c3a, 0x38002d3b, 0x35002c3c, 0x35002d3d, 0x32002e3e, 0x32002f3f, 0x30003040, 0x30003141,
++    0x2d003042, 0x2d003143, 0x2b003244, 0x2b003345, 0x29003446, 0x29003547, 0x27003448, 0x27003549,
++    0x2500364a, 0x2500374b, 0x2300364c, 0x2300374d, 0x2100384e, 0x2100394f, 0x1f003a50, 0x1f003b51,
++    0x1e003a52, 0x1e003b53, 0x1c003c54, 0x1c003d55, 0x1b003c56, 0x1b003d57, 0x19003c58, 0x19003d59,
++    0x18003e5a, 0x18003f5b, 0x1700405c, 0x1700415d, 0x1600405e, 0x1600415f, 0x15004260, 0x15004361,
++    0x14004262, 0x14004363, 0x13004264, 0x13004365, 0x12004466, 0x12004567, 0x11004468, 0x11004569,
++    0x1000466a, 0x1000476b, 0x0f00466c, 0x0f00476d, 0x0e00466e, 0x0e00476f, 0x0e004870, 0x0e004971,
++    0x0d004872, 0x0d004973, 0x0c004874, 0x0c004975, 0x0c004a76, 0x0c004b77, 0x0b004a78, 0x0b004b79,
++    0x0b004a7a, 0x0b004b7b, 0x0a004c7c, 0x0a004d7d, 0x09004c7c, 0x09004d7d, 0x02007e7e, 0x02007f7f,
++};
++#if defined(__PSP__) && PSP_CABAC_MOVN
++/* 2 KiB packed CABAC table copied into PSP's 16 KiB 1-cycle Scratchpad SRAM. */
++#define PSP_CABAC_SPAD_TABLE ((const uint32_t *)0x00010000u)
++#endif
+ /* The probability state is separate from the arithmetic coder context. Keep
+  * range/low in registers across its byte store instead of alias-driven spills. */
+ static av_always_inline int get_cabac_inline(CABACContext *restrict c, uint8_t *restrict const state){
+ #else
+ static av_always_inline int get_cabac_inline(CABACContext *c, uint8_t * const state){
+ #endif
++#if defined(__PSP__) && PSP_CABAC_MOVN
++    int range = c->range;
++    int low = c->low;
++    unsigned bit, word, lps, tmp, take;
++    __asm__ (
++        "lbu   %[bit], %[ctx]\n\t"
++        "sll   %[tmp], %[range], 3\n\t"
++        "ins   %[tmp], %[bit], 2, 7\n\t"
++        "addu  %[tmp], %[tmp], %[table]\n\t"
++        "lw    %[word], -2048(%[tmp])\n\t"
++        "andi  %[bit], %[bit], 1\n\t"
++        "srl   %[lps], %[word], 24\n\t"
++        "subu  %[range], %[range], %[lps]\n\t"
++        "sll   %[tmp], %[range], 17\n\t"
++        "sltu  %[take], %[tmp], %[low]\n\t"
++        "subu  %[tmp], %[low], %[tmp]\n\t"
++        "movn  %[range], %[lps], %[take]\n\t"
++        "movn  %[low], %[tmp], %[take]\n\t"
++        "clz   %[tmp], %[range]\n\t"
++        "srl   %[lps], %[word], 8\n\t"
++        "addiu %[tmp], %[tmp], -23\n\t"
++        "movn  %[word], %[lps], %[take]\n\t"
++        "xor   %[bit], %[bit], %[take]\n\t"
++        "sllv  %[range], %[range], %[tmp]\n\t"
++        "sllv  %[low], %[low], %[tmp]"
++        : [bit] "=&r" (bit), [word] "=&r" (word), [lps] "=&r" (lps),
++          [tmp] "=&r" (tmp), [take] "=&r" (take),
++          [low] "+&r" (low), [range] "+&r" (range)
++        : [ctx] "m" (*state), [table] "r" (PSP_CABAC_SPAD_TABLE));
++    *state = word;
++    c->range = range;
++    c->low = low;
++    if (__builtin_expect(!(low & CABAC_MASK), 0))
++        refill2(c);
++    return bit;
++#else
+     int s = *state;
+     int RangeLPS= ff_h264_lps_range[2*(c->range&0xC0) + s];
+     int bit, lps_mask;
+ 
+     c->range -= RangeLPS;
+-#if defined(__PSP__) && PSP_CABAC_MOVN
+-    /* Allegrex conditional moves + hardware clz renormalization (replaces
+-     * ff_h264_norm_shift[] table lookup on every CABAC bit). */
+-    int split = c->range << (CABAC_BITS + 1);
+-    int low = c->low, range = c->range, alternate;
+-    __asm__ (
+-        "subu  %[mask], %[split], %[low]\n\t"
+-        "sra   %[mask], %[mask], 31\n\t"
+-        "subu  %[alternate], %[low], %[split]\n\t"
+-        "movn  %[low], %[alternate], %[mask]\n\t"
+-        "movn  %[range], %[lps], %[mask]\n\t"
+-        "xor   %[state], %[state], %[mask]\n\t"
+-        "clz   %[mask], %[range]\n\t"
+-        "addiu %[mask], %[mask], -23\n\t"
+-        "sllv  %[range], %[range], %[mask]\n\t"
+-        "sllv  %[low], %[low], %[mask]"
+-        : [mask] "=&r" (lps_mask), [alternate] "=&r" (alternate),
+-          [low] "+&r" (low), [range] "+&r" (range), [state] "+r" (s)
+-        : [split] "r" (split), [lps] "r" (RangeLPS));
+-    *state= (ff_h264_mlps_state+128)[s];
+-    bit= s&1;
+-    c->range = range;
+-    c->low = low;
+-    if(__builtin_expect(!(low & CABAC_MASK), 0))
+-        refill2(c);
+-    return bit;
+-#else
+     lps_mask= ((c->range<<(CABAC_BITS+1)) - c->low)>>31;
+ 
+     c->low -= (c->range<<(CABAC_BITS+1)) & lps_mask;
+@@ -183,28 +262,37 @@
+     CABACContext *restrict c, uint8_t *restrict const state,
+     const uint8_t *restrict lps_tab, const uint8_t *restrict mlps_tab)
+ {
+-    int s = *state;
+     int range = *p_range;
+     int low = *p_low;
+-    int RangeLPS = lps_tab[2 * (range & 0xC0) + s];
+-    range -= RangeLPS;
+-    int split = range << (CABAC_BITS + 1);
+-    int lps_mask, alternate;
++    unsigned bit, word, lps, tmp, take;
++    /* range is normalized to 256..511. Fold state into the byte offset and
++     * cancel the constant high bit with the load displacement. */
+     __asm__ (
+-        "subu  %[mask], %[split], %[low]\n\t"
+-        "sra   %[mask], %[mask], 31\n\t"
+-        "subu  %[alternate], %[low], %[split]\n\t"
+-        "movn  %[low], %[alternate], %[mask]\n\t"
+-        "movn  %[range], %[lps], %[mask]\n\t"
+-        "xor   %[state], %[state], %[mask]\n\t"
+-        "clz   %[mask], %[range]\n\t"
+-        "addiu %[mask], %[mask], -23\n\t"
+-        "sllv  %[range], %[range], %[mask]\n\t"
+-        "sllv  %[low], %[low], %[mask]"
+-        : [mask] "=&r" (lps_mask), [alternate] "=&r" (alternate),
+-          [low] "+&r" (low), [range] "+&r" (range), [state] "+r" (s)
+-        : [split] "r" (split), [lps] "r" (RangeLPS));
+-    *state = mlps_tab[s];
++        "lbu   %[bit], %[ctx]\n\t"
++        "sll   %[tmp], %[range], 3\n\t"
++        "ins   %[tmp], %[bit], 2, 7\n\t"
++        "addu  %[tmp], %[tmp], %[table]\n\t"
++        "lw    %[word], -2048(%[tmp])\n\t"
++        "andi  %[bit], %[bit], 1\n\t"
++        "srl   %[lps], %[word], 24\n\t"
++        "subu  %[range], %[range], %[lps]\n\t"
++        "sll   %[tmp], %[range], 17\n\t"
++        "sltu  %[take], %[tmp], %[low]\n\t"
++        "subu  %[tmp], %[low], %[tmp]\n\t"
++        "movn  %[range], %[lps], %[take]\n\t"
++        "movn  %[low], %[tmp], %[take]\n\t"
++        "clz   %[tmp], %[range]\n\t"
++        "srl   %[lps], %[word], 8\n\t"
++        "addiu %[tmp], %[tmp], -23\n\t"
++        "movn  %[word], %[lps], %[take]\n\t"
++        "xor   %[bit], %[bit], %[take]\n\t"
++        "sllv  %[range], %[range], %[tmp]\n\t"
++        "sllv  %[low], %[low], %[tmp]"
++        : [bit] "=&r" (bit), [word] "=&r" (word), [lps] "=&r" (lps),
++          [tmp] "=&r" (tmp), [take] "=&r" (take),
++          [low] "+&r" (low), [range] "+&r" (range)
++        : [ctx] "m" (*state), [table] "r" (PSP_CABAC_SPAD_TABLE));
++    *state = word;
+     if (__builtin_expect(!(low & CABAC_MASK), 0)) {
+         c->low = low;
+         c->range = range;
+@@ -214,7 +302,7 @@
+     }
+     *p_low = low;
+     *p_range = range;
+-    return s & 1;
++    return bit;
+ }
+ 
+ static av_always_inline int psp_cabac_bypass_reg(
+@@ -258,6 +346,31 @@
+     return (val ^ mask) - mask;
+ }
+ 
++#if UNCHECKED_BITSTREAM_READER && CABAC_BITS == 16 && defined(__mips_eabi)
++_Static_assert(__builtin_offsetof(CABACContext, low) == 0 &&
++               __builtin_offsetof(CABACContext, range) == 4 &&
++               __builtin_offsetof(CABACContext, bytestream) == 12, "CABAC scan ABI");
++int ff_psp_sig_scan(CABACContext *, int, uint8_t *, int *, intptr_t, const uint32_t *);
++int ff_psp_sig_scan8(CABACContext *, uint8_t *, uint8_t *, int *,
++                     const uint8_t *, const uint32_t *, const uint8_t *);
++
++static av_always_inline int decode_significance_psp(CABACContext *c, int max_coeff,
++    uint8_t *base, int *index, intptr_t delta)
++{
++    if (max_coeff == 1) {
++        *index = 0;
++        return 1;
++    }
++    return ff_psp_sig_scan(c, max_coeff - 2, base, index, delta, PSP_CABAC_SPAD_TABLE);
++}
++
++static av_always_inline int decode_significance_8x8_psp(CABACContext *c, uint8_t *base,
++    int *index, uint8_t *last, const uint8_t *offsets)
++{
++    return ff_psp_sig_scan8(c, last, base, index, offsets, PSP_CABAC_SPAD_TABLE,
++                            ff_h264_last_coeff_flag_offset_8x8);
++}
++#else
+ static av_always_inline int decode_significance_psp(
+     CABACContext *restrict c, int max_coeff,
+     uint8_t *restrict significant_coeff_ctx_base,
+@@ -317,6 +430,7 @@
+     return coeff_count;
+ }
+ #endif
++#endif
+ 
+ #if defined(__PSP__) && PSP_CABAC_MOVN
+ static int av_noinline av_unused get_cabac(CABACContext *c, uint8_t * const state){
+--- a/libavcodec/h264_cabac.c
++++ b/libavcodec/h264_cabac.c
+@@ -1292,6 +1292,11 @@
+     const int8_t (*tab)[2];
+     const int slice_qp = av_clip(sl->qscale - 6*(h->ps.sps->bit_depth_luma-8), 0, 51);
+ 
++#if defined(__PSP__) && PSP_CABAC_MOVN
++    if (*(const volatile uint32_t *)0x00010000u != psp_packed[0])
++        memcpy((void *)0x00010000u, psp_packed, sizeof(psp_packed));
++#endif
++
+     if (sl->slice_type_nos == AV_PICTURE_TYPE_I) tab = cabac_context_init_I;
+     else                                 tab = cabac_context_init_PB[sl->cabac_init_idc];
+ 
+--- a/libavcodec/Makefile
++++ b/libavcodec/Makefile
+@@ -398,7 +398,7 @@
+                                           h263.o ituh263enc.o h263data.o
+ OBJS-$(CONFIG_H263_V4L2M2M_DECODER)    += v4l2_m2m_dec.o
+ OBJS-$(CONFIG_H263_V4L2M2M_ENCODER)    += v4l2_m2m_enc.o
+-OBJS-$(CONFIG_H264_DECODER)            += h264dec.o h264_cabac.o h264_cavlc.o \
++OBJS-$(CONFIG_H264_DECODER)            += cabac-scan.o h264dec.o h264_cabac.o h264_cavlc.o \
+                                           h264_direct.o h264_loopfilter.o  \
+                                           h264_mb.o h264_picture.o \
+                                           h264_refs.o \
+--- /dev/null
++++ b/libavcodec/cabac-scan.S
+@@ -0,0 +1,120 @@
++/* Allegrex EABI leaf scans for H.264, CABAC_BITS=16, unchecked reader.
++ * $4 coder, $5 max_coeff-2 (8x8: last base), $6 sig base, $7 output cursor,
++ * $8 last delta (8x8: sig offsets), $9 packed table, $10 last offsets.
++ * $11 low, $12 range, $13 scan position, $14 context, $15 bin, $1 input.
++ * Only the initial output pointer lives on the stack. */
++    .text
++    .set push
++    .set noreorder
++    .set noat
++
++    .macro decision cold, resume
++    lbu   $15, 0($14)
++    sll   $24, $12, 3
++    ins   $24, $15, 2, 7
++    addu  $24, $24, $9
++    lw    $2, -2048($24)
++    andi  $15, $15, 1
++    srl   $25, $2, 24
++    subu  $12, $12, $25
++    sll   $24, $12, 17
++    sltu  $3, $24, $11
++    subu  $24, $11, $24
++    movn  $12, $25, $3
++    movn  $11, $24, $3
++    clz   $24, $12
++    srl   $25, $2, 8
++    addiu $24, $24, -23
++    movn  $2, $25, $3
++    sllv  $11, $11, $24
++    sllv  $12, $12, $24
++    andi  $25, $11, 65535
++    xor   $15, $15, $3
++    beqz  $25, \cold
++    sb    $2, 0($14)
++\resume:
++    .endm
++
++    /* Refill has no effect on range. Keep the byte loads valid for either
++     * alignment, with the same padding contract as FFmpeg refill2. */
++    .macro refill cold, resume
++\cold:
++    subu  $24, $0, $11
++    lbu   $2, 0($1)
++    and   $24, $24, $11
++    lbu   $3, 1($1)
++    clz   $24, $24
++    sll   $2, $2, 9
++    sll   $3, $3, 1
++    addu  $2, $2, $3
++    ori   $25, $0, 65535
++    subu  $2, $2, $25
++    addiu $25, $0, 15
++    subu  $24, $25, $24
++    sllv  $2, $2, $24
++    addiu $1, $1, 2
++    b     \resume
++    addu  $11, $11, $2
++    .endm
++
++    .macro scan name, wide
++    .p2align 5
++    .globl \name
++    .ent \name
++\name:
++    addiu $sp, $sp, -8
++    lw    $11, 0($4)
++    lw    $12, 4($4)
++    lw    $1, 12($4)
++    sw    $7, 0($sp)
++    move  $13, $0
++.Lloop\@:
++    .if \wide
++    lbu   $14, 0($8)
++    addiu $8, $8, 1
++    addu  $14, $14, $6
++    .else
++    addu  $14, $6, $13
++    .endif
++    decision .Lsigfill\@, .Lsigdone\@
++    .if \wide
++    beqz  $15, .Lnext\@
++    addu  $24, $10, $13
++    lbu   $14, 0($24)
++    sw    $13, 0($7)
++    addu  $14, $5, $14
++    .else
++    beqz  $15, .Lnext\@
++    addu  $14, $14, $8
++    sw    $13, 0($7)
++    .endif
++    decision .Llastfill\@, .Llastdone\@
++    bnez  $15, .Ldone\@
++    addiu $7, $7, 4
++.Lnext\@:
++    .if \wide
++    sltiu $24, $13, 62
++    bnez  $24, .Lloop\@
++    .else
++    bne   $13, $5, .Lloop\@
++    .endif
++    addiu $13, $13, 1
++    sw    $13, 0($7)
++    addiu $7, $7, 4
++.Ldone\@:
++    lw    $2, 0($sp)
++    sw    $11, 0($4)
++    sw    $12, 4($4)
++    sw    $1, 12($4)
++    subu  $2, $7, $2
++    srl   $2, $2, 2
++    jr    $ra
++    addiu $sp, $sp, 8
++    refill .Lsigfill\@, .Lsigdone\@
++    refill .Llastfill\@, .Llastdone\@
++    .end \name
++    .endm
++
++    scan ff_psp_sig_scan, 0
++    scan ff_psp_sig_scan8, 1
++    .set pop

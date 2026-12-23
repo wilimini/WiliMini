@@ -106,6 +106,10 @@ ExternalProject_Add(psp_ffmpeg
             "-DSOURCE_DIR=${BILI_FFMPEG_SOURCE_DIR}"
             "-DPATCH_FILES=${CMAKE_SOURCE_DIR}/patches/ffmpeg/0007-psp-sc-cabac-and-cache-opt.patch"
             -P "${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${BILI_FFMPEG_SOURCE_DIR}"
+            "-DPATCH_FILES=${CMAKE_SOURCE_DIR}/patches/ffmpeg/0008-psp-cabac-packed-spad-and-scan-asm.patch"
+            -P "${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake"
         CONFIGURE_COMMAND <SOURCE_DIR>/configure
             --prefix=${PSP_FFMPEG_PREFIX}
             --enable-cross-compile --target-os=none --arch=mips --cpu=allegrex
