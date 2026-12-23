@@ -29,11 +29,6 @@ static void avc_zero(void *p, size_t n)
 } while (0)
 
 #define EDRAM_CACHED            0x80000000u
-#define EDRAM_BANK_STRIDE_MODE0 0x080000u /* 512 KB/bank (1 MB total), verified on PSP-3000 */
-#define EDRAM_USABLE_END_MODE0  0x07f800u
-#define EDRAM_BANK_STRIDE_MODE1 0x100000u /* 1 MB/bank (2 MB total), 0x0112 = 1 */
-#define EDRAM_USABLE_END_MODE1  0x0e2000u /* 896 KB usable/bank; leaves 0x1e2000..0x200000 for scratch + ME stack */
-
 static void avc_delay(unsigned n)
 {
     for (volatile unsigned i = 0; i < n; ++i)
@@ -113,74 +108,13 @@ static void configure_dpb_geometry(MeAvcMcState *st, int mb_w, int mb_h)
         st->slot_age[i] = 0;
     }
 
-    const uint32_t bands_even = (uint32_t)((mb_w + 1) >> 1);
-    const uint32_t y_half_raw = bands_even * (uint32_t)(mb_h * 8) * 16u;
-    /* Hardware 0x0404/0x0406 require 0x1000/0x0800 (32KB/16KB) step alignment */
-    const uint32_t y_half     = (y_half_raw + 0x7fffu) & ~0x7fffu;
-    const uint32_t c_half_raw = bands_even * (uint32_t)(mb_h * 4) * 16u;
-    const uint32_t c_half     = (c_half_raw + 0x3fffu) & ~0x3fffu;
-
-    const uint32_t y_slot = y_half * 2u;
-    const uint32_t c_slot = c_half * 2u;
-
-    /* Try mode 0 (512 KB/bank, 1 MB total) first to keep verified 272p/360p
-     * behavior unchanged; fall back to mode 1 (0x0112 = 1, 1 MB/bank, 2 MB
-     * total) for larger resolutions such as 852x480. */
-    const uint32_t usable0 = EDRAM_USABLE_END_MODE0 - 0x002000u; /* 502 KB per bank */
-    const uint32_t usable1 = EDRAM_USABLE_END_MODE1 - 0x002000u; /* 1014 KB per bank */
-
-    uint32_t usable = usable0;
-    st->edram_mode  = 0u;
-    st->bank_stride = EDRAM_BANK_STRIDE_MODE0;
-
-    if ((y_slot + c_slot) * 3u <= usable0) {
-        int slots = (int)(usable0 / (y_slot + c_slot));
-        if (slots > 8) slots = 8;
-        st->max_slots  = slots;
-        st->has_chroma = 1;
-        st->y_base_16b = 0x0400u; /* 0x002000 */
-        st->y_step_16b = y_half >> 3;
-        st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b = c_half >> 3;
-        return;
-    }
-
-    /* Try mode 1 (0x0112 = 1, 1 MB/bank, 2 MB total) for full Luma+Chroma when
-     * >= 3 slots fit (e.g. 640x360: 4 slots * 192 KB = 768 KB <= 896 KB). */
-    if ((y_slot + c_slot) * 3u <= usable1) {
-        int slots = (int)(usable1 / (y_slot + c_slot));
-        if (slots > 8) slots = 8;
-        st->edram_mode  = 1u;
-        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
-        st->max_slots   = slots;
-        st->has_chroma  = 1;
-        st->y_base_16b  = 0x0400u;
-        st->y_step_16b  = y_half >> 3;
-        st->c_base_16b  = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b  = c_half >> 3;
-        return;
-    }
-
-    /* Luma-only fallback: use mode 0 if >= 2 Luma + 1 C fit, else mode 1 (480p) */
-    if (y_slot * 2u + c_slot > usable0) {
-        st->edram_mode  = 1u;
-        st->bank_stride = EDRAM_BANK_STRIDE_MODE1;
-        usable          = usable1;
-    }
-
-    uint32_t y_usable = (usable > c_slot) ? (usable - c_slot) : usable;
-    int slots = (int)(y_usable / y_slot);
-    if (slots > 8) slots = 8;
-    if (slots >= 2 && (uint32_t)slots * y_slot + c_slot <= usable) {
-        st->max_slots  = slots;
-        st->has_chroma = 0;
-        st->y_base_16b = 0x0400u;
-        st->y_step_16b = y_half >> 3;
-        st->c_base_16b = st->y_base_16b + (uint32_t)slots * st->y_step_16b * 2u;
-        st->c_step_16b = c_half >> 3;
-    } else {
-        st->max_slots = 0;
-    }
+    const MeAvcDpbLayout layout = me_avc_dpb_layout(mb_w, mb_h);
+    st->max_slots  = (int)layout.slots;
+    st->has_chroma = layout.full_chroma;
+    st->y_base_16b = AVC_DPB_START >> 3;
+    st->y_step_16b = layout.y_half >> 3;
+    st->c_base_16b = st->y_base_16b + layout.slots * st->y_step_16b * 2u;
+    st->c_step_16b = layout.c_half >> 3;
 }
 
 static inline uint32_t slot_y_even_16b(const MeAvcMcState *st, int slot)
@@ -203,8 +137,8 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
     const uint32_t ye = slot_y_even_16b(st, slot);
     const uint32_t yo = ye + st->y_step_16b;
     const uint32_t y_buf[4] = {
-        ye * 8u, ye * 8u + st->bank_stride,
-        yo * 8u, yo * 8u + st->bank_stride
+        ye * 8u, ye * 8u + AVC_BANK_STRIDE,
+        yo * 8u, yo * 8u + AVC_BANK_STRIDE
     };
     const uint8_t *sy = (const uint8_t *)((uintptr_t)src_y | 0x80000000u);
     uint32_t *ed32 = (uint32_t *)EDRAM_CACHED;
@@ -228,8 +162,8 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
         const uint32_t ce = slot_c_even_16b(st, slot);
         const uint32_t co = ce + st->c_step_16b;
         const uint32_t c_buf[4] = {
-            ce * 8u, ce * 8u + st->bank_stride,
-            co * 8u, co * 8u + st->bank_stride
+            ce * 8u, ce * 8u + AVC_BANK_STRIDE,
+            co * 8u, co * 8u + AVC_BANK_STRIDE
         };
         const uint8_t *scb = (const uint8_t *)((uintptr_t)src_cb | 0x80000000u);
         const uint8_t *scr = (const uint8_t *)((uintptr_t)src_cr | 0x80000000u);
@@ -261,7 +195,7 @@ void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
                            int linesize, int uvlinesize)
 {
     const int out_slot = st->last_out_slot;
-    const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
+    const uint32_t bank_off = (mb_x & 1) ? AVC_BANK_STRIDE : 0u;
     const uint32_t band_idx = (uint32_t)(mb_x >> 1);
     const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
     const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
@@ -791,13 +725,14 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
 
     /* Configure Bank 0x04xx for this frame (0x0402 = 1 disables deblocking) */
     AVC_WR(0x0000, 1); avc_delay(100); AVC_WR(0x0000, 0); avc_delay(150);
+    AVC_WR(0x0112, 1); /* Mode 1 on both register models */
     if (st->legacy_dpb) {
         /* PSP-1000 (meimg 0x8833a4e8): each reference picture k gets four
          * explicit addresses, in the order the output picture uses
          * (0x0417..0x041a = Y even, Y odd, C even, C odd rows):
          *   0x0403 + 2k / 0x0404 + 2k = luma even / odd rows,
          *   0x040b + 2k / 0x040c + 2k = chroma even / odd rows.
-         * 0x0112 = 0 keeps bank 1 at +0x80000 (EDRAM_BANK_STRIDE). Both are
+         * Bank spacing follows 0x0112. These are
          * static-analysis results that need a PSP-1000 probe. */
         uint32_t ye[4], yo[4], ce[4], co[4];
         for (int k = 0; k < 4; ++k) {
@@ -807,7 +742,6 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
             ce[k] = st->has_chroma ? slot_c_even_16b(st, e) : st->c_base_16b;
             co[k] = ce[k] + st->c_step_16b;
         }
-        AVC_WR(0x0112, st->edram_mode);
         AVC_WR(0x0403, ye[0]); AVC_WR(0x0404, yo[0]);
         AVC_WR(0x0405, ye[1]); AVC_WR(0x0406, yo[1]);
         AVC_WR(0x0407, ye[2]); AVC_WR(0x0408, yo[2]);
@@ -817,7 +751,6 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s)
         AVC_WR(0x040f, ce[2]); AVC_WR(0x0410, co[2]);
         AVC_WR(0x0411, ce[3]); AVC_WR(0x0412, co[3]);
     } else {
-        AVC_WR(0x0112, st->edram_mode);
         AVC_WR(0x0403, st->y_base_16b); AVC_WR(0x0404, st->y_step_16b);
         AVC_WR(0x0405, st->c_base_16b); AVC_WR(0x0406, st->c_step_16b);
     }

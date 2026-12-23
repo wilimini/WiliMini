@@ -363,19 +363,21 @@ the `0x0002` completion poll (identical sites, section 3). The changes:
 `decoder/src/me_avc_mc.c` implements steps 1-5 behind `MeAvcMcState.legacy_dpb`.
 The SC sets `MefpRing.avc_legacy_dpb` from `kuKernelGetModel() == 0`, which matches
 Sony's Tachyon `<= 0x004FFFFF` test, and logs `avc_mc register model=psp1000|slim`.
-The PSP-2000-and-later path writes the same registers and values as before. On the
-PSP-1000 path:
 
-- the EDRAM slot layout is unchanged; per frame, up to 4 distinct reference pictures
-  are bound to hardware slots 0..3 and programmed into `0x0403..0x0412`;
-- MBs that need a fifth picture stay on the software path;
-- `0x0440` is nibble-packed and `0x0450` is never written;
-- `0x0112 = 0` is written after each AVC reset;
-- `0x0550`/`0x0551` are skipped (they exist only in `me_t2img`).
+Custom Core now writes `0x0112 = 1` after each AVC reset on both models.
+Each 1 MiB bank uses offsets `[0x2000, 0xf0000)` for pictures. The last
+64 KiB hold scratch in bank 0 and are reserved for the ME stack in bank 1.
+Rounding each parity plane to 512 bytes per bank gives five full slots at
+640×360 and three at 852×480. One slot holds output. MBs needing references
+beyond the available slots fall back to software.
 
-None of this has been built or run here: the PSP toolchain is not installed in this
-environment. Only a host syntax check of `me_avc_mc.c` was done. What static analysis
-settled **[static]**:
+The PSP-1000 binds at most four distinct references to `0x0403..0x0412`,
+packs `0x0440` as nibbles and skips `0x0450` and `0x0550/0x0551`.
+Compare decoded Y, Cb and Cr against software on each model with P and
+B pictures. Host geometry checks cannot establish bit-exact output or
+PSP-1000 memory headroom. **[needs HW]**
+
+What static analysis settled **[static]**:
 
 - **Reference code format**: 4-bit `(slot << 1) | parity` fields (section 4.3). Only
   the quadrant order of `0x0440` stays inferred.

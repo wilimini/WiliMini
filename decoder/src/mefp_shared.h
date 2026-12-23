@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "h264dec.h"
+#include "me_avc_dpb.h"
 
 #define MEFP_RING_DEPTH     8
 #define MEFP_FRAME_SLOTS    4
@@ -147,14 +148,15 @@ typedef struct __attribute__((aligned(64))) {
 _Static_assert(offsetof(MefpRing, completed) == 64, "ring controls must be on separate cache lines");
 _Static_assert(offsetof(MefpRing, cmds) == 128, "ring cmds must be 64-byte aligned");
 
-/* ME scratch buffers. Custom Core places them in ME-local eDRAM at
- * 0x801E2000..0x801F2000, above mode 1 Bank 1 DPB (0x80102000..0x801E2000)
- * and below the ME stack at the top of eDRAM (0x801F2000..0x80200000).
- * MIST keeps the firmware's eDRAM layout, so SC allocates them in main RAM. */
+/* Custom Core scratch occupies the last 64 KiB of Mode 1 bank 0.
+ * Mode 1 bank 1 ends with the ME stack.
+ * MIST keeps the firmware layout and allocates scratch in main RAM. */
 #define MEFP_EMU_BUF_BYTES    (MEFP_MAX_STRIDE * 28)
 #define MEFP_BIPRED_BUF_BYTES (MEFP_MAX_STRIDE * 32)
-#define MEFP_EDRAM_EMU_BUF    0x801E2000u
-#define MEFP_EDRAM_BIPRED_BUF 0x801EA000u
+#define MEFP_EDRAM_EMU_BUF    (0x80000000u + AVC_DPB_END)
+#define MEFP_EDRAM_BIPRED_BUF (MEFP_EDRAM_EMU_BUF + 0x8000u)
+_Static_assert(MEFP_EMU_BUF_BYTES <= 0x8000u && MEFP_BIPRED_BUF_BYTES <= 0x8000u,
+               "ME scratch buffers must fit their 32 KiB regions");
 
 typedef struct __attribute__((aligned(64))) {
     H264QpelContext   qpel;
