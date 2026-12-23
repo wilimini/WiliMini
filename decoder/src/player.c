@@ -811,21 +811,22 @@ decode_again:
             ++audio.adaptive_packets;
         }
         /* A different stream can contain reference B pictures. Discarding all
-         * B pictures to catch up corrupts their descendants. Fall back to
-         * keyframe catch-up only if severely behind (>1200 ms wall time), so
-         * transient bitrate spikes can recover smoothly without skipping. */
+         * B pictures to catch up corrupts their descendants. Engage
+         * AVDISCARD_NONREF early (>80 ms behind) and only fall back to
+         * keyframe catch-up if severely behind (>2500 ms wall time), so
+         * transient bitrate spikes can recover smoothly without jumping. */
         if (client_playback && packet->pts != AV_NOPTS_VALUE && output_count) {
             int64_t packet_us = av_rescale_q(packet->pts, codec->pkt_timebase, AV_TIME_BASE_Q);
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
             if (!playback_skip_nonref) {
-                if (behind_wall_us > 150000)
+                if (behind_wall_us > 80000)
                     codec->skip_frame = AVDISCARD_NONREF;
-                else if (behind_wall_us < 40000)
+                else if (behind_wall_us < 30000)
                     codec->skip_frame = AVDISCARD_DEFAULT;
             }
-            if (!catchup_to_key && behind_wall_us > 1200000) {
+            if (!catchup_to_key && behind_wall_us > 2500000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
             }
