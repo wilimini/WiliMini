@@ -1,0 +1,1538 @@
+# Complete naming & typing overlay for me_t2img.img (100% of functions + core structs/globals)
+0x003ce7ec	data:AvcEdramPoolEntry g_avc_pool_table	Static EDRAM pool descriptor table (luma=2, chroma=3, mbinfo=4)
+0x003cfba0	data:AvcSliceHeader g_slice	Current slice header.
+0x003cfdf0	data:AvcSps g_sps	Active SPS (single instance).
+0x003d022c	data:AvcPps g_pps	Active PPS (single instance).
+0x003d023c	data:uint g_avc_error	Last AVC error code; 0 = OK. Set by avc_set_error.
+0x003d0460	data:uint g_avc_ctx	The one registered decoder context.
+0x003d0470	data:AvcMbLoopState g_avc_mb_state	Per-slice/per-MB loop state (positions, dimensions, neighbour/ref pointers, MBAFF/field flags)
+0x003d2f48	data:AvcPoolManager g_avc_pool_mgr	Global EDRAM pool manager pointer
+0x883002e4	void me_cmd_suspend(void *save_buf, unsigned int save_size)	cmd 0x18f: saves clock regs to 0xbfc00704..070c, copies ME EDRAM to save_buf, signals -2 to SC, halts.
+0x88300374	me_main_loop	ME kernel main loop: waits for SC commands via shared area 0xbfc00600..0xbfc007ff and dispatches.
+0x883004d0	int me_cmd_vme_enable(unsigned int flags)	cmd 0x185: installs or clears VME command entries (0x0e0..0x0e6) in me_cmd_table.
+0x88300558	void * me_cmd_get_cmd_table(void)	cmd 0x18e: returns uncached pointer 0xa03ce870 to me_cmd_table.
+0x88300570	me_cmd_set_clock	Reads 0xbc200004 into 0xbfc0070c, picks clock profile (0x31b / 0x1031b) from requested ratio.
+0x88300618	me_cmd_peq_process	cmd 0x122: cache-managed PEQ + optional pre-filter audio process
+0x88300708	int me_cmd_avc_decode(void *avc_ctx, unsigned int au_addr, unsigned int au_size, void *info, void *frames, void *out, unsigned int flags, void *extra)	ME command handler: AVC decode one access unit. Resets AVC core (0x0000), runs avc_decode_frame, writes back info/frame structs (dcache writeback), resets core again.
+0x88300920	void me_cmd_set_clock_profile(unsigned int profile)	cmd 0x07: stores profile in 0xbfc00714 and reprograms the ME clock.
+0x88300948	int me_cmd_avc_core_reset(void)	cmd 0x08: pulses AVC core reset (0x0000 = 1 then 0) with clock toggle.
+0x8830099c	int me_cmd_avc_open_stream(void *ctx, AvcDpbSizeOut *size_out, unsigned int width, unsigned int height, unsigned int max_refs, char big_edram)	cmd 0x05: allocates the per-MB info buffer (avc_mbinfo_size) with cmd 0x180, binds it (avc_set_mbinfo_buf), then sizes the DPB in EDRAM (avc_set_dpb_size, mode 3 if big_edram).
+0x88300aa4	int me_cmd_avc_delete(void *ctx)	cmd 0x04: avc_delete, then frees the MB-info buffer allocated by cmd 0x05 (via cmd 0x181 free).
+0x88300af0	int me_cmd_csc(void *params)	cmd 0x10: colour-space conversion job; invalidates the source/destination plane ranges, runs the converter, writes back the 0x38-byte parameter block.
+0x88300c08	int csc_calc_plane_sizes(unsigned int width, unsigned int height, int *out_even, int *out_odd)	Computes Y/C plane byte sizes for AVC CSC cache invalidation.
+0x88300c64	csc_convert_block_a	AVC YCbCr->RGBA conversion inner kernel A
+0x88300dbc	csc_convert_block_b	AVC YCbCr->RGBA conversion inner kernel B
+0x88301054	int csc_run_ycbcr_to_rgba(void *params)	
+0x883011d4	me_cmd_atrac3_decode	cmd 0x070: ATRAC3 decode (1024 stereo samples / 4 KB frame, mono->stereo dup)
+0x883012cc	me_cmd_atrac3plus_decode	cmd 0x060: ATRAC3plus decode (2048 stereo samples / 8 KB frame)
+0x88301450	me_cmd_mp3_decode_wrapper	cmd 0x08c: cache-managed MP3 decode entry
+0x88301598	me_cmd_audioprocess_open	cmd 0x124: audio effect/resampler open (0x883760xx)
+0x88301678	me_cmd_audioprocess_run	cmd 0x125: audio effect/resampler process
+0x88301894	me_cmd_audioprocess_close	cmd 0x126: audio effect/resampler close
+0x883018c4	void me_cmd_vme_clk_enable(void)	cmd 0x183: sets bit 3 in 0xbc100050.
+0x883018e0	void me_cmd_vme_clk_disable(void)	cmd 0x184: clears bit 3 in 0xbc100050.
+0x883018fc	void me_bus_clk_enable(void)	
+0x88301918	void me_bus_clk_disable(void)	
+0x88301934	me_clk_enable_bit6	Sets bit 6 in 0xbc100050
+0x88301950	me_clk_disable_bit6	Clears bit 6 in 0xbc100050
+0x8830196c	void me_avc_clk_enable(void)	
+0x88301988	void me_avc_clk_disable(void)	
+0x883019a4	me_clk_reg50_set_bits	Atomically sets bits in 0xbc100050 with interrupts disabled
+0x883019f4	me_clk_reg50_clear_bits	Atomically clears bits in 0xbc100050 with interrupts disabled
+0x88301a38	void me_avc_bus_enable(void)	
+0x88301a58	void me_avc_bus_disable(void)	
+0x88301a78	me_vme_bus_enable	Sets bit 0 in 0xbc100054
+0x88301a98	me_vme_bus_disable	Clears bit 0 in 0xbc100054
+0x88301ab8	me_clk_reg54_update	Atomically updates bits in 0xbc100054 with interrupts disabled
+0x88301b14	void me_apply_clock_profile(unsigned int profile)	
+0x88301b7c	int me_cmd_set_me_freq(unsigned int num, unsigned int den)	cmd 0x186: writes ME clock divider (num<<16 | den) to 0xbc200000.
+0x88301bc4	me_set_bus_freq	Writes ME bus clock ratio to 0xbc200004
+0x88301c0c	me_cmd_jpeg_init	cmd 0x142
+0x88301d60	me_cmd_jpeg_decode_mjpeg	cmd 0x140: sceJpeg decode (SOI 0xFFD8, 4:2:0/4:2:2/4:4:4, 0x8065xxxx errors)
+0x883022b0	me_cmd_jpeg_get_ver_b	cmd 0x145
+0x883022b8	me_cmd_jpeg_decode_ycbcr	cmd 0x143
+0x88302594	me_cmd_jpeg_get_ver_a	cmd 0x141
+0x8830259c	me_cmd_jpeg_encode	cmd 0x144
+0x88302fbc	me_cmd_jpeg_finish	cmd 0x146
+0x88302fcc	me_cmd_jpeg_reset	cmd 0x147
+0x88303000	jpeg_vme_load_ucode_tpl	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x8830315c	jpeg_vme_patch_ucode	Rewritten & verified in 02_jpeg/jpeg_vme.c
+0x883035fc	jpeg_vme_build_dma_desc	Rewritten & verified in 02_jpeg/jpeg_vme.c
+0x883038fc	jpeg_vme_kick_idct	Rewritten & verified in 02_jpeg/jpeg_vme.c
+0x88303dc8	jpeg_vme_init_tables	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88303e54	jpeg_vme_upload_coeffs	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88303eb0	jpeg_vme_readback_ycbcr	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88304168	jpeg_vme_readback_raw	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x883041bc	jpeg_cache_041bc	
+0x883050b8	jpeg_handle_rst_marker	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x8830519c	jpeg_dispatch_scan	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88305208	jpeg_parse_sos	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88305428	jpeg_parse_markers	Rewritten & verified in 02_jpeg/jpeg_markers.c
+0x8830618c	jpeg_decode_scan_vme	Rewritten & verified in 02_jpeg/jpeg_scan_vme.c
+0x88306dac	jpeg_vme_pipeline_step	Rewritten & verified in 02_jpeg/jpeg_api.c
+0x88306f1c	me_cmd_aac_close	cmd 0x094
+0x88306f28	me_cmd_aac_get_info_size	cmd 0x092
+0x88306f34	me_cmd_aac_get_ctx_size	cmd 0x091
+0x88306f44	me_cmd_aac_reset	cmd 0x095
+0x88306f68	me_cmd_aac_get_param	cmd 0x096
+0x88306f78	me_cmd_aac_set_param	cmd 0x097
+0x88306fd4	me_cmd_aac_flush	cmd 0x098
+0x88307000	aac_shift_round64_to_u32	Rewritten & verified in 03_aac/aac_core_stream.c
+0x883070b4	aac_finish_frame_err	Rewritten & verified in 03_aac/aac_api.c
+0x8830710c	aac_parse_dse	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307238	aac_parse_ext_payload	Rewritten & verified in 03_aac/aac_core_stream.c
+0x8830740c	aac_parse_fil	Rewritten & verified in 03_aac/aac_core_stream.c
+0x883074bc	me_cmd_aac_open	cmd 0x093: initializes 0x18988-byte AAC context and 16-entry sample-rate table
+0x883076c4	aac_reset_stream_state	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307750	aac_init_window_info	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307794	aac_vme_calc_scale_shift	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307858	aac_vme_measure_peak	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307978	aac_vme_normalize_spectrum	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307b48	aac_vme_dma_pcm_out	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307dd4	aac_bs_byte_align_rewind	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88307e3c	aac_parse_frame_header	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308010	aac_parse_raw_data_block	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308350	me_cmd_aac_decode	cmd 0x090: AAC-LC decode (1024 samples)
+0x88308884	aac_bs_get_bits	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308928	aac_calc_msb_pos	Rewritten & verified in 03_aac/aac_core_stream.c
+0x883089c0	aac_get_sfb_count	Rewritten & verified in 03_aac/aac_api.c
+0x883089e4	aac_get_window_mode	Rewritten & verified in 03_aac/aac_api.c
+0x88308a04	aac_parse_adif_header	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308c44	aac_parse_adts_header	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308e58	aac_parse_pce_channel_list	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88308f00	aac_parse_pce	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309258	aac_apply_pce_config	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309490	aac_assign_channel_slot	Rewritten & verified in 03_aac/aac_core_stream.c
+0x883096c4	aac_select_channel_pos	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309718	aac_map_element_channel	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309800	aac_reset_channel_map	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309888	aac_validate_channel_config	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309990	aac_find_channel_slot	Rewritten & verified in 03_aac/aac_core_stream.c
+0x883099ec	aac_bs_get_bits_hdr	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309a90	aac_bs_get_pos	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309ad8	aac_crc16_update	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309c48	aac_crc16_finish	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309c60	aac_sbr_crc10_calc	Rewritten & verified in 03_aac/aac_core_stream.c
+0x88309d50	aac_parse_sce_cpe	Rewritten & verified in 03_aac/aac_core_stream.c
+0x8830a204	aac_parse_ics_info	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a378	aac_bs_get_bits_ics	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a41c	aac_bs_peek_bits	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a4b4	aac_deinterleave_short_spec	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a61c	aac_build_short_sfb_offsets	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a6d8	aac_parse_window_group_len	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a798	aac_parse_ms_mask	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a8f8	aac_clear_tns_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830a92c	aac_parse_tns_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830ab04	aac_parse_pulse_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830aba8	aac_apply_pulse_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830ac30	aac_parse_ics	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830af74	aac_parse_section_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b120	aac_parse_scalefactors	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b430	aac_dequant_spectrum	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b6ac	aac_vme_upload_spectrum	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b74c	aac_decode_spectral_data	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b978	aac_bs_byte_align	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830b9a8	aac_huff_decode_escape	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830baa8	aac_bs_get_bits_sfb	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830bb4c	aac_init_huff_codebook	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830bbac	aac_huff_decode_sf	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830bc8c	aac_unpack_huff_tuple	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c1b0	aac_bs_skip_bits	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c1c0	aac_huff_decode_section	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c460	aac_bs_peek16_huff	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c4e8	aac_bs_get_bits_huff	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c58c	aac_bs_peek19_sf	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c658	aac_init_huff_tables	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c870	aac_init_sfb_info	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830c9f8	aac_vme_intensity_stereo	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830ccbc	aac_vme_ms_stereo	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830cec8	aac_resolve_ms_is_pns_mask	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830cfa4	aac_vme_tns_filter	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830d42c	aac_vme_pns_gen_band	Rewritten & verified in 03_aac/aac_huff_ics.c
+0x8830d580	aac_vme_pns_lcg_run	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830d79c	aac_vme_pns_energy_norm	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830d85c	aac_vme_pns_sync	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830d880	aac_vme_pns_process	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830dc2c	aac_vme_load_imdct_tables	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830dcc0	aac_vme_window_long	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830def4	aac_vme_window_short	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e058	aac_vme_imdct_channel	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e2a8	aac_vme_overlap_add_long	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e4c0	aac_vme_save_overlap_long	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e514	aac_vme_accum_short	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e5a4	aac_vme_overlap_add_short	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e72c	aac_vme_imdct_long_pre	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830e908	aac_vme_imdct_long_post	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830eb84	aac_vme_imdct_long_fft	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830ec24	aac_vme_imdct_short_pre	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830ee60	aac_vme_imdct_short_post	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f15c	aac_vme_imdct_short_fft	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f1fc	aac_sbr_sr_to_idx	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f2e4	aac_sbr_init_context	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f44c	aac_sbr_load_qmf_tables_0	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f484	aac_sbr_load_qmf_tables_1	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f4b4	aac_sbr_load_qmf_synth_tables	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f51c	aac_sbr_load_qmf_aux_table	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f54c	aac_sbr_load_imdct_tables	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830f5d0	aac_sbr_vme_merge_qmf	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830faa0	aac_sbr_vme_save_low_delay	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830fca8	aac_sbr_vme_save_high_delay	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830ff70	aac_sbr_vme_copy_qmf_head	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8830ffb4	aac_sbr_vme_restore_qmf_head	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8831002c	aac_sbr_vme_clear_highband	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x88310084	aac_sbr_decode_channel	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x8831034c	aac_sbr_update_prev_state	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x88310498	aac_sbr_select_frame_len	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x883105f0	aac_sbr_calc_msb_pos	Rewritten & verified in 03_aac/aac_imdct_sbr_vme.c
+0x88310688	aac_sbr_hf_adjust	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x8831075c	aac_sbr_map_env_noise	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88310c94	aac_sbr_map_harmonics	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88311050	aac_sbr_vme_norm_hf_qmf	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883112b4	aac_sbr_vme_est_env_interp	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x8831165c	aac_sbr_vme_est_env_band	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88311ac8	aac_sbr_est_curr_env	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88311bfc	aac_sbr_clamp_noise_exp	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88311ce4	aac_sbr_norm_noise_levels	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88311edc	aac_sbr_norm_sin_levels	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883120d4	aac_sbr_calc_noise_sin	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88312434	aac_sbr_flt_to_exp	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88312520	aac_sbr_flt_to_fixed	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88312620	aac_sbr_fixed_to_flt	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883126dc	aac_sbr_calc_gains_flt	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883133fc	aac_sbr_reset_smooth_ptrs	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88313420	aac_sbr_vme_load_smooth_hist	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88313748	aac_sbr_vme_assemble_hf	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314218	aac_sbr_vme_save_smooth_hist	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314518	aac_sbr_vme_norm_assembled	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x8831478c	aac_sbr_apply_env_adjust	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314a44	aac_sbr_calc_msb_env	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314adc	aac_sbr_vme_load_hf_delay	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314bb8	aac_sbr_hf_generation	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314c80	aac_sbr_calc_chirp_factors	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88314f60	aac_sbr_build_patch_map	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883152e0	aac_sbr_vme_norm_lowband	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88315530	aac_sbr_min_lowband_exp	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88315554	aac_sbr_vme_clear_cov	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x8831557c	aac_sbr_vme_calc_cov	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88315b74	aac_sbr_vme_norm_cov	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88315c7c	aac_sbr_calc_lpc_alpha1	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88315f0c	aac_sbr_calc_lpc_alpha0	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x883160c4	aac_sbr_vme_norm_lpc	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x8831636c	aac_sbr_vme_apply_lpc_band	Rewritten & verified in 03_aac/aac_sbr_hf_env.c
+0x88316898	aac_sbr_vme_copy_patch_band	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883169bc	aac_sbr_vme_norm_hf_gen	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88316be4	aac_sbr_hf_gen_patches	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88317118	aac_sbr_calc_msb_hf	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883171b0	aac_sbr_parse_extension	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883174ec	aac_sbr_parse_header	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x8831764c	aac_sbr_parse_data	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883176e4	aac_sbr_check_header_change	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883177a4	aac_sbr_parse_sce	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883179c0	aac_sbr_parse_cpe	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88317f1c	aac_sbr_parse_grid	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318380	aac_sbr_parse_dtdf	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318424	aac_sbr_parse_invf	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883184c8	aac_sbr_parse_env_data	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x8831872c	aac_sbr_parse_noise_data	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883188f0	aac_sbr_huff_decode	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883189e8	aac_sbr_parse_sinusoids	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318a8c	aac_sbr_bs_get_bits	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318b30	aac_sbr_vme_qmf_synth_load	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318bd4	aac_sbr_vme_qmf_synth_pre	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318dc4	aac_sbr_vme_qmf_synth_norm0	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318f50	aac_sbr_vme_qmf_synth_fft	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88318fec	aac_sbr_vme_qmf_synth_norm1	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319214	aac_sbr_vme_qmf_synth_post	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883192b4	aac_sbr_vme_qmf_synth_align	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883194fc	aac_sbr_vme_qmf_synth_push	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319540	aac_sbr_vme_qmf_synth_window	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319674	aac_sbr_vme_qmf_synth_accum	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319800	aac_sbr_vme_qmf_synth_save	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319894	aac_sbr_qmf_synthesis	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x883199b8	aac_sbr_calc_msb_qmf	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319a50	aac_sbr_fixed_recip	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319c44	aac_sbr_fixed_ln	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319d7c	aac_sbr_bs_bit_pos	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319d94	aac_sbr_vme_qmf_ana_load	Rewritten & verified in 03_aac/aac_sbr_bs_qmf.c
+0x88319e2c	aac_sbr_vme_qmf_ana_win	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x88319ee0	aac_sbr_vme_qmf_ana_pre	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x88319f88	aac_sbr_vme_qmf_ana_norm0	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a0b4	aac_sbr_vme_qmf_ana_fft	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a158	aac_sbr_vme_qmf_ana_norm1	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a364	aac_sbr_vme_qmf_ana_post	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a464	aac_sbr_vme_qmf_ana_zero_hi	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a4dc	aac_sbr_vme_qmf_ana_align	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a6f0	aac_sbr_vme_qmf_ana_load_prev	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a768	aac_sbr_vme_qmf_ana_save	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a810	aac_sbr_qmf_analysis	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831a9e0	aac_sbr_calc_msb_ana	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831aa78	aac_sbr_delta_decode_env_noise	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831b00c	aac_sbr_dequant_env_noise	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831b340	aac_sbr_dequant_coupled	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831ba08	aac_sbr_build_master_freq_table	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831c3b0	aac_sbr_build_derived_freq_tables	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831c508	aac_sbr_build_noise_freq_table	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831c6e4	aac_sbr_build_limiter_freq_table	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831cb0c	aac_sbr_build_time_grid	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831ce94	aac_sbr_calc_middle_border	Rewritten & verified in 03_aac/aac_sbr_qmf_tables.c
+0x8831cf14	me_cmd_jpeg_csc_init	cmd 0x152: sceJpegCsc setup (4:2:0 / 4:2:2 / 4:4:4)
+0x8831cff0	jpeg_csc_row_step	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x8831d050	me_cmd_jpeg_csc_a	cmd 0x150: sceJpegCsc YCbCr->RGBA
+0x8831d0bc	me_cmd_jpeg_csc_b	cmd 0x151: sceJpegCsc YCbCr->RGBA variant
+0x8831d128	jpeg_csc_vme_ycbcr_to_rgba_444	Rewritten & verified in 04_jpeg_csc/jpeg_csc_vme.c
+0x8831d334	jpeg_csc_vme_ycbcr_to_rgba_sub	Rewritten & verified in 04_jpeg_csc/jpeg_csc_vme.c
+0x8831d5e4	jpeg_csc_vme_chroma_upsample	Rewritten & verified in 04_jpeg_csc/jpeg_csc_vme.c
+0x8831db08	me_acosf	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831de30	me_cosf	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831def8	me_fabsf	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x8831df0c	me_kernel_cosf	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831e02c	me_kernel_sinf	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831e0f4	me_log10f	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831e1e0	me_logf	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831e44c	me_memset_fast	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831e558	me_powf	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x8831ec74	me_qsort_swap	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831ecdc	me_qsort_med3	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831ed98	me_qsort	Rewritten & verified in 04_jpeg_csc/me_libm_basic.c
+0x8831f1b4	me_rem_pio2f	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x8831f53c	me_scalbnf	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x8831f64c	me_sqrtf	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x8831f79c	me_fixed_pow_q	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x8831fcd8	me_fixed_sqrt_q	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x88320074	me_copysignf	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x88320094	me_floorf	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x88320168	me_kernel_rem_pio2f	Rewritten & verified in 04_jpeg_csc/me_libm_adv.c
+0x883209b4	vme_wait_dma	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x883209d0	vme_wait_dsp	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x883209ec	vme_wait_irq12	Rewritten & verified in 04_jpeg_csc/jpeg_csc_core.c
+0x88320a08	vme_set_clock_cfg	Writes 0x440ff004 (VME clock/timing config)
+0x88320a14	vme_set_ctrl_1c	Writes 0x440ff01c
+0x88320a20	vme_clear_ctrl_1c	Clears 0x440ff01c
+0x88320a2c	vme_dma_load_a	VME DMA transfer A via 0x440ff010..18
+0x88320a5c	vme_dma_load_b	VME DMA transfer B via 0x440ff010..18
+0x88320a8c	vme_dma_2d_a	VME 2D strided DMA A
+0x88320ae4	vme_dma_2d_b	VME 2D strided DMA B
+0x88320b3c	vme_dma_2d_c	VME 2D strided DMA C
+0x88320b94	vme_dma_2d_d	VME 2D strided DMA D
+0x88320bec	vme_dma_raw_a	VME raw DMA kick A
+0x88320c10	vme_dma_raw_b	VME raw DMA kick B via 0x440ff02c
+0x88320c34	vme_cmd_21	VME command 0x21
+0x88320c54	vme_dma_load_c	VME DMA transfer C
+0x88320c84	vme_load_microcode	Loads VME microcode/program from uncached address (cmd 5)
+0x88320ca8	vme_cmd_02	VME command 2
+0x88320cb8	vme_cmd_08	VME command 8
+0x88320cc8	vme_cmd_03_start	VME command 3 (start execution)
+0x88320cd8	vme_cmd_18_sync	VME command 0x18 (sync/finish)
+0x88320ce8	vme_hw_init	Initializes VME hardware registers 0x440ff000..0x440ff034
+0x88320e60	vme_dma_words_a	VME 32-bit word DMA A
+0x88320e94	vme_dma_words_b	VME 32-bit word DMA B
+0x88320ec8	vme_dma_words_2d	VME 2D word DMA
+0x88320f24	vme_dma_stride_a	VME strided DMA A
+0x88320f64	void vme_kick_mode_64(unsigned int addr, unsigned int count)	VME kick cmd 0x64 with ((count-1)<<8)|0x64 (verified via asm)
+0x88320f8c	vme_dma_stride_b	VME strided DMA B
+0x88320fd0	vme_dma_stride_c	VME strided DMA C
+0x88321024	vme_dma_stride_d	VME strided DMA D
+0x88321064	vme_kick_mode_a	VME kick variant A
+0x8832108c	vme_kick_mode_b	VME kick variant B
+0x883210b4	vme_dma_stride_e	VME strided DMA E
+0x88321118	vme_status_bit9	Reads 0x440ff000 & 0x200
+0x88321128	vme_status_bit11	Reads 0x440ff000 & 0x800
+0x88321138	vme_dma_load_d	VME DMA transfer D
+0x88321168	vme_wait_interrupt	Waits for VME completion/interrupt
+0x8832121c	me_memcpy_unaligned	Byte/word memcpy wrapper calling me_memcpy when 4-byte aligned
+0x88321278	void * me_memset_fast(void *dst, int c, unsigned int n)	
+0x883212cc	void * me_memcpy(void *dst, void *src, unsigned int n)	
+0x88321338	void * me_memset(void *dst, int c, unsigned int n)	
+0x88321374	int me_strncmp_buggy(char *s1, char *s2, unsigned int n)	Buggy strncmp: compares *s1 and *s2 n times without advancing pointers (verified via asm)
+0x883213ac	me_udivdi3	64-bit unsigned integer division helper
+0x883215a4	me_cpp_new	C++ operator new -> me_cmd_malloc
+0x883215c0	me_cpp_new_array	C++ operator new[] -> me_cmd_malloc
+0x883215dc	me_cpp_delete	C++ operator delete -> me_cmd_free
+0x883215f8	me_cpp_delete_array	C++ operator delete[] -> me_cmd_free
+0x88321614	void * me_cmd_malloc(unsigned int size)	cmd 0x180: allocates from ME EDRAM heap rooted at 0x00180000.
+0x883216f8	void me_cmd_free(void *ptr)	cmd 0x181: frees ME EDRAM heap block and coalesces neighbors.
+0x88321804	int me_cmd_heap_check(void)	cmd 0x188: validates ME EDRAM heap linked list at 0x00180000 (traps on corruption).
+0x88321884	me_heap_init	Initializes ME EDRAM heap at 0x00180000
+0x883218a8	void * me_cmd_calloc(unsigned int count, unsigned int size)	cmd 0x182: allocates and zeroes ME EDRAM heap block.
+0x88321910	me_irq_register	Registers an ME interrupt handler
+0x883219b4	me_irq_table_init	Initializes ME interrupt handler table at 0x003d0344
+0x88321a30	me_irq_dispatch	Dispatches active ME interrupts
+0x88321ad8	void me_intr_restore(unsigned int state)	
+0x88321ae4	unsigned int me_intr_disable(void)	
+0x88321af4	me_irq_enable	Enables ME interrupt bit in 0x003d35a8 / 0xbc300008
+0x88321b34	me_irq_controller_init	Configures CP0 Status IM and 0xbc300008
+0x88321b7c	me_irq_install_defaults	Installs default IRQ 2 and IRQ 3 handlers
+0x88321bbc	me_signal_sc_irq	Writes 1 to 0xbc100044 to signal SC that ME command completed
+0x88321bd8	int me_hw_mutex_trylock(void)	Tries to claim SC/ME hardware semaphore 0xbc100048 using CP0 $22 CpuId+1; returns 0 or -1
+0x88321c04	int me_hw_mutex_unlock(void)	Releases SC/ME hardware semaphore 0xbc100048 (sync; *0xbc100048=0; sync)
+0x88321c20	unsigned int me_atomic_read32(unsigned int *ptr)	Reads *ptr under interrupt-disable + SC/ME hardware mutex 0xbc100048
+0x88321c6c	unsigned int me_atomic_rmw32(unsigned int *ptr, unsigned int and_mask, unsigned int or_mask)	Atomic (*ptr = (*ptr & and_mask) | or_mask) under intr-disable + hw mutex 0xbc100048; returns old value
+0x88321cd4	me_cmd_sas_render	cmd 0x100: sceSasCore software audio synth render
+0x88321d44	me_cmd_sas_render_mix	cmd 0x101: sceSasCore render + Q12 stereo mix & saturate
+0x88321e3c	sas_render_voices	Rewritten & verified in 06_sas_synth/sas_synth.c
+0x883230f4	sas_reverb_set_type	Rewritten & verified in 06_sas_synth/sas_synth.c
+0x88323494	sas_reverb_mix	Rewritten & verified in 06_sas_synth/sas_synth.c
+0x88323ce4	wma_init_wrapper	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883243bc	wma_handle_eos_state	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x8832440c	sas_init_defaults	Rewritten & verified in 06_sas_synth/sas_core.c
+0x88324474	wma_set_params	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x8832449c	wma_init_codec_params	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883247a0	sas_wrap_voice_mix	Rewritten & verified in 06_sas_synth/sas_core.c
+0x883247bc	wma_reset_channel_subframes	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324810	sas_wrap_reverb_proc	Rewritten & verified in 06_sas_synth/sas_core.c
+0x8832482c	wma_reset_pcm_buffers	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883248ac	sas_select_synth_fn	Rewritten & verified in 06_sas_synth/sas_core.c
+0x883248e0	wma_codec_open	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324980	wma_calc_samples_ready	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324a90	wma_shift_pcm_overlap	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324b88	wma_get_pcm_samples	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324e64	wma_set_subframe_len	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324e74	wma_sync_frame_size	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x88324e98	wma_update_subframe_config	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883250fc	wma_check_nonzero_l	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883251e8	wma_check_nonzero_r	Rewritten & verified in 06_sas_synth/wma_core_init.c
+0x883252d4	wma_float_to_pcm16	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88325b5c	wma_memset	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88325cb8	wma_memcpy	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88325f70	wma_state_zero_init	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88325fd0	wma_init_channel_subfrm_ptrs	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x8832614c	wma_validate_header	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x883261d4	wma_decoder_setup	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x8832640c	wma_init_channel_buffers	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88326564	wma_decode_superframe_fsm	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88326970	wma_extract_pcm_frame	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88326b80	wma_extract_pcm_wrap	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88326b9c	wma_reset_runlevel_state	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88326bac	wma_decode_subframe_full	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x883270a8	wma_push_subframe_size	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x883271c4	wma_decode_coeffs_v1_bark	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x8832804c	wma_advance_subframe_buf_ptr	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88328100	wma_select_subframe_decoder	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88328308	wma_bark_weight_scale	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x88328380	wma_init_bark_bands	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x8832897c	wma_overlap_add_window	Rewritten & verified in 06_sas_synth/wma_frame_decode.c
+0x8832934c	wma_subframe_overlap_bounds	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329394	wma_subframe_advance_bounds	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x883293e8	wma_set_window_sin_cos	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x883295c8	wma_set_escape_bits	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832961c	wma_pow10_quant_step	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x883296dc	wma_calc_pcm_output_len	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x883299a4	wma_stereo_ms_decode	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329c80	wma_pow10_fallback	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329d90	wma_bs_init	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329de0	wma_bs_reset	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329df8	wma_bs_peek_bits	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x88329f50	wma_bs_ensure_bits	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832a0a0	wma_bs_underflow_err	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832a0ac	wma_bs_get_bits	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832a234	wma_frame_size_for_srate	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832a278	wma_init_subframe_queue	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832a3a0	wma_decode_subframe_header	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832ae5c	wma_decode_quant_step	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832aeec	wma_decode_channel_coeffs_if_active	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832afe8	wma_decode_run_level	Rewritten & verified in 06_sas_synth/wma_bitstream_hdr.c
+0x8832b414	wma_decode_coeffs_loop	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832b528	wma_select_huff_tables	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832b684	wma_decode_lpc_weights	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832b8fc	wma_decode_noise_sub_bands	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832bdb8	wma_calc_noise_band_rms	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832c100	wma_fft_radix2	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832c6b8	wma_imdct_float	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832cc58	wma_huff_decode_tree	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832cecc	wma_calc_noise_bark_rms	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832d63c	wma_init_noise_sub_params	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832d7b8	wma_init_noise_sub_bands	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832d970	wma_resample_lpc_weights	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832f3cc	wma_lsp_to_lpc_combine	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832f548	wma_poly_convolve_odd	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832fa10	wma_poly_convolve_even	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x8832feb0	wma_lsp_dequant_polys	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x883301d8	wma_lsp_to_lpc	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x88330220	wma_lpc_to_spectrum_weights	Rewritten & verified in 06_sas_synth/wma_dsp_lpc.c
+0x88334468	me_cmd_atrac3_close	cmd 0x074
+0x88334474	me_cmd_atrac3_reset	cmd 0x072
+0x883344f0	me_cmd_atrac3_open	cmd 0x073: validates 44.1 kHz and ATRAC3 frame sizes (48..256 B)
+0x883346a8	atrac3_decode_frame_entry	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x8833478c	me_cmd_atrac3_get_ctx_size	cmd 0x071
+0x8833479c	atrac3_decode_frame	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88334b64	atrac3_map_coding_mode	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88334b9c	atrac3_joint_stereo_decode	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88334f98	atrac3_channel_weighting	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88335160	atrac3_vme_dma_pcm_out	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x883351d8	atrac3_init_context	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88335528	atrac3_init_vlc_tables	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88335688	atrac3_init_vlc_ptrs	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x8833578c	atrac3_clear_qmf_delay	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x8833594c	atrac3_vme_sync_all	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88335970	atrac3_vme_flush_wrap	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x8833598c	atrac3_vme_flush_ctx	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x883359f8	atrac3_vme_load_tables	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88335a1c	atrac3_vme_load_tables	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88335bbc	atrac3_vme_load_tbl_part2	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88335c0c	atrac3_decode_sound_unit	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88336984	atrac3_vlc_decode_coeffs	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88336aec	atrac3_vme_run_imdct	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88336b68	atrac3_vme_set_gain_shifts	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88336bb4	atrac3_vec_scale_s32	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88336bec	atrac3_add_tonal_components	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88336dac	atrac3_decode_channel_unit	Rewritten & verified in 07_atrac3/atrac3_decode.c
+0x88336fa0	atrac3_vme_imdct_and_gain	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x883373b8	atrac3_vme_set_gain_reg_a	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88337448	atrac3_vme_set_unity_gain	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88337458	atrac3_vme_set_gain_reg_b	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x883374e8	atrac3_vme_set_cc_flag	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x883374f8	atrac3_build_gain_envelope	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x8833797c	atrac3_vme_imdct_band	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88337d7c	atrac3_vme_band_peak	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88337e1c	atrac3_vme_set_band_ptr	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88337e40	atrac3_vme_setup_qmf_a	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88337ea4	atrac3_vme_setup_qmf_b	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88337f08	atrac3_vme_setup_qmf_c	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88337f6c	atrac3_vme_setup_qmf_d	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88337fd0	atrac3_vme_dispatch_qmf	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88338048	atrac3_vme_qmf_synthesis	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x88338734	atrac3_round_shr64	Rewritten & verified in 07_atrac3/atrac3_dsp.c
+0x883388b8	atrac3_clamp_signed_bits	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88338cf4	atrac3_bit_length	Rewritten & verified in 07_atrac3/atrac3_core.c
+0x88338d10	atrac3p_valid_srate	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338d28	atrac3p_valid_ch_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338d34	atrac3p_valid_frame_size	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338d40	atrac3p_valid_out_channels	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338d6c	atrac3p_valid_sub_idx	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338d9c	me_cmd_atrac3plus_get_ctx_size	cmd 0x061
+0x88338db0	me_cmd_atrac3plus_get_info_size	cmd 0x062
+0x88338dbc	atrac3p_set_flag84	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88338ddc	atrac3p_set_stream_config	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x88338ec0	me_cmd_atrac3plus_check	cmd 0x063
+0x88338ef0	atrac3p_update_stream_config	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x88338f78	me_cmd_atrac3plus_calc_bitrate	cmd 0x064: validates 44.1/48 kHz and frame size
+0x88339050	atrac3p_get_sub_channels	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x883390d4	me_cmd_atrac3plus_init_1	cmd 0x065
+0x883391a0	me_cmd_atrac3plus_reset	cmd 0x068
+0x883391e8	me_cmd_atrac3plus_init_2	cmd 0x066
+0x883392bc	atrac3p_init_unit_slot	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x88339434	me_cmd_atrac3plus_open	cmd 0x067
+0x883399b8	atrac3p_decode_frame	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x88339cf4	me_cmd_atrac3plus_close	cmd 0x06a
+0x88339d04	atrac3p_get_sub_err	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88339d74	atrac3p_clear_err	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88339d80	atrac3p_clear_sub_err	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88339ddc	me_cmd_atrac3plus_set_param	cmd 0x069
+0x88339f28	atrac3p_parse_pkt_hdr	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x88339f7c	atrac3p_vme_downmix_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x88339fe0	atrac3p_vme_dma_in	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x8833a04c	atrac3p_vme_dma_out	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x8833a0d8	atrac3p_downmix_vme	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833acdc	atrac3p_parse_header_2bytes	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833ad54	atrac3p_read_2bits	Rewritten & verified in 08_atrac3plus/atrac3p_api.c
+0x8833ada0	atrac3p_parse_channel_unit	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833aee8	atrac3p_parse_code_tables	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b0c0	atrac3p_parse_code_table_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b17c	atrac3p_ct_mode0_raw	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b5b4	atrac3p_ct_mode3_ch1	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b708	atrac3p_parse_ct_limit	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b7bc	atrac3p_skip_extension	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833b85c	atrac3p_parse_gain_control	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833ba98	atrac3p_parse_gain_counts	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833bb98	atrac3p_parse_gain_levels	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833bd08	atrac3p_parse_gain_locs	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833befc	atrac3p_gain_cnt_vlc	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833bf88	atrac3p_gain_cnt_diff	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833c038	atrac3p_gain_cnt_offset	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833c218	atrac3p_gain_lvl_raw	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833c2f0	atrac3p_gain_lvl_vlc	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833c3f8	atrac3p_gain_lvl_band_diff	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833c554	atrac3p_gain_lvl_offset	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833cad0	atrac3p_gain_loc_raw_band	Rewritten & verified in 08_atrac3plus/atrac3p_core_gain_parse.c
+0x8833cc18	atrac3p_gain_loc_band_vlc	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833cce8	atrac3p_gain_loc_ch0_diff	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833cda8	atrac3p_gain_loc_band_diff	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833d048	atrac3p_gain_loc_ch1_all	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833d0dc	atrac3p_gain_loc_ch1_band	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833d494	atrac3p_parse_gha_unit	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833d910	atrac3p_parse_gha_channel	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833d994	atrac3p_parse_gha_envelopes	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833da30	atrac3p_parse_gha_counts	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833db58	atrac3p_parse_gha_params	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833dc54	atrac3p_parse_gha_freqs_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833dcf0	atrac3p_parse_gha_amps_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833dd90	atrac3p_parse_gha_amp_sf_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833de30	atrac3p_parse_gha_phases_wrap	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833de4c	atrac3p_parse_gha_env_raw	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833dff8	atrac3p_parse_gha_cnt_raw	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833e2d4	atrac3p_parse_gha_freqs_mode0	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833e408	atrac3p_parse_gha_freqs_asc	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833e628	atrac3p_parse_gha_freqs_desc	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f11c	atrac3p_parse_gha_amp_sf_vlc	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f4ac	atrac3p_parse_gha_phases	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f584	atrac3p_decode_scalefactors	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f6b4	atrac3p_decode_sf_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f73c	atrac3p_sf_mode0_raw	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833f7c8	atrac3p_sf_mode1_ch0	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833fc78	atrac3p_sf_mode3_ch0	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8833ff78	atrac3p_sf_mode2_ch1	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x883400d0	atrac3p_sf_apply_weights	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x8834019c	atrac3p_sf_apply_slope	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x883401e4	atrac3p_parse_cu_header	Rewritten & verified in 08_atrac3plus/atrac3p_gha_sf_parse.c
+0x88340294	atrac3p_parse_noise_info	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88340330	atrac3p_parse_band_flags	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88340414	atrac3p_decode_spectrum	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834071c	atrac3p_parse_window_shapes	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x883407a0	atrac3p_vme_vlc_decode_qu	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x883408c4	atrac3p_vlc_read_sym	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834092c	atrac3p_vlc_read_sym_alt	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x883409a4	atrac3p_decode_wordlens	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88340b18	atrac3p_decode_wl_dispatch	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88340ba0	atrac3p_wl_mode0_raw	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88340c2c	atrac3p_wl_mode1_ch0	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x883412f8	atrac3p_wl_mode2_ch1	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341448	atrac3p_wl_read_tail_hdr	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341514	atrac3p_wl_fill_tail	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834173c	atrac3p_wl_apply_weights	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341808	atrac3p_wl_apply_delta	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834186c	atrac3p_wl_count_active_qus	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341914	atrac3p_get_bits	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834197c	atrac3p_build_qu_mask	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341aa0	atrac3p_vme_reset_and_load_tables	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341ae0	atrac3p_vme_load_tables	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341b88	atrac3p_init_channel_unit	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341cb8	atrac3p_decode_and_synth_unit	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88341ddc	atrac3p_reconstruct_spectrum	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88342490	atrac3p_calc_noise_seeds	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x8834252c	atrac3p_apply_band_noise	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88342888	atrac3p_max_gain_shift	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88342954	atrac3p_vme_band_rshift_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x883429c4	atrac3p_vme_noise_fill_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88342a30	atrac3p_vme_noise_add_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_spectrum_wl.c
+0x88342a78	atrac3p_init_synth_bufs	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88342aa4	atrac3p_synth_channel_unit	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88342cbc	atrac3p_vme_imdct_gain_all_bands	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883430ac	atrac3p_vme_gain_tail_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343168	atrac3p_vme_gain_mul_shift	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883431b4	atrac3p_vme_gain_len_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883431dc	atrac3p_vme_set_subband_dst	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883431f0	atrac3p_vme_noise_phase0	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343250	atrac3p_vme_noise_phase1	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883432c8	atrac3p_vme_noise_phase2	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343340	atrac3p_vme_noise_phase3	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883433b8	atrac3p_vme_noise_band_dst	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883433dc	atrac3p_vme_noise_gen	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343560	atrac3p_vme_pcm_dma_out	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343690	atrac3p_vme_copy_subband_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883436f8	atrac3p_vme_copy_subband	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883437c8	atrac3p_build_gain_curve	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343b08	atrac3p_gha_match_prev_waves	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343ca0	atrac3p_gha_setup_band_flags	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343d38	atrac3p_gha_synth_all_bands	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343e08	atrac3p_gha_vme_osc_prev	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343ef4	atrac3p_gha_vme_osc_cur	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88343fe8	atrac3p_gha_vme_osc_pair	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x8834414c	atrac3p_gha_vme_gen_sines	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x883448b0	atrac3p_gha_vme_add_band	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344a80	atrac3p_vme_gha_set_stride	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344a94	atrac3p_vme_gha_add_cfg_a	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344abc	atrac3p_vme_gha_add_cfg_b	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344ae4	atrac3p_gha_vme_window_edges	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344c68	atrac3p_gha_calc_envelope	Rewritten & verified in 08_atrac3plus/atrac3p_gha_gain.c
+0x88344d48	atrac3p_vme_imdct_subband	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88344f28	atrac3p_vme_set_imdct_src_a	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88344f3c	atrac3p_vme_set_imdct_src_b	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88344f50	atrac3p_vme_set_imdct_win	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88344f64	atrac3p_vme_clz_scale	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883450a0	atrac3p_vme_ipqf_synth	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345304	atrac3p_vme_ipqf_peak_scale	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883453a8	atrac3p_vme_ipqf_set_shift_a	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883453f4	atrac3p_vme_ipqf_set_shift_b	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345440	atrac3p_vme_ipqf_stage1	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883454a0	atrac3p_vme_ipqf_stage2	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345500	atrac3p_vme_ipqf_stage3	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345560	atrac3p_vme_ipqf_poly_even	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883455e0	atrac3p_vme_ipqf_poly_odd	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345650	atrac3p_vme_ipqf_hist_rescale	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883456b8	atrac3p_vme_ipqf_set_hist_src	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883456dc	atrac3p_vme_ipqf_set_hist_dst	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345700	atrac3p_max_s32	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345708	atrac3p_vme_dequant_scale	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88345a44	atrac3p_vme_normalize_qu	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883460c4	atrac3p_vme_qu_scale_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88346130	atrac3p_vme_qu_peak_cfg	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88346198	atrac3p_vme_qu_norm_init	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x883461d4	atrac3p_gh_amp_lookup	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88346234	atrac3p_gh_phase_scale	Rewritten & verified in 08_atrac3plus/atrac3p_vme_synth.c
+0x88346240	me_cmd_mp3_get_ctx_size	cmd 0x080
+0x8834624c	me_cmd_mp3_get_info_size	cmd 0x081
+0x88346258	me_cmd_mp3_parse_header	cmd 0x082: searches 12-bit 0xFFF syncword and parses MPEG Layer III header
+0x88346470	me_cmd_mp3_init	cmd 0x083
+0x883464ec	me_cmd_mp3_reset	cmd 0x084
+0x883465e4	me_cmd_mp3_get_param_a	cmd 0x085
+0x8834660c	me_cmd_mp3_get_param_b	cmd 0x086
+0x88346634	me_cmd_mp3_get_param_c	cmd 0x087
+0x8834665c	me_cmd_mp3_set_param	cmd 0x088
+0x88346758	me_cmd_mp3_get_state	cmd 0x089
+0x88346774	me_cmd_mp3_close	cmd 0x08a
+0x883467a4	me_cmd_mp3_decode_frame	cmd 0x08b
+0x88346988	mp3_decode_frame_api	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88346a60	mp3_setup_frame_params	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346adc	mp3_read_bit1	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346af8	mp3_read_bits	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346b68	mp3_bs_get_bit_count	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346b70	mp3_find_sync	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88346c94	mp3_ring_get_bits	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346c9c	mp3_hbuf_get_bits	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88346d1c	mp3_hbuf_append	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88346e3c	mp3_hbuf_rewind_bits	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88346ebc	mp3_ring_rewind_bytes	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346edc	mp3_ring_skip_bytes	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346f00	mp3_ring_skip_bits	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x88346f3c	mp3_decode_frame_inner	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x8834725c	mp3_vme_subband_synth	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x8834730c	mp3_parse_hdr_bits	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88347478	mp3_parse_side_info	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x8834799c	mp3_calc_main_data_bytes	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88347ab4	mp3_frame_setup	Rewritten & verified in 09_mp3/mp3_header_frame.c
+0x88347dac	mp3_dequantize	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x883480b4	mp3_dequant_short	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x88348278	mp3_dequant_long	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x88348410	mp3_dequant_mixed	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834870c	mp3_parse_mpeg1_scalefactors	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x88348ac0	mp3_parse_mpeg2_sf_raw	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x88348efc	mp3_parse_mpeg2_scalefactors	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834918c	mp3_huff_decode_sw	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x883496b0	mp3_huff_decode_hw	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x883497f4	mp3_huffman_decode	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834a068	mp3_vme_hybrid_imdct	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834a4f4	mp3_vme_imdct_block	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834a88c	mp3_vme_set_ptr0	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a8a0	mp3_vme_set_ptrs4	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a8c4	mp3_vme_set_bank_a	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a8f0	mp3_vme_set_bank_b	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a91c	mp3_vme_synth_slot0	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a940	mp3_vme_synth_slot1	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a964	mp3_vme_synth_slot2	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a988	mp3_vme_synth_slot3	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a9ac	mp3_vme_imdct_slot0	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834a9dc	mp3_vme_imdct_slot1	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834aa0c	mp3_vme_imdct_slot2	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834aa3c	mp3_vme_imdct_slot3	Rewritten & verified in 09_mp3/mp3_core_vme.c
+0x8834aa6c	mp3_vme_clear_sram	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834ab20	mp3_vme_load_tables	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834b198	mp3_frame_init	Rewritten & verified in 09_mp3/mp3_huff_imdct.c
+0x8834b1a8	mp3_bs_init	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b1c4	mp3_bs_reset	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b1d0	mp3_pcm_dma_out	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b304	mp3_reorder_dispatch	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b3a0	mp3_reorder_short	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b4f8	mp3_stereo_process	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b89c	mp3_vme_set_ms_regs	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834b8b8	mp3_build_is_sfb_map	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834bb6c	mp3_mpeg2_is_ratios	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834bc0c	mp3_intensity_stereo_setup	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834c58c	mp3_vme_polyphase_synth	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834c748	mp3_vme_poly_step_a	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834c7b8	mp3_vme_poly_step_b	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834c7fc	mp3_antialias	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834ca30	mp3_antialias_mixed_prep	Rewritten & verified in 09_mp3/mp3_stereo_synth.c
+0x8834ca80	me_cmd_peq_init	cmd 0x120: Parametric Equalizer init (magic "PEQ_" / "Work", 16/32-bit PCM)
+0x8834cb80	me_cmd_peq_set_bands	cmd 0x121: PEQ filter coefficients setup
+0x8834ce28	peq_stage2_process	Rewritten & verified in 10_peq/peq_core.c
+0x8834d430	peq_vme_run_240	Rewritten & verified in 10_peq/peq_core.c
+0x8834d700	peq_vme_run_1ea	Rewritten & verified in 10_peq/peq_core.c
+0x8834d9d0	peq_vme_run_3d4	Rewritten & verified in 10_peq/peq_core.c
+0x8834dca0	peq_vme_run_400	Rewritten & verified in 10_peq/peq_core.c
+0x8834df70	me_cmd_peq_reset	cmd 0x123: PEQ state reset
+0x8834e120	peq_stage1_process	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834e1f8	peq_vme_process_block	Rewritten & verified in 10_peq/peq_process.c
+0x8834ec6c	peq_vme_set_dma_addrs	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ec98	peq_vme_set_loops_half8	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ecd8	peq_vme_set_loops_half_alt	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ed28	peq_vme_set_loops_2x4	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ed60	peq_vme_set_loops_1x4a	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ed84	peq_vme_set_loops_1x3	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834eda4	peq_vme_set_loops_div8_a	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ede4	peq_vme_set_loops_div8_b	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ee10	peq_vme_set_loops_div8_c	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ee50	peq_vme_set_loops_div8_d	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ee94	peq_vme_set_loops_div8_e	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834eed4	peq_vme_set_loops_div8_f	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ef20	peq_vme_set_loops_div8_g	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ef4c	peq_vme_set_loops_div8_h	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834ef78	peq_vme_set_loops_div8_i	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834efa8	peq_vme_set_loops_div8_j	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834efd4	peq_vme_set_loops_div8_k	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834f004	peq_vme_set_loops_div8_l	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834f034	peq_vme_set_loops_div8_m	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834f080	peq_vme_set_loops_1x4b	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834f0a4	peq_vme_set_loops_1x4c	Rewritten & verified in 10_peq/peq_vme_helpers.c
+0x8834f0c8	me_cmd_mpeg4_get_version	cmd 0x027: MPEG-4 version/info
+0x8834f0d4	me_cmd_mpeg4_create	cmd 0x025: creates MPEG-4 decoder context
+0x8834f1e0	me_cmd_mpeg4_reset	cmd 0x022: MPEG-4 decoder reset
+0x8834f21c	me_cmd_mpeg4_decode	cmd 0x020: MPEG-4 ASP/SP frame decode
+0x8834f2e8	me_cmd_mpeg4_close	cmd 0x021: MPEG-4 decoder close
+0x8834f314	me_cmd_mpeg4_flush	cmd 0x026: MPEG-4 flush
+0x8834f3b0	me_cmd_mpeg4_get_ctx_size	cmd 0x024: returns MPEG-4 context size
+0x8834f3b8	me_cmd_mpeg4_get_buf_size	cmd 0x023: computes MPEG-4 frame+MB workspace size
+0x8834f890	mpeg4_ctx_init	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x8834fc84	mpeg4_ctx_destroy_alt	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x8834fca0	mpeg4_ctx_destroy	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x8834fcbc	mpeg4_ctx_free_resources	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x8834ff3c	mpeg4_ctx_setup	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350150	mpeg4_ctx_reset_vol_state	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350240	mpeg4_ctx_reset_decoder	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350320	mpeg4_ctx_reset_frames	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883503f0	mpeg4_decode_video_packet	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350428	mpeg4_parse_video_packet_header	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883508c0	mpeg4_vme_pipeline_step	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350b54	mpeg4_vme_pipeline_flush	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88350ea8	mpeg4_vop_decode_std	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883516d8	mpeg4_set_unsupported_err	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883516e8	mpeg4_calc_time_inc_bits	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351724	mpeg4_calc_mb_num_bits	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351750	mpeg4_set_resync_marker_len	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883517bc	mpeg4_set_intra_dc_vlc_thr	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351804	mpeg4_update_use_intra_dc_vlc	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351828	mpeg4_alloc_frame_buffers	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351e30	mpeg4_alloc_dp_mb_buf	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351ebc	mpeg4_free_dp_mb_buf	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88351efc	mpeg4_init_vme_ucode_tables	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x8835244c	mpeg4_clear_ac_pred_dirs	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88352474	mpeg4_vop_decode_dp	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88352508	mpeg4_vop_decode_dp_i	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88352a38	mpeg4_vop_decode_dp_p	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88353444	mpeg4_vme_clear_coeff_buf_all	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x883534e0	mpeg4_vme_clear_coeff_buf_used	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88353580	mpeg4_vme_step_intra	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88353768	mpeg4_vme_run_intra_sync	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88353900	mpeg4_vme_step_inter16	Rewritten & verified in 11_mpeg4/mpeg4_ctx_pipeline.c
+0x88353aa8	mpeg4_vme_run_inter16_sync	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88353be4	mpeg4_vme_step_inter8	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88353ddc	mpeg4_vme_run_inter8_sync	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88353fb0	mpeg4_queue_intra_mb_blocks	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354498	mpeg4_queue_inter_mb_blocks	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883546b8	mpeg4_queue_inter8_luma	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883547a8	mpeg4_queue_inter8_chroma	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354890	mpeg4_copy_skipped_mb	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x8835492c	mpeg4_validate_frame_params	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354a14	mpeg4_clear_frame_output_info	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354a64	mpeg4_bind_bitstream	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354a90	mpeg4_update_consumed_bytes	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354ae8	mpeg4_frame_decode_entry	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88354dd0	mpeg4_parse_vol_only	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883551cc	mpeg4_seek_start_code	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88355300	mpeg4_check_frame_skip_policy	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88355380	mpeg4_parse_mcbpc	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883554cc	mpeg4_parse_cbpy	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88355590	mpeg4_fill_output_frame_info	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x8835562c	mpeg4_parse_vo_start_code	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88355670	mpeg4_parse_vol_header	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88355f84	mpeg4_parse_complexity_est_header	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883564ac	mpeg4_parse_gov_header	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88356648	mpeg4_parse_vop_header	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883568a0	mpeg4_parse_vop_end_code	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883568dc	mpeg4_decode_vop	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88356d0c	mpeg4_parse_vop_complexity_est	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88357134	mpeg4_arena_set_ptr	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x8835714c	mpeg4_arena_init	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88357188	mpeg4_arena_alloc_core	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883571a4	mpeg4_arena_free_noop	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883571ac	mpeg4_arena_set_range	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883571d0	mpeg4_arena_get_end	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883571d8	mpeg4_arena_check_space	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x883571ec	mpeg4_arena_alloc_raw	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88357234	mpeg4_arena_free_raw	Rewritten & verified in 11_mpeg4/mpeg4_vme_headers.c
+0x88357254	mpeg4_arena_free_obj	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357274	mpeg4_arena_alloc	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357290	mpeg4_arena_free	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883572ac	mpeg4_arena_init_from_buf	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883572e0	mpeg4_vme_build_inter16_coeff_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357380	mpeg4_vme_kick_inter16_coeff_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883573b8	mpeg4_vme_build_inter8_coeff_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883574d4	mpeg4_vme_kick_dma_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357508	mpeg4_vme_build_intra_in_desc	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357624	mpeg4_vme_build_intra_out_desc	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357700	mpeg4_vme_kick_intra_out	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357748	mpeg4_vme_patch_idct_stage0	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357800	mpeg4_vme_patch_idct_stage1	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357874	mpeg4_vme_patch_idct_stage2	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x8835795c	mpeg4_vme_patch_idct_stage3	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357a24	mpeg4_vme_patch_idct_stage4	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357a98	mpeg4_vme_patch_idct_stage5	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357b80	mpeg4_vme_patch_idct_common	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357bf0	mpeg4_vme_patch_inter16_pre	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357c50	mpeg4_vme_patch_8x8_pre	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357cc0	mpeg4_vme_patch_intra_post	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357d68	mpeg4_vme_patch_inter16_post0	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357e0c	mpeg4_vme_patch_inter8_post0	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357ed0	mpeg4_vme_patch_inter16_post1	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88357fc0	mpeg4_vme_patch_inter8_post1	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883580b0	mpeg4_vme_patch_intra_ucode	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883580fc	mpeg4_vme_patch_inter16_ucode	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88358154	mpeg4_vme_patch_inter8_ucode	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883581ac	mpeg4_vme_load_constants	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x8835836c	mpeg4_vme_clear_inter16_coeff	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88358430	mpeg4_vme_clear_coeff_out	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883584d0	mpeg4_vme_build_inter8_pred_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88358608	mpeg4_vme_build_inter16_pred_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883586f0	mpeg4_vme_build_inter8_out_desc	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88358788	mpeg4_vme_build_inter16_out_desc	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x883587d8	mpeg4_vme_kick_inter8_pred_in	Rewritten & verified in 11_mpeg4/mpeg4_vme_dma.c
+0x88358824	mpeg4_vme_kick_inter16_pred_in	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358870	mpeg4_vme_kick_inter8_out	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x883588bc	mpeg4_vme_kick_inter16_out	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358908	mpeg4_bs_restore	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358938	mpeg4_bs_skip_bits	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835898c	mpeg4_bs_refill	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358a48	mpeg4_bs_read_tail_word	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358a8c	mpeg4_bs_init	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358bd0	mpeg4_bs_get_pos	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358c0c	mpeg4_bs_byte_align	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358c70	mpeg4_bs_check_next_resync	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358ce4	mpeg4_bs_find_next_start_code	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358dac	mpeg4_bs_seek_resync	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358e78	mpeg4_acdc_zero_16b_chunks	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358ea8	mpeg4_acdc_reset_frame	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358f40	mpeg4_acdc_reset_row	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88358fc4	mpeg4_acdc_apply_ac_pred	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88359054	mpeg4_acdc_div_round	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x883590a4	mpeg4_acdc_add_pred_row	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88359274	mpeg4_acdc_add_pred_col	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88359448	mpeg4_acdc_save_pred_row	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x883594cc	mpeg4_acdc_save_pred_col	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88359550	mpeg4_acdc_reset_block_pred	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x88359610	mpeg4_acdc_decode_dp_dc	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x883598c0	mpeg4_acdc_decode_intra_dp_ac	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a4e8	mpeg4_acdc_decode_inter_dp	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a6d4	mpeg4_acdc_dequant_dense	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a750	mpeg4_acdc_dequant_sparse	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a7e4	mpeg4_acdc_dequant_inter	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a878	mpeg4_acdc_decode_dc_size_luma	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a92c	mpeg4_acdc_decode_dc_size_chroma	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835a9ec	mpeg4_acdc_decode_dc_diff	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835aa88	mpeg4_acdc_decode_dc_coeff	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835ab74	mpeg4_acdc_decode_ac_dispatch	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835abac	mpeg4_acdc_decode_dc_dispatch	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835abe4	mpeg4_acdc_decode_vlc_block	Rewritten & verified in 11_mpeg4/mpeg4_bs_acdc.c
+0x8835aef4	mpeg4_acdc_decode_rvlc_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b1c4	mpeg4_acdc_decode_vlc_dc_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b3a4	mpeg4_acdc_decode_rvlc_dc_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b7cc	mpeg4_acdc_init	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b9b0	mpeg4_acdc_destroy_alt	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b9cc	mpeg4_acdc_destroy	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835b9e8	mpeg4_acdc_free_rows	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835ba38	mpeg4_acdc_alloc_rows	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bb14	mpeg4_acdc_set_rvlc	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bb1c	mpeg4_acdc_get_luma_dc_scaler	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bb64	mpeg4_acdc_get_chroma_dc_scaler	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bba0	mpeg4_acdc_predict_dc	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bc3c	mpeg4_acdc_apply_ac_pred_flag	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835bc4c	mpeg4_acdc_decode_intra_mb	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835c9ec	mpeg4_acdc_decode_inter_mb	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835ccac	mpeg4_copy_mb_from_ref	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835cef0	mpeg4_idct_put_dc_only	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835cfac	mpeg4_idct_put_8x8	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x8835f070	mpeg4_idct_add_8x8	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x883614e4	mpeg4_pad_frame_edges	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361968	mpeg4_framebuf_init	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361a48	mpeg4_framebuf_destroy	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361a64	mpeg4_framebuf_destroy_alt	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361a80	mpeg4_framebuf_free	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361b04	mpeg4_framebuf_alloc	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361d24	mpeg4_idct_put_mb	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361e48	mpeg4_idct_put_luma_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361e70	mpeg4_idct_put_chroma_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361e98	mpeg4_idct_add_luma_mb	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88361f54	mpeg4_idct_add_block	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362024	mpeg4_mc_init	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x883620c8	mpeg4_mc_destroy_alt	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362104	mpeg4_mc_destroy	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362140	mpeg4_mc_free_rows	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362184	mpeg4_mc_alloc_rows	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362274	mpeg4_mc_set_framebufs	Rewritten & verified in 11_mpeg4/mpeg4_idct_framebuf.c
+0x88362284	mpeg4_mc_reset_frame	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883622cc	mpeg4_mc_reset_row	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883622f0	mpeg4_mc_decode_4mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883625e8	mpeg4_mc_decode_1mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362728	mpeg4_mc_set_zero_mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362788	mpeg4_mc_parse_dp_1mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x8836287c	mpeg4_mc_apply_dp_1mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362914	mpeg4_mc_parse_dp_4mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362b8c	mpeg4_mc_apply_dp_4mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362d34	mpeg4_mc_decode_mv_comp	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88362ee4	mpeg4_mc_luma_8x8	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883630b8	mpeg4_mc_luma_16x16	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x8836328c	mpeg4_mc_chroma_8x8	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363554	mpeg4_mv_copy	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363574	mpeg4_mv_accum	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x8836359c	mpeg4_median3	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883635d8	mpeg4_mv_median3	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363648	mpeg4_mv_predict	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363744	mpeg4_mv_scale_chroma_1mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883637b0	mpeg4_mv_scale_chroma_4mv	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x8836383c	mpeg4_mc_8x8_y_rnd0	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883639f4	mpeg4_mc_8x8_x_rnd0	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363b94	mpeg4_mc_8x8_copy	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363cc4	mpeg4_mc_8x8_y_rnd1	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88363e7c	mpeg4_mc_8x8_x_rnd1	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x8836401c	mpeg4_mc_8x8_xy	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883643a4	mpeg4_mc_16x16_y_rnd0	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x883646b8	mpeg4_mc_16x16_x_rnd0	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88364988	mpeg4_mc_16x16_copy	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88364b4c	mpeg4_mc_16x16_y_rnd1	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88364e60	mpeg4_mc_16x16_x_rnd1	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88365130	mpeg4_mc_16x16_xy	Rewritten & verified in 11_mpeg4/mpeg4_mc.c
+0x88365508	void * me_cmd_avc_get_ctx_size(unsigned int *edram_req)	cmd 0x00: writes EDRAM requirement {0x20c000, 0} via avc_get_edram_req and returns the AVC context size 0x8344.
+0x88365528	int me_cmd_avc_create(void **out_ctx, void *ctx_mem, unsigned int edram_base)	cmd 0x01: edram_base must be 4 MB aligned; ctx_mem must not already hold a decoder (magic 0xdec264); claims the single global decoder slot, then avc_ctx_init.
+0x883655cc	int avc_decode_frame(void *avc_ctx, unsigned int au_addr, unsigned int au_size, void *info, void *frames, void *out, unsigned int mode)	Validates AU (addr 512-aligned, size < 512 KB, mode < 3), then avc_decode_au_dispatch and output picture selection.
+0x883656e0	int me_cmd_avc_flush(void *ctx, void *info, void *frames)	cmd 0x03: info->+0x24 = 0, then avc_flush_output.
+0x88365740	int avc_delete(void *ctx)	
+0x88365788	int avc_set_dpb_size(void *ctx, AvcDpbSizeOut *size_out, unsigned int width, unsigned int height, unsigned int max_refs, unsigned int mode)	mode must be 0 or 3; calls avc_alloc_dpb_edram.
+0x8836582c	unsigned int avc_mbinfo_size(unsigned int width, unsigned int height)	0xa0 bytes per macroblock, doubled when the picture has fewer than 1350 MBs (i.e. up to 720x480).
+0x88365854	int avc_set_mbinfo_buf_checked(void *ctx, unsigned int a, unsigned int buf, unsigned int width, unsigned int height)	
+0x883658fc	void me_cmd_avc_get_info_size(unsigned int *out)	cmd 0x06: *out = 0xd4.
+0x88365908	int me_cmd_avc_get_sei(void *ctx, void *out_a4)	cmd 0x09: copies the 0xa4-byte picture/SEI info block (ctx+0x8308) to out.
+0x88365954	int me_cmd_avc_get_crop(void *ctx, void *out_10)	cmd 0x0a: copies the 16-byte frame-crop rectangle to out.
+0x883659a0	avc_api_get_last_error	Returns g_avc_error
+0x883659bc	avc_api_get_pool_stats	Queries EDRAM pool usage stats into ctx+0x8320
+0x883659d8	avc_api_stub_zero	Returns 0
+0x883659f4	void me_cmd_avc_set_option(void *ctx, unsigned int value)	cmd 0x0b: ctx+0x830c = value.
+0x88365a10	int avc_ctx_is_valid(void *ctx)	ctx[0] == 0xdec264 ("dec264").
+0x88365a94	avc_ctx_construct	C++ constructor for AvcDecContext
+0x88365b00	avc_ctx_destructor_d2	C++ base destructor for AvcDecContext
+0x88365d38	void avc_ctx_destroy(void *ctx)	Clears magic and global slot, releases every sub-object and reference count in the context.
+0x88365f70	void * avc_claim_global_ctx(void *ctx_mem)	Single decoder instance: fails if a decoder is already registered (0x003d0460).
+0x88365fc0	void avc_get_edram_req(unsigned int *out)	out[0] = 0x20c000 (EDRAM bytes needed), out[1] = 0.
+0x883660d8	int avc_decode_au(void *ctx, unsigned int au_addr, unsigned int au_size)	Decodes one access unit. Pads AU with 12 zero bytes, starts the stream DMA (0x0200..0x0203), then loops: hardware start-code search returns the NAL header byte; dispatch on nal_unit_type: 1/5 slice, 6 SEI, 7 SPS, 8 PPS, others skipped. Returns 1 when a picture completes.
+0x883664cc	int avc_collect_output_pictures(void *ctx, void *info, void *frames, unsigned int mode)	Drains output picture queue after a decoded AU, builds frame descriptors via avc_build_frame_descs, stores count at info+0x20.
+0x88366590	int avc_flush_output(void *ctx, void *info, void *frames)	Flushes all remaining DPB pictures to output and resets SEI/display state.
+0x88366804	int avc_copy_sei_info(void *ctx, unsigned int *out_a4)	Copies 0xa4-byte SEI/picture info from *(ctx+0x8308).
+0x8836685c	int avc_set_mbinfo_buf(void *ctx, int enable, unsigned int buf, unsigned int width, unsigned int height)	Binds or clears the per-MB info pool (pool id 4) and updates MB-info stride globals (0x003d2f4c/50/54).
+0x88366964	int avc_set_option(void *ctx, unsigned int value)	
+0x88366978	int avc_get_crop_rect(void *ctx, int *out_rect4)	Converts SPS crop offsets to pixel counts (left*2, right*2, top*(2-frame_mbs_only)*2, bottom*(2-frame_mbs_only)*2).
+0x883669d0	avc_get_last_error	Returns g_avc_error
+0x883669dc	avc_get_pool_stats	Queries pool stats into ctx+0x8320
+0x88366a10	avc_stub_return_zero	Returns 0
+0x88366b60	avc_apply_ref_pic_list_reordering	Applies L0/L1 ref_pic_list_reordering commands to DPB list
+0x88366be8	void avc_on_new_sps(void *ctx)	
+0x88366c50	avc_fill_output_dimensions	Copies width, height, crop offsets from ctx+0x82c8 into output info
+0x88366c94	int avc_build_frame_descs(void *ctx, unsigned int *out_frames, void *pic_queue)	Converts EDRAM slot indices into linear/bank addresses (via avc_edram_slot_to_addr) and copies top/bottom SEI blocks (0xa4 bytes each).
+0x88366eb8	int avc_check_resources(void *ctx)	After a new SPS: checks DPB/EDRAM resources; failure returns -5 from avc_decode_au.
+0x88366f14	int avc_au_addr_ok(void *ctx, unsigned int au_addr)	AU must be below 4 MB or inside the 4 MB window at ctx+0x8300 (EDRAM base).
+0x88366f64	avc_encode_stream_dma_addr	Swizzles physical AU address for Bank 0x02xx stream DMA
+0x88366fb0	unsigned int avc_edram_slot_to_addr(void *ctx, unsigned int slot_units, unsigned int bank)	Converts EDRAM slot units + bank (0/1) to physical EDRAM address.
+0x88367040	avc_bind_linebuf_pool	Binds line buffer pool address (0x003d2a28) into pool table
+0x883670a8	void avc_stream_dma_start(unsigned int src, unsigned int len16, unsigned int flags)	Bank 0x02xx: wait 0x0200 ready, write src/len/flags to 0x0200..0x0202, kick 0x0203.
+0x88367204	avc_build_hw_ref_tables	Builds 8-entry L0/L1 reference code tables for 0x0550/0x0551
+0x88367338	avc_fill_hw_ref_list	Fills one list (L0 or L1) of hardware reference codes
+0x88367474	unsigned int avc_next_nal(void)	Bank 0x03xx: kick 0x0350, wait 0x0370, return NAL header byte from 0x0371 (forbidden_zero | nal_ref_idc | nal_unit_type).
+0x883674dc	int avc_parse_sps(void *ctx, unsigned int *vui_present)	Parses seq_parameter_set_rbsp into g_sps. No High-profile fields (Main/Baseline syntax only). Rejects width > 45 MBs (720 px), height > 36 MBs (576 px), log2_max_frame_num_minus4 > 12, poc type > 2, num_ref_frames > 3, or MB count above the limit set at open.
+0x88367814	int avc_parse_vui(void *ctx)	
+0x88367bcc	int avc_parse_pps(void)	Parses pic_parameter_set_rbsp into g_pps. Rejects FMO (num_slice_groups_minus1 != 0), more than 8 refs per list, QP/QS/chroma offset out of range.
+0x88367d4c	int avc_parse_slice_header(unsigned int nal_header)	Parses slice_header into g_slice. Validates idr_pic_id, ref counts, slice QP (0..51), deblocking offsets; for B slices checks direct-mode support (error 0x17).
+0x883682e8	int avc_parse_ref_pic_list_reordering(AvcSliceHeader *sh)	
+0x883684bc	void avc_parse_pred_weight_table(AvcSliceHeader *sh)	
+0x88368558	void avc_parse_dec_ref_pic_marking(AvcSliceHeader *sh, unsigned int nal_unit_type)	
+0x8836869c	int avc_parse_sei(void *sei_out, unsigned int option)	
+0x88368968	avc_reset_sei_state	Clears SEI pic_timing active flag (0x003d0464)
+0x88368974	avc_has_sei_pic_timing	Returns 0x003d0464
+0x88368980	void avc_reset_param_sets(void)	Clears SPS (0x43c bytes), PPS (0x10) and slice header (0x250); sets VUI defaults.
+0x88368a00	avc_set_max_mbs	Stores max MB limit in 0x003d046c
+0x88368a0c	avc_parse_sei_pic_timing	Parses SEI pic_timing payload
+0x88368c74	unsigned int avc_bits_u(unsigned int n)	Bank 0x03xx bit reader: 0x0360 = n (fixed-length read), wait 0x0361, value in 0x0362. Tracks bit position in 0x003d0468.
+0x88368cfc	unsigned int avc_bits_ue(void)	Bank 0x03xx: 0x0360 = 0x3e -> Exp-Golomb ue(v); value 0x0362, bits used 0x0363, error flag 0x0364.
+0x88368d90	int avc_bits_se(void)	Bank 0x03xx: 0x0360 = 0x3f -> Exp-Golomb se(v).
+0x88368e24	avc_parse_pred_weight_list	Parses L0 or L1 pred_weight_table entries and packs 0x04qa/b/c words
+0x88368f84	avc_is_recoverable_slice_error	True for error codes 3, 4, 0x11, 0x12, 0x15
+0x88368fcc	avc_is_unsupported_b_error	True for error code 0x17
+0x88368fe0	avc_mb_clear_cabac_ctx	Zeroes CABAC context words of an MB info record
+0x88369004	avc_mb_clear_mv_ctx	Zeroes MV context words of an MB info record
+0x883696d4	void avc_slice_end_read_ctx(void)	Last MB of slice: reads the 32 CABAC/neighbour context words 0x030c..0x032b.
+0x883697f0	void avc_mvpred_read_results(void)	Reads the Bank 0x05xx MV predictor outputs and writes them back as next-MB neighbour inputs.
+0x88369d74	avc_mvpred_temporal_direct	Computes temporal direct / co-located MV scaling
+0x8836a5f0	avc_mvpred_pack_dir_mask	Packs 4-quadrant L0/L1 direction flags
+0x8836a670	avc_mvpred_col_mode_a	Co-located MB partition lookup A
+0x8836a860	avc_mvpred_sub_part_map	Sub-MB partition index map
+0x8836a8ac	avc_mvpred_col_ref_map	Co-located reference index map
+0x8836a9d0	avc_mvpred_col_mode_b	Co-located MB partition lookup B
+0x8836abd4	avc_mvpred_scale_poc	POC distance scaling helper
+0x8836ac4c	avc_mvpred_load_col_mv	Loads co-located MV from MB-info buffer
+0x8836acd8	avc_mvpred_load_col_ref	Loads co-located ref_idx from MB-info buffer
+0x8836adb0	avc_clamp_min0_32	Clamps value to [0, 32]
+0x8836ade4	avc_clamp_range	Clamps value to [lo, hi]
+0x8836ae00	void avc_setup_ref_lists(void *pic, unsigned int a, unsigned int b, unsigned int field, unsigned int l0, unsigned int l1)	
+0x8836aee8	avc_ctx_hook_nop	Empty hook called from avc_ctx_construct
+0x8836aef0	avc_get_linebuf_base	Returns static line-buffer scratch address 0x003d2a28
+0x8836aefc	void avc_set_mbinfo_enabled(unsigned char enabled)	
+0x8836af08	unsigned char avc_mbinfo_is_enabled(void)	Returns 1 if the MB-info buffer was configured by cmd 0x05.
+0x8836af14	avc_mb_linebuf_init	Initializes per-row MB neighbour ring buffers at 0x003d08b8
+0x8836b05c	avc_build_implicit_weight_table	Builds implicit bi-prediction weight table for B slices
+0x8836b160	avc_mb_linebuf_reset_slice	Resets MB neighbour buffers at start of slice
+0x8836b2a4	int avc_decode_slice_data(void)	Progressive (non-MBAFF) slice data loop: per MB parse header, residual, MV/MC setup, kick reconstruction.
+0x8836b3e0	int avc_decode_slice_data_mbaff(void)	MBAFF slice data loop: processes MB pairs (top/bottom), same per-MB steps as avc_decode_slice_data.
+0x8836b778	void avc_mb_residual_cavlc(void)	Bank 0x03xx residual (CAVLC path); writes 0x0340..0x0344 and kicks 0x034f.
+0x8836b8d0	void avc_mb_residual_cavlc_skip(int bottom)	
+0x8836b9e0	avc_calc_implicit_weight_entry	Computes (w1<<8)|w0 from POC tb/td (H.264 8-205..8-207)
+0x8836baf8	avc_mb_advance_recon_pos	Advances reconstruction MB (x, y) and edge flags
+0x8836bc28	avc_mb_rotate_hdr_ptrs	Rotates header-stage neighbour pointers in MB ring
+0x8836bdb0	avc_mb_rotate_recon_ptrs	Rotates recon-stage neighbour pointers in MB ring
+0x8836bf5c	int avc_mb_issue_recon(int skip)	Waits residual done (0x0331), reads coded-coefficient flags (0x0332/0x0333/0x0336..0x0339; 0x0337 != 0 = error 0x12), writes 0x0481 (current+left+top coded flags) and kicks Bank 0x04xx with 0x04ff. Returns end-of-slice.
+0x8836c0a8	void avc_mb_header_begin(int pair_top)	Bank 0x03xx MB header: CAVLC just writes 0x032f=1; CABAC feeds neighbour MB contexts (left/top/top-pair) into 0x0302..0x0327 (mb_type/field/cbp/intra flags, 16 neighbour coeff words via 0x0326/0x0327) then 0x032f=0 to start.
+0x8836c3c8	void avc_mb_residual_cabac(void)	Bank 0x03xx residual (CABAC path): writes neighbour coded-block flags 0x0330..0x0337, kicks 0x033f.
+0x8836c470	void avc_mb_residual_cabac_skip(int bottom)	
+0x8836c4e0	unsigned int avc_mb_header_read(int is_bottom)	Bank 0x03xx MB header result: wait 0x0301; 0x0302 bit0 = mb_skip, bit1 = mb_field; reads mb_type/sub_mb_type/cbp/qp/intra-chroma (0x0303..0x030b) and CABAC context outputs (0x0311..0x032b) into the current MB info record. Returns mb_skip.
+0x8836c744	void avc_mb_mv_and_mc_setup(int first_in_pair, int skip)	Bank 0x05xx motion-vector prediction (0x0502..0x0548) and intra-mode prediction (0x0580..0x058f); writes Bank 0x04xx MB type/ref/direction/MV/weight registers (0x0431..0x047c, 0x0482).
+0x8836e178	void avc_mb_write_info_regs(void)	Writes 0x0430 (edge flags | mb_y<<8 | mb_x), 0x0432 (cbp), 0x0433 (QPs cur/left/top), 0x0434 (field flags), 0x0480 (neighbour intra/PCM).
+0x8836e2bc	void avc_mb_write_chroma_pred(void)	0x0438: intra chroma pred mode, or availability flags for DC.
+0x8836e330	avc_mb_get_intra_avail	Computes left/top availability mask for intra prediction
+0x8836e3bc	avc_mb_load_col_pic_info	Loads co-located picture info for direct mode
+0x8836e460	avc_refptr_assign	Ref-counted EDRAM slot pointer assignment
+0x8836e4a4	int avc_buf_acquire(void **out, unsigned int size_class)	
+0x8836e4f8	avc_buf_acquire_indexed	Acquires a specific indexed slot from an EDRAM pool
+0x8836e550	avc_pool_mgr_ctor_c1	AvcPoolManager C++ constructor C1
+0x8836e600	avc_pool_mgr_ctor_c2	AvcPoolManager C++ constructor C2
+0x8836e6b0	avc_pool_mgr_dtor	AvcPoolManager C++ destructor
+0x8836e854	avc_pool_mgr_alloc_any	Allocates any free slot from pool_id
+0x8836e87c	avc_pool_mgr_alloc_idx	Allocates specific slot index from pool_id
+0x8836e8a8	avc_pool_mgr_split_pool	Splits/adjusts pool slot base addresses
+0x8836e8dc	avc_pool_mgr_all_free	Checks that all pools have zero in-use slots
+0x8836eb70	void avc_pool_manager_destroy(void)	Frees all EDRAM pool descriptors.
+0x8836ec1c	avc_pool_adjust_split	Adjusts Chroma pool for split EDRAM
+0x8836ecc8	avc_pool_query_stats	Queries slot usage statistics for a pool
+0x8836ed60	avc_pool_ctor_c1	AvcPool C++ constructor C1
+0x8836ee2c	avc_pool_ctor_c2	AvcPool C++ constructor C2
+0x8836eef8	avc_pool_dtor_d1	AvcPool C++ destructor D1
+0x8836ef84	avc_pool_dtor_d2	AvcPool C++ destructor D2
+0x8836f010	avc_pool_count_free	Counts free/used slots in AvcPool
+0x8836f098	avc_pool_alloc_free_slot	Finds first slot with refcount == 0 and increments it
+0x8836f0e8	avc_pool_alloc_slot_by_idx	Acquires slot by index if free
+0x8836f144	avc_pool_remap_slots	Remaps slot base addresses in AvcPool
+0x8836f238	avc_pool_is_all_free	Returns true if every slot in AvcPool has refcount == 0
+0x8836f268	avc_pic_alloc_frame_slots	Acquires Luma (pool 2) + Chroma (pool 3) EDRAM slots
+0x8836f334	avc_pic_get_poc	Returns top_poc, bot_poc, or min(top, bot) for a DPB picture
+0x8836f36c	avc_pic_is_in_use	Returns true if any EDRAM slot of picture is still referenced
+0x8836f3f4	avc_pic_release_all_slots	Decrements refcounts on all Y/C/MB-info/SEI slots of a picture
+0x8836f4c4	avc_pic_release_top_slots	Releases top-field Y/C slots
+0x8836f534	avc_pic_release_bot_slots	Releases bottom-field Y/C slots
+0x8836f5a4	avc_pic_is_referenced	Returns true if picture is marked as reference
+0x8836f60c	avc_pic_merge_fields	Merges complementary top/bottom field into one frame picture
+0x8836f79c	avc_pic_alloc_both_fields	Acquires both even and odd field Y/C slots
+0x8836f848	avc_pic_alloc_top_fixed	Acquires fixed slot 0 for top field
+0x8836f8ac	avc_pic_alloc_bot_fixed	Acquires fixed slot 1 for bottom field
+0x8836f910	avc_pic_alloc_mbinfo	Acquires MB-info slot (pool 1/4)
+0x8836f93c	avc_pic_get_mbinfo_addr	Returns MB-info buffer address for picture
+0x8836f95c	avc_pic_attach_sei	Attaches SEI ref-counted buffer to top or bottom field
+0x8836f994	avc_pic_update_min_poc	Updates cached min_poc on picture
+0x8836fdd4	avc_dpb_ctor	Initializes DPB and reference list objects
+0x8836fe98	avc_dpb_reset_on_sps_or_idr	Resets DPB state on new SPS or IDR
+0x88370014	int avc_dpb_begin_picture(void *dpb, AvcSliceHeader *sh, unsigned int nal_ref_idc, unsigned int nal_unit_type, void *out)	
+0x883702c0	void avc_dpb_prepare_slice(void *dpb, AvcSliceHeader *sh)	
+0x88370324	avc_dpb_get_cur_mbinfo_addr	Gets current picture's MB-info buffer address
+0x88370388	avc_dpb_get_cur_col_addr	Gets current picture's co-located buffer address
+0x8837043c	avc_dpb_finish_picture	Marks decoded picture, runs MMCO/sliding-window, bumps output queue
+0x883705a8	avc_dpb_flush_all	Releases all reference marks and flushes remaining DPB pictures to output
+0x883705f4	avc_dpb_store_picture	Inserts decoded picture into DPB
+0x883708c0	avc_reflist_insert	Inserts node into reference picture list
+0x88370938	avc_reflist_pop_front	Removes front node from reference picture list
+0x8837096c	avc_reflist_find	Finds reference picture in list by frame_num/pic_num
+0x883709b0	avc_reflist_remove	Removes matching node from reference picture list
+0x88370a38	avc_reflist_front	Gets front element of reference list
+0x88370a7c	avc_reflist_equal	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88370ae4	avc_reflist_clear	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88370b2c	avc_reflist_swap_first_two	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88370b80	avc_reflist_node_alloc	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88370bcc	avc_reflist_node_free	No-op / frees ref-list node
+0x88370bfc	avc_dpb_evict_oldest_short_term	Sliding-window DPB eviction of oldest short-term reference
+0x88370c44	avc_dpb_add_ref_pic	Adds picture to 16-slot DPB reference array
+0x88370f28	avc_dpb_unmark_long_term	MMCO: unmarks long-term reference picture
+0x88370fe0	avc_dpb_unmark_long_term_gt	MMCO 4: unmarks long-term refs with index > max_long_term_frame_idx
+0x88371060	avc_dpb_find_short_term	Finds short-term reference by frame_num
+0x8837109c	avc_dpb_find_long_term	Finds long-term reference by long_term_frame_idx
+0x883710d8	avc_dpb_find_max_pic_num	Finds short-term ref with highest pic_num
+0x88371134	avc_dpb_find_min_pic_num	Finds short-term ref with lowest pic_num
+0x8837118c	avc_dpb_find_by_poc	Finds DPB picture by POC
+0x88371210	avc_dpb_find_max_poc_lt	Finds ref with max POC < current POC (for B-slice L0)
+0x883712cc	avc_dpb_find_min_poc_gt	Finds ref with min POC > current POC (for B-slice L1)
+0x8837138c	avc_dpb_find_min_lt_idx	Finds long-term ref with lowest index
+0x883713dc	avc_dpb_fill_ref_bufs	Fills AvcPicBufs array for active DPB references
+0x8837146c	avc_dpb_clear_all_refs	Releases all 16 reference slots in DPB
+0x883714bc	avc_dpb_release_slot	Releases one DPB reference slot and decrements ref count
+0x883715a8	avc_dpb_array_init	Zero-initializes 16-entry DPB reference array
+0x88371648	avc_reflist_append_b_l0_past	Appends past short-term refs in descending POC order
+0x883716b4	avc_reflist_append_b_l1_future	Appends future short-term refs in ascending POC order
+0x88371720	avc_reflist_append_p_short_term	Appends P-slice short-term refs in descending pic_num order
+0x88371774	avc_reflist_build_b_l0	Builds initial B-slice RefPicList0
+0x8837183c	avc_reflist_build_b_l1	Builds initial B-slice RefPicList1
+0x883718fc	avc_reflist_append_long_term	Appends long-term refs in ascending long_term_pic_num order
+0x88371950	avc_reflist_init_both	Builds initial L0 and L1 reference lists for slice
+0x88371aa0	avc_reflist_finalize	Finalizes one reference list (frame/field expansion)
+0x88371b48	avc_reflist_reorder_cmd	Executes one ref_pic_list_reordering operation
+0x883727e8	avc_reflist_p_frame_ctor	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x883728a4	avc_reflist_p_field_ctor_c1	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x883729b8	avc_reflist_p_field_ctor_c2	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88372acc	avc_reflist_b_frame_ctor_c1	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88372c2c	avc_reflist_b_frame_ctor_c2	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88372d8c	avc_reflist_b_field_ctor_c1	Rewritten & verified in 12_avc/avc_reflist_full.c
+0x88372f4c	avc_reflist_b_field_ctor_c2	Rewritten & verified in 12_avc/avc_outq_mmco_full.c
+0x8837310c	avc_dpb_apply_sps	Rewritten & verified in 12_avc/avc_dpb_reflist.c
+0x88373130	avc_dpb_wrap_frame_nums	Wraps frame_num values in DPB on frame_num wrap-around
+0x883731f4	avc_dpb_apply_mmco	Applies dec_ref_pic_marking (sliding window or MMCO 1..6)
+0x88373310	avc_dpb_insert_with_evict	Evicts oldest short-term ref if full and inserts new ref
+0x883733e4	avc_dpb_init_lists	Constructs DPB array and L0/L1 list builders
+0x88373444	avc_outq_push_pic	Pushes picture into output reordering queue
+0x883734a4	avc_outq_find_min_poc	Finds lowest-POC picture in output reordering queue
+0x883735c8	avc_outq_pair_fields	Pairs complementary fields in output queue
+0x8837382c	avc_poc_init_sps	Initializes POC calculation state from SPS
+0x8837394c	avc_outq_attach_sei	Attaches SEI buffer to pending picture
+0x88373a30	avc_outq_submit_pic	Submits newly decoded picture to output queue
+0x88373bb8	avc_outq_bump_and_emit	Bumps lowest-POC picture(s) from DPB to output list
+0x88373fac	avc_outq_emit_single	Emits one picture to output list
+0x88373ff0	avc_outq_emit_ready	Emits all ready pictures in POC order
+0x883740a8	avc_outq_drain_all	Drains all pictures from output queue
+0x88374178	avc_outq_flush_and_clear	Flushes output queue and clears pending field state
+0x883741e0	avc_outq_append_desc	Appends picture buffer descriptors to output list
+0x883742fc	avc_outq_try_pair	Tries to pair current field with existing opposite field
+0x883744d8	avc_mmco_set_max_lt	MMCO 4 helper: sets max_long_term_frame_idx
+0x883744fc	avc_mmco_reset_all	MMCO 5 helper: clears all DPB references
+0x88374518	avc_mmco_assign_lt	MMCO 3/6 helper: assigns long_term_frame_idx
+0x883745b0	avc_mmco_exec_list	Rewritten & verified in 12_avc/avc_outq_mmco_full.c
+0x883746b0	audioproc_msb_pos	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x883746f8	audioproc_calc_speed_ratio	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x883747a0	audioproc_vme_crossfade	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x8837486c	audioproc_vme_shift_decim	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x8837495c	audioproc_tsm_advance_ring	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x883749f0	audioproc_tsm_copy_out	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374b40	audioproc_tsm_passthrough	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374bb0	audioproc_tsm_flush_full	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374c40	audioproc_tsm_flush_avail	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374cc0	audioproc_tsm_flush_to_mark	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374d34	audioproc_tsm_reset_out	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374d58	audioproc_tsm_step	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374e50	audioproc_tsm_push_input	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374e9c	audioproc_tsm_process	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374fb8	audioproc_tsm_update_ready	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88374fec	audioproc_tsm_find_best_lag	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x883752e0	audioproc_vme_set_loops_a	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375300	audioproc_vme_set_loops_b	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375324	audioproc_vme_set_quad_loops	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x883753a0	audioproc_vme_init_regs	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375418	audioproc_vme_setup_xcorr	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375498	audioproc_vme_setup_ch_l	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x883754d8	audioproc_vme_setup_ch_r	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375518	audioproc_tsm_compress	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88375780	audioproc_tsm_pitch_search	Rewritten & verified in 13_audio_proc/audioproc_tsm.c
+0x88375a60	audioproc_vme_setup_ola_a	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375ac4	audioproc_vme_setup_ola_b	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375b14	audioproc_vme_setup_ola_c	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375bcc	audioproc_vme_setup_ola_d	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375c2c	audioproc_vme_set_shifts	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375c78	audioproc_vme_setup_fir	Rewritten & verified in 13_audio_proc/audioproc_vme.c
+0x88375d04	audioproc_tsm_expand	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88375fb0	audioproc_clk_enable	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88375fcc	audioproc_clk_disable	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88375fe8	audioproc_valid_rate	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88375ffc	audioproc_valid_framesize	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88376034	audioproc_valid_channels	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88376040	audioproc_clamp_speed	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x8837607c	audioproc_valid_rate_framesize	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x883760b8	audioproc_get_workbuf_size	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x883760e0	audioproc_tsm_open	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x883761cc	audioproc_tsm_run_frame	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88376440	audioproc_is_ready	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88376454	audioproc_set_mode_454	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x8837648c	audioproc_has_data	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88376494	audioproc_is_done	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x8837649c	audioproc_set_flag_49c	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x883764b8	audioproc_set_flag_4b8	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x883764d4	audioproc_set_input	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x883764e4	audioproc_reset_state	Rewritten & verified in 13_audio_proc/audioproc_api.c
+0x88376510	audioproc_tsm_init_params	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88376674	audioproc_tsm_clear_ring	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x883766d4	audioproc_vme_load_xfade_pair	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88376e4c	audioproc_vme_store_xfade	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x8837701c	audioproc_vme_deinterleave_corr	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x883773dc	audioproc_vme_broadcast_corr	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x883776cc	audioproc_vme_upload_input	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377908	audioproc_tsm_append_ring	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377a5c	audioproc_vme_cfg_corr_bank0	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377a98	audioproc_vme_cfg_corr_bank1	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377ad4	audioproc_vme_cfg_corr_bank2	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377b10	audioproc_vme_cfg_corr_bank3	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377b4c	audioproc_vme_cfg_corr_dst	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377b90	audioproc_vme_cfg_corr_phase0	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377c24	audioproc_vme_cfg_corr_phase1	Rewritten & verified in 13_audio_proc/audioproc_ring_io.c
+0x88377cc4	audioproc_vme_cfg_corr_phase2	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88377d64	audioproc_vme_cfg_corr_phase3	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88377e04	audioproc_vme_load_tables	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88377f2c	audioproc_vme_zero_head	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88377f94	audioproc_decim_init	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88377fb8	audioproc_vme_stereo_to_mono	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378010	audioproc_decim_filter	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378260	audioproc_vme_decim4_run	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378644	audioproc_vme_decim2_run	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378a68	audioproc_vme_set_s2m_len	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378a94	audioproc_vme_set_decim4_cfg	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378ae8	audioproc_vme_set_decim2_cfg	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378b4c	audioproc_vme_set_decim_bank0	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378ba0	audioproc_vme_set_decim_bank1	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378bfc	audioproc_vme_set_decim_bank2	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378c50	audioproc_vme_set_decim_bank3	Rewritten & verified in 13_audio_proc/audioproc_vme2.c
+0x88378cac	me_cmd_src_open	cmd 0x108: audio resampler/filterbank open (allocates via me_cmd_malloc)
+0x88378d60	me_cmd_src_process	cmd 0x109: audio resampler/filterbank process
+0x88378e34	me_cmd_src_close	cmd 0x10a: audio resampler/filterbank close
+0x88378e64	src_interleave_stereo	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88378f00	src_init_state	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x88378fec	src_calc_sizes	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379084	src_process_channels	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379124	src_apply_params	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x883792e8	src_init_sub_b	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379350	src_calc_sub_b_sizes	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379374	audio_src_reverb_process	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x883795c8	src_clear_sub_b	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379624	src_update_sub_b	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x883796d4	src_ramp_mac_s16	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x88379888	src_init_sub_a	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x8837994c	src_calc_sub_a_sizes	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379988	src_process_sub_a	Rewritten & verified in 14_audio_src/audio_src_core.c
+0x88379a48	src_clear_sub_a	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379aa4	audio_src_hrtf_render_voice	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x88379cec	src_clear_sub_a_ch	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379d1c	src_update_sub_a	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379dd4	src_db_to_linear_q15	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379e3c	src_vec_add_sat_s16	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379e88	src_vec_mac_sat_s16	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379f3c	src_zero_s16	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x88379fa0	audio_src_update_source_atten	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837a208	audio_src_reverb_allpass	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837a640	src_copy_s16	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837a6bc	src_crossfade_s16	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x8837a758	src_update_ch_param	Rewritten & verified in 14_audio_src/audio_src_mix.c
+0x8837a7dc	src_calc_ratio_db	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837a880	audio_src_fir_filter	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837ac70	audio_src_hrtf_update_voice	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837ae68	src_log10_q15	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837ae94	src_log2_signed	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837aecc	src_log2_q15	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837af48	src_piecewise_interp	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b1d4	src_clz16	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b24c	src_clz32_bit30	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b278	src_clz32	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b2ac	src_add_sat_s32	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b630	src_sqrt_q15	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837b6b0	audio_src_hrtf_interp	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837b8c8	audio_src_hrtf_accum_tap	Rewritten & verified in 14_audio_src/audio_src_hrtf.c
+0x8837bad4	src_hrtf_angle_index	Rewritten & verified in 14_audio_src/audio_src_dsp.c
+0x8837bb54	me_cmd_voice_enc_init	cmd 0x160: voice codec encoder init (0x8068xxxx errors)
+0x8837bbf0	me_cmd_voice_enc_run	cmd 0x161: voice codec encode
+0x8837bc9c	me_cmd_voice_dec_init	cmd 0x162: voice codec decoder init
+0x8837bd30	me_cmd_voice_dec_run	cmd 0x163: voice codec decode
+0x8837bdf0	g729_dec_frame	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c220	g729_dec_init_state	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c32c	g729_dec_set_params	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c38c	voice_get_header_info	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837c3ec	g729_enc_frame	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c4e8	g729_enc_init_state	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c5a0	voice_get_frame_stat	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837c5c8	g729_enc_sync_status	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c650	g729_pack_bitstream	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c890	g729_put_bits	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837c918	g729_unpack_bitstream	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837cbac	g729_get_bits	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837cc34	g729_dec_cng	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837cd98	g729_cng_lsp_decode	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837cf68	g729_cng_init	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837cfdc	g729_lsp_to_lpc	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d0ac	g729_get_lsp_pol	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d164	voice_lsp_to_lsf	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d1d8	voice_lpc_bw_expand	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d234	g729_int_lpc_2sub	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d2bc	g729_int_qlpc_lsf	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d3b0	g729_lsp_get_quant	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d4d8	voice_lsf_enforce_dist_4	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d530	voice_lsf_enforce_dist_5	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d588	voice_lsf_enforce_dist_9	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d5e0	g729_lsp_prev_compose	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d650	g729_lsp_prev_extract	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d6c4	g729_lsp_stability	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d78c	voice_lsp_history_shift	Rewritten & verified in 15_voice/voice_lpc.c
+0x8837d7fc	g729_parity_pitch	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d82c	g729_check_parity_pitch	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d860	g729_qua_sid_gain_avg	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837d8dc	g729_qua_sid_gain	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837da1c	g729_set_zero	Rewritten & verified in 15_voice/voice_api_lsp.c
+0x8837da3c	g729_copy_words	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837da6c	g729_random_s16	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837da8c	g729_vec_sub	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837dac8	g729_dot_product	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837db04	g729_vec_lincomb	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837db48	g729_vec_scale	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837db7c	g729_init_dec_ld8e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837dca8	g729_dec_ld8e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837e8cc	g729_dec_gain_e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ea70	g729_dec_gain_6k	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837eba4	g729_lsp_decw_reset	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ec28	g729_dec_lsp	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ec70	g729_lsp_iqua_cs	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837eda8	g729_post_process_hpf	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ee3c	g729_init_post_process	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ee50	g729_post_filter_a	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f0b4	g729_post_pit_a	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f280	g729_post_tilt_a	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f2e0	g729_post_agc_a	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f3f4	g729_init_post_filter_a	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f44c	g729_init_post_filter_e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f4f4	g729_post_filter_e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f6c4	g729_post_ltp_e	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837f83c	g729_search_del	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837fd0c	g729_filt_plt	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837fd5c	g729_interp_8	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837fe40	g729_select_best_frac	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837fe80	g729_calc_st_filt	Rewritten & verified in 15_voice/voice_dec_post.c
+0x8837ff68	g729_calc_rc0_h	Rewritten & verified in 15_voice/voice_dec_post.c
+0x88380048	g729_filt_mu	Rewritten & verified in 15_voice/voice_dec_post.c
+0x883800ec	g729_scale_st	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883801f4	g729_pitch_track	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883802f8	g729_init_coder_ld8e	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883805ac	g729_coder_ld8e	Rewritten & verified in 15_voice/voice_enc_core.c
+0x8838187c	g729_corr_xy2	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381924	g729_cor_h_x	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381988	g729_init_cod_cng	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883819e0	g729_cod_cng	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381d18	g729_update_cng	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381da0	g729_lpc_to_acf	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381e34	g729_itakura_dist	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381e88	g729_cng_calc_lpc	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381f30	g729_cng_shift_acf	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381f78	g729_sum_acf	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88381fd8	g729_mus_detect	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883825a0	g729_pitch_ol	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883829fc	g729_pitch_fr3	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88382d08	g729_norm_corr	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88382f30	g729_g_pitch	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88382fe0	g729_enc_lag3	Rewritten & verified in 15_voice/voice_enc_core.c
+0x8838309c	g729_interpol_3	Rewritten & verified in 15_voice/voice_enc_core.c
+0x8838311c	g729_inv_sqrt	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88383148	g729_init_pre_process	Rewritten & verified in 15_voice/voice_enc_core.c
+0x8838315c	g729_pre_process_hpf	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883831ec	g729_perc_var	Rewritten & verified in 15_voice/voice_enc_core.c
+0x8838346c	g729_perc_var_bwd	Rewritten & verified in 15_voice/voice_enc_core.c
+0x883834a0	g729_qua_gain_6k	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88383828	g729_gbk_presel_6k	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88383990	g729_qua_gain	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88383cfc	g729_gbk_presel	Rewritten & verified in 15_voice/voice_enc_core.c
+0x88383e64	g729_sid_lsfq_encode	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883840f0	g729_sid_lsfq_2	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883842d4	g729_sid_lsfq_stage1	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88384584	g729_sid_lsfq_stage2	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883849ac	g729_qua_lsp	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88384a84	g729_lsp_qua_cs	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88384b34	g729_relspwed	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88384e1c	g729_lsp_pre_select	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88384f44	g729_lsp_select_1	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x8838500c	g729_lsp_select_2	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883850d8	g729_lsp_get_tdist	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385138	g729_lsp_last_select	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385160	g729_get_wegt	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385280	g729_lsp_encw_reset	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883852d4	g729_vad	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385b2c	g729_vad_make_decision	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385cfc	g729_vad_init	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385d60	g729_bwd_mode_stat	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385de0	g729_int_bwd	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385e90	g729_log_frame_energy	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88385f7c	g729_autocorr_hyb_window	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386088	g729_lag_window_bwd	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883860e0	g729_calc_exc_rand	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883865c8	g729_gauss_rand	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386630	g729_convolve	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x883866ec	g729_syn_filt	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386874	g729_residu	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386a9c	g729_gain_predict	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386b70	g729_gain_update_erasure	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386be4	g729_gain_update	Rewritten & verified in 15_voice/voice_lsp_vad_filt.c
+0x88386c38	g729_autocorr	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88386d7c	g729_levinson	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387000	g729_az_lsp	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838725c	g729_chebps	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x883872d0	g729_lag_window	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387310	g729_ph_disp	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387730	g729_ph_disp_update	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387764	g729_pred_lt_3	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387828	g729_test_err	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x883878d8	g729_update_exc_err	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x883879d0	g729_init_exc_err	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x883879f8	g729_decod_acecp_8k	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387ad8	g729_decod_acecp_11k_bwd	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387bbc	g729_dec_acelp_track	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387c74	g729_decod_acecp_6k	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387d50	g729_decod_acecp_11k_fwd	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387dc8	g729_dec_lag3	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88387f1c	g729_acelp_codebook_8k	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88388054	g729_acelp_codebook_6k	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88388b40	g729_cor_h	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x88389330	g729_d4i40_17	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838a08c	g729_acelp_11k_bwd	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838a6bc	g729_acelp_11k_fwd	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838ab78	g729_acelp_e_cor_track	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838abf8	g729_acelp_e_search_2p	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838ad30	g729_acelp_e_sign_sel	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838af4c	g729_acelp_e_cor_h	Rewritten & verified in 15_voice/voice_lpc_acelp.c
+0x8838b344	voice_acelp_build_codevec	Rewritten & verified in 16_cache_kl4e/voice_tail.c
+0x8838b4e8	voice_acelp_pack_3pulses	Rewritten & verified in 16_cache_kl4e/voice_tail.c
+0x8838b5f0	voice_music_detect_frame	Rewritten & verified in 16_cache_kl4e/voice_tail.c
+0x8838b960	voice_music_update_score	Rewritten & verified in 16_cache_kl4e/voice_tail.c
+0x8838bbcc	voice_music_reset_frame	Rewritten & verified in 16_cache_kl4e/voice_tail.c
+0x8838bc10	void me_dcache_writeback_invalidate_all(void)	
+0x8838bc38	void me_dcache_writeback_range(void *addr, unsigned int size)	
+0x8838bcbc	void me_dcache_invalidate_range(void *addr, unsigned int size)	
+0x8838bd4c	me_tail_cache_8bd4c	
+0x8838bdec	me_setjmp	Rewritten & verified in 16_cache_kl4e/me_cache.c
+0x8838be28	me_longjmp	Rewritten & verified in 16_cache_kl4e/me_cache.c
+0x8838be64	int kl4e_decompress(void *dst, unsigned int dst_size, void *src, unsigned int flags)	
+0x8838c980	avc_outlist_pop	Pops one frame entry from output list and releases refcounts
+0x8838c9c4	avc_pic_array_dtor	Destructor for DPB picture array
+0x8838cab8	avc_refptr_release	Decrements refcount on an EDRAM slot pointer
+0x8838cad8	avc_dpb_pic_dtor	Destructor for AvcDpbPic (releases all 7 slot refcounts)
+0x8838cb88	avc_stream_a_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838cc48	avc_stream_b_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838cd30	avc_stream_c_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838ce48	avc_stream_d_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838cf88	avc_ring_queue_pop	Pops front AvcDpbPic from 32-entry ring queue
+0x8838d0a0	me_tail_dtor_8d0a0	
+0x8838d134	me_tail_dtor_8d134	
+0x8838d1fc	me_tail_dtor_8d1fc	
+0x8838d2ec	me_tail_queue_dtor_8d2ec	
+0x8838d40c	me_tail_queue_dtor_8d40c	
+0x8838d62c	avc_pic_pool_ctor	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838d7c4	avc_queue_wrap0_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838d7fc	me_tail_queue_dtor_8d7fc	
+0x8838d84c	avc_queue_wrap1_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838d884	me_tail_queue_dtor_8d884	
+0x8838d8d4	avc_queue_wrap2_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838d90c	me_tail_queue_dtor_8d90c	
+0x8838d95c	avc_queue_wrap3_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838d994	me_tail_queue_dtor_8d994	
+0x8838d9e4	avc_stream_q_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838dac8	me_tail_queue_dtor_8dac8	
+0x8838dbb4	avc_ring_queue_push	Pushes AvcDpbPic into 32-entry ring queue
+0x8838dc38	avc_dpb_pic_copy_ctor	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838dd70	avc_queue_wrap4_dtor_d1	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838dda8	me_tail_queue_dtor_8dda8	
+0x8838ddf8	avc_stream_base_ctor	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838de24	avc_pic_pool_alloc_copy	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838e028	avc_outlist_push	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x8838e0d8	avc_pic_pool_alloc	Rewritten & verified in 16_cache_kl4e/avc_queues.c
+0x88300000	me_boot	Rewritten & verified in 01_kernel_boot/me_boot_loop.c
+0x88365fd4	avc_ctx_init	Rewritten & verified in 12_avc/avc_ctx_dpb.c
+0x88366644	avc_alloc_dpb_edram	Rewritten & verified in 12_avc/avc_ctx_dpb.c
+0x88366a18	avc_prepare_picture_regs	Rewritten & verified in 12_avc/avc_au_parse_full.c
+0x88367094	avc_set_dma_window_and_edram_mode	Rewritten & verified in 12_avc/avc_regs.c
+0x88367114	avc_write_dpb_and_buf_regs	Rewritten & verified in 12_avc/avc_ctx_dpb.c
+0x88368f64	avc_clear_error	Rewritten & verified in 12_avc/avc_bits_helpers.c
+0x88368f70	avc_set_error	Rewritten & verified in 12_avc/avc_bits_helpers.c
+0x8836902c	avc_slice_regs_setup	Rewritten & verified in 12_avc/avc_slice_mvpred_full.c
+0x8836ea30	avc_pool_manager_init	Rewritten & verified in 12_avc/avc_pool_dpb_full.c
+0x8836ec4c	avc_pool_manager_check_free	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x8836ed20	avc_pool_get_base	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x8836ed40	avc_pool_get_step	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x8836f2ec	avc_pic_alloc_frame_slots	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x8836f724	avc_pic_fill_even_field_bufs	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x8836f760	avc_pic_fill_odd_field_bufs	Rewritten & verified in 12_avc/avc_pool_pic.c
+0x883703f8	avc_build_out_pic_bufs	Rewritten & verified in 12_avc/avc_dpb_reflist.c
