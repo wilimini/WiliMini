@@ -818,6 +818,12 @@ decode_again:
             int64_t clock_us = audio_clock_us();
             int64_t behind_us = clock_us - packet_us;
             int64_t behind_wall_us = (behind_us * 100) / speed;
+            if (!playback_skip_nonref) {
+                if (behind_wall_us > 150000)
+                    codec->skip_frame = AVDISCARD_NONREF;
+                else if (behind_wall_us < 40000)
+                    codec->skip_frame = AVDISCARD_DEFAULT;
+            }
             if (!catchup_to_key && behind_wall_us > 1200000) {
                 catchup_to_key = 1;
                 ++stats->catchup_events;
