@@ -858,8 +858,12 @@ decode_again:
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;
         if (client_playback) {
             unsigned now_us = tick_us();
-            if (now_us - last_net_yield_us >= 25000u) {
-                sceKernelDelayThread(500);
+            if (now_us - last_net_yield_us >= 10000u) {
+                /* Decoder, SceNet, and bili_range share priority 0x28 (just
+                 * below firmware SceWlan at 0x27). Rotating the ready queue at
+                 * a safe frame boundary (outside ME submit/wait) hands CPU to
+                 * pending network I/O with zero idle sleep when idle. */
+                sceKernelRotateThreadReadyQueue(0);
                 last_net_yield_us = tick_us();
             }
         }
@@ -1066,7 +1070,12 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
 #endif
     {
         WLOG_I(WLC_PLAYER, "backend=psp-native");
+        int saved_prio = sceKernelGetThreadCurrentPriority();
+        if (saved_prio > 0 && saved_prio < 0x28)
+            sceKernelChangeThreadPriority(0, 0x28);
         ret = run_decode(options->sample ? 0 : 1, path, sizeof(path), &stats);
+        if (saved_prio > 0 && saved_prio < 0x28)
+            sceKernelChangeThreadPriority(0, saved_prio);
     }
     poll_controller = 0;
     stop_run_log();

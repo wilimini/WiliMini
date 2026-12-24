@@ -32,10 +32,13 @@
 #define BILI_STREAM_FORCE_HTTP 0
 #endif
 #ifndef BILI_STREAM_CURL_BUFSIZE
-#define BILI_STREAM_CURL_BUFSIZE 0
+#define BILI_STREAM_CURL_BUFSIZE 65536
 #endif
 #ifndef BILI_STREAM_THREAD_PRIORITY
-#define BILI_STREAM_THREAD_PRIORITY 0x2A
+#define BILI_STREAM_THREAD_PRIORITY 0x28
+#endif
+#ifndef BILI_RANGE_SO_RCVBUF
+#define BILI_RANGE_SO_RCVBUF (128 * 1024)
 #endif
 #ifndef BILI_STREAM_USE_RANGE
 #define BILI_STREAM_USE_RANGE 0
@@ -948,6 +951,15 @@ static struct curl_slist *range_headers(void) {
     return headers;
 }
 
+static int range_sockopt_cb(void *clientp, curl_socket_t curlfd, curlsocktype purpose) {
+    (void)clientp;
+    if (purpose == CURLSOCKTYPE_IPCXN) {
+        int rcvbuf = BILI_RANGE_SO_RCVBUF;
+        setsockopt(curlfd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    }
+    return CURL_SOCKOPT_OK;
+}
+
 static void range_configure(CURL *curl, const char *url, const char *range,
                             size_t (*write_cb)(char *, size_t, size_t, void *),
                             size_t (*header_cb)(char *, size_t, size_t, void *),
@@ -972,6 +984,8 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 15L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
+    curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (long)BILI_STREAM_CURL_BUFSIZE);
+    curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, range_sockopt_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, write_data);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_cb);
@@ -1228,7 +1242,8 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x2A,
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread,
+                                            BILI_STREAM_THREAD_PRIORITY,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
