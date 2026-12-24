@@ -63,7 +63,6 @@ PlaybackOsd::PlaybackOsd(const std::string& title, const Preferences& preference
     }
     qualityNames_[0] = en ? "360P" : "360P 流畅";
     qualityNames_[1] = en ? "480P" : "480P 清晰";
-    qualityNames_[2] = en ? "720P" : "720P 高清";
     for (const auto& label : qualityNames_) cache(label);
     cache("P");
     cache(display_); cache(noSubtitles_); cache(on_); cache(off_); cache(buffering_);
@@ -732,7 +731,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 const int x = xs[i];
                 const int category = categories[i];
                 const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
-                const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
+                const char* quality = status.settings.quality == 32 ? "480P" : "360P";
                 std::string_view label = category == 0 ? std::string_view(quality)
                     : category == 5 ? std::string_view(speedText(status.settings.speed_pct))
                                     : std::string_view(menuLabels_[category]);
@@ -747,7 +746,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 const int x = baseX + i * 64;
                 const int category = categories[i];
                 const bool focus = status.menu_open && (status.menu_row == category || (category == 1 && (status.menu_row == 2 || status.menu_row == 3)));
-                const char* quality = status.settings.quality == 64 ? "720P" : status.settings.quality == 32 ? "480P" : "360P";
+                const char* quality = status.settings.quality == 32 ? "480P" : "360P";
                 text(x, barY + 19, category == 0 ? std::string_view(quality) : std::string_view(menuLabels_[category]), focus ? pink : white, x + 62, 12);
                 if (focus) rectangle(x, barY + 40, 28, 2, pink);
             }
@@ -827,7 +826,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
                 // Display highest quality first; input still cycles through available streams.
                 const int quality = status.settings.qualities[count - i - 1];
                 selected = quality == status.quality_preview;
-                label = qualityNames_[quality == 64 ? 2 : quality == 32 ? 1 : 0];
+                label = qualityNames_[quality == 32 ? 1 : 0];
             } else if (row == 1) {
                 selected = status.settings.danmaku_enabled == (i == 0);
                 label = i == 0 ? on_ : off_;

@@ -32,7 +32,7 @@ void liveLog(const char*, ...) {}
 #endif
 
 bool playableVideo(const bilibili::DashMedia& item, int maxQuality) {
-    return item.id <= maxQuality && (item.id == 16 || item.id == 32 || item.id == 64) &&
+    return item.id <= maxQuality && (item.id == 16 || item.id == 32) &&
            item.codecid == 7 && item.width <= 1280 && item.height <= 720 && !item.base_url.empty();
 }
 
@@ -52,7 +52,7 @@ void fillQuality(BiliPlayback& playback, const bilibili::VideoUrlResult& result,
     playback.quality = selected;
     playback.quality_count = 0;
     const int maxQuality = maxPlaybackQuality();
-    for (int id : {16, 32, 64}) {
+    for (int id : {16, 32}) {
         for (const auto& item : result.dash.video) {
             if (item.id == id && playableVideo(item, maxQuality)) {
                 playback.qualities[playback.quality_count++] = id;

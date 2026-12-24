@@ -345,7 +345,7 @@ foreach(client_target wili_mini wili_mini_1000)
         target_compile_definitions(${client_target} PRIVATE
             BILI_CLIENT_HEAP_KB=24576
             BILI_DEFAULT_BUFFER_FRAMES=8
-            BILI_MAX_PLAYBACK_QUALITY=64
+            BILI_MAX_PLAYBACK_QUALITY=32
             BILI_EXTENDED_FEATURES=1)
     endif()
     target_compile_definitions(${client_target} PRIVATE _POSIX_C_SOURCE=200809L)
