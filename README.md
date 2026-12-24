@@ -169,6 +169,10 @@ ef0:/PSP/GAME/WiliMini/EBOOT.PBP
 
 **v4.0 及以后版本不再支持 PPSSPP。** 如需使用模拟器，请下载 [v3.12](https://github.com/wilimini/WiliMini/releases/tag/v3.12) 或更早版本。
 
+旧版在 PPSSPP 中运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`。
+使用原生 ME 播放路径时，还需要准备对应机型的 PSP `flash0` 固件目录。
+具体配置请参考 [PPSSPP 播放后端（v3.12）](https://github.com/wilimini/WiliMini/blob/v3.12/docs/ppsspp-player.md)。
+
 # 特点
 
 WiliMini 让 PSP 也可以直接浏览 B 站内容：
