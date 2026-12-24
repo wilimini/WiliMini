@@ -129,7 +129,8 @@ typedef struct __attribute__((aligned(64))) {
     uint8_t          *bipred_buf;  /* MEFP_BIPRED_BUF_BYTES of ME scratch */
     unsigned          avc_legacy_dpb; /* 1 = PSP-1000 AVC register model (me_avc_mc.h) */
     unsigned          avc_hw_enable;  /* 1 = real PSP with Bank 0x04xx AVC ASIC */
-    unsigned          producer_pad[10];
+    volatile unsigned sc_fallback_seq; /* incremented by SC on fallback frames to invalidate EDRAM refs */
+    unsigned          producer_pad[9];
     /* Cache line 1: written by ME only */
     volatile unsigned completed;
     volatile unsigned ready;
@@ -155,6 +156,9 @@ _Static_assert(offsetof(MefpRing, cmds) == 128, "ring cmds must be 64-byte align
 #define MEFP_BIPRED_BUF_BYTES (MEFP_MAX_STRIDE * 32)
 #define MEFP_EDRAM_EMU_BUF    (0x80000000u + AVC_DPB_END)
 #define MEFP_EDRAM_BIPRED_BUF (MEFP_EDRAM_EMU_BUF + 0x8000u)
+/* Mode 5 (4 MiB EDRAM): place ME scratch just below the 64 KiB stack at 0x801f0000..0x80200000. */
+#define MEFP_EDRAM4_EMU_BUF    (0x80000000u + AVC_DPB_END_MODE5)
+#define MEFP_EDRAM4_BIPRED_BUF (MEFP_EDRAM4_EMU_BUF + 0x8000u)
 _Static_assert(MEFP_EMU_BUF_BYTES <= 0x8000u && MEFP_BIPRED_BUF_BYTES <= 0x8000u,
                "ME scratch buffers must fit their 32 KiB regions");
 

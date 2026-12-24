@@ -851,14 +851,19 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
     const int uvlinesize = s->uvlinesize;
     const int *bo = s->block_offset;
 
-    uint8_t *emu_buf    = q->emu_buf;
-    uint8_t *bipred_buf = q->bipred_buf;
+    uint8_t *emu_buf    = (avc_mc && avc_mc->active && avc_mc->has_4mb)
+        ? (uint8_t *)MEFP_EDRAM4_EMU_BUF : q->emu_buf;
+    uint8_t *bipred_buf = (avc_mc && avc_mc->active && avc_mc->has_4mb)
+        ? (uint8_t *)MEFP_EDRAM4_BIPRED_BUF : q->bipred_buf;
     const MefpMcPart *mc_parts = (const MefpMcPart *)((uintptr_t)s->mc_parts | 0x80000000u);
     int16_t *coeff_base        = (int16_t *)((uintptr_t)s->coeff_pool | 0x80000000u);
 
     const int hw_mc_ran = (avc_mc && avc_mc->active)
-        ? me_avc_mc_frame(avc_mc, s)
+        ? me_avc_mc_frame(avc_mc, s, q->sc_fallback_seq)
         : 0;
+    const int write_through =
+        (avc_mc && avc_mc->active && avc_mc->last_out_slot >= 0 &&
+         !s->is_nonref && s->mb_count == (unsigned)(s->mb_width * s->mb_height));
 
     unsigned intra_cnt = 0, inter_cnt = 0;
 
@@ -868,11 +873,12 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
         uint8_t *dest_cb = cur_cb + (mb->mb_y * 8)  * uvlinesize + mb->mb_x * 8;
         uint8_t *dest_cr = cur_cr + (mb->mb_y * 8)  * uvlinesize + mb->mb_x * 8;
         int16_t *cp = coeff_base + mb->coeff_start;
+        int mb_hw_y = 0, mb_hw_c = 0;
 
         if (mb->kind == MEFP_MB_INTER) {
             ++inter_cnt;
-            const int mb_hw_y = hw_mc_ran && me_avc_mc_mb_done(avc_mc, idx);
-            const int mb_hw_c = mb_hw_y && avc_mc->has_chroma;
+            mb_hw_y = hw_mc_ran && me_avc_mc_mb_done(avc_mc, idx);
+            mb_hw_c = mb_hw_y && avc_mc->has_chroma;
             if (mb_hw_y) {
                 me_avc_mc_readback_mb(avc_mc, mb->mb_x, mb->mb_y,
                                       dest_y, dest_cb, dest_cr, linesize, uvlinesize);
@@ -999,7 +1005,21 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
                     dest_cr[r * uvlinesize + c] = pcr[r * 8 + c];
                 }
         }
+
+        if (write_through) {
+            const int store_y = (mb->kind != MEFP_MB_INTER) || !mb_hw_y || (mb->luma_res_mask != 0u);
+            const int store_c = avc_mc->has_chroma &&
+                ((mb->kind != MEFP_MB_INTER) || !mb_hw_c || (mb->chroma_res_mask != 0u));
+            if (store_y || store_c) {
+                me_avc_mc_store_mb(avc_mc, mb->mb_x, mb->mb_y,
+                                   dest_y, dest_cb, dest_cr,
+                                   linesize, uvlinesize, store_y, store_c);
+            }
+        }
     }
+
+    if (write_through)
+        me_avc_mc_commit_ref(avc_mc, s->cur_data[0]);
 
     q->me_intra_mbs += intra_cnt;
     q->me_inter_mbs += inter_cnt;
