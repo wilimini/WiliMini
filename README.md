@@ -1,47 +1,36 @@
 <p align="center">
-    <img src="assets/ICON0.svg" alt="WiliMini logo" height="128" width="128"/>
+  <img src="assets/ICON0.svg" alt="WiliMini logo" width="96" height="96"/>
 </p>
-<h1 align="center">
-WiliMini
-</h1>
+<h1 align="center">WiliMini</h1>
+<p align="center"><b>让 PSP 原生播放 B 站视频。</b></p>
 <p align="center">
-  一个运行在 Sony PlayStation Portable（PSP）上的第三方
-  <a href="https://www.bilibili.com">B站</a> 客户端
-</p>
-<p align="center">
-  <a href="https://github.com/wilimini/WiliMini/releases"><img src="https://img.shields.io/github/v/release/wilimini/WiliMini" alt="GitHub release"/></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/wilimini/WiliMini" alt="GitHub license"/></a>
-  <img src="https://img.shields.io/badge/PlayStation-Portable-003791?style=flat&amp;logo=PlayStation" alt="PSP"/>
-  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat&amp;logo=cplusplus" alt="C++17"/>
+  一款专为 Sony PlayStation Portable 打造的第三方 <a href="https://www.bilibili.com/">B 站</a> 客户端。<br/>
+  在掌机上浏览、搜索和播放视频，无需电脑或外部串流设备。
 </p>
 <p align="center">
-  <b><a href="#特点">特点</a></b>
-  |
-  <b><a href="#安装">安装</a></b>
-  |
-  <b><a href="#开发">开发</a></b>
+  <a href="https://github.com/wilimini/WiliMini/releases/latest"><img src="https://img.shields.io/github/v/release/wilimini/WiliMini?style=flat-square" alt="最新版本"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/wilimini/WiliMini?style=flat-square" alt="许可证"/></a>
+  <img src="https://img.shields.io/badge/PlayStation-Portable-003791?style=flat-square&amp;logo=playstation" alt="PSP"/>
+  <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&amp;logo=cplusplus" alt="C++17"/>
+</p>
+<p align="center">
+  <b><a href="https://github.com/wilimini/WiliMini/releases/latest">下载最新版</a></b>
+  &nbsp;·&nbsp;
+  <a href="https://codeberg.org/wilimini/WiliMini/releases">Codeberg 镜像</a>
+  &nbsp;·&nbsp;
+  <a href="#安装">安装指南</a>
+  &nbsp;·&nbsp;
+  <a href="#视频播放架构">播放架构</a>
+</p>
+<p align="center">
+  <img src="docs/screenshots/hero-psp.webp" width="900" alt="PSP-1000 三维渲染，屏幕显示 WiliMini 实际首页截图"/>
 </p>
 
-- - -
+项目以接近 [wiliwili](https://github.com/xfangfang/wiliwili) 的浏览体验为目标，并针对 PSP 的内存、带宽和 Media Engine 进行适配。
 
 > 如果喜欢本项目，可以点个免费的 Star 🌟
 
-WiliMini 是一个面向 PSP 的原生 Bilibili 客户端。网络请求、界面渲染、视频下载、
-音视频解码和显示都在 PSP 本机完成，不依赖外部串流设备。
-
-项目以接近 wiliwili 的浏览体验为目标，并针对 PSP 的内存、带宽和 Media Engine
-进行适配。
-
-目前主要在 PSP-3000 + ARK-5 上验证。根据评论区反馈，也支持PSP-1000，PSP-2000，PSP-Go。
-
-||PSP 1000|PSP 2000/PSP 3000/PSP Go|
-|---|---|---|
-|支持情况|支持|支持|
-|色彩空间转换|GE|GE|
-|堆大小|13MB|24MB|
-|帧缓冲|2/4|2/4/6/8|
-
-
+---
 
 # 新闻
 
@@ -95,78 +84,23 @@ WiliMini 是一个面向 PSP 的原生 Bilibili 客户端。网络请求、界�
 
 </details>
 
-# 特点
-
-WiliMini 让 PSP 也可以直接浏览 B站内容：
-
-- **原生运行**：使用 PSP 网络连接，在设备本地渲染和解码
-- **内容浏览**：推荐、热门、搜索、动态、用户空间、番剧、影视和收藏
-- **视频播放**：支持 360p H.264/AAC DASH（PSP-2000+ 支持 480p/720p）；
-- **TV 输出**：PSP-2000+ 支持 `720×480` 电视全屏输出，跟随 PSP 系统 `16:9 / 4:3` 与 `逐行 / 隔行` 设置。
-- **播放体验**：进度控制、画质、弹幕、字幕、观看历史与播放进度
-- **硬件加速渲染**：由 PSP 图形硬件引擎（GE）批处理绘制，动效流畅不卡顿
-- **在线自动更新**：支持在 PSP 检查更新并一键自动升级，支持 GitHub 与 Codeberg 来源、断点续传与失败回滚
-- **内置拼音输入法**：内置轻量全拼输入法，可便捷进行搜索和发表评论
-- **PSP 优化**：使用 VFPU、DMA 和 Media Engine 优化性能
-- **模拟器支持**：可以在启用 Media Engine 的 PPSSPP 中运行和验证
-- **主题切换**：支持深色与浅色主题，支持经典、磁贴、 Metro 与 Material 等多种主页风格
-- **语言选项**：设置页和按键提示支持简体中文与英文
-- **全型号支持**：支持 PSP-1000, PSP-2000, PSP-3000, PSP Go
-
-## 视频播放架构
-
-视频播放由主处理器、媒体引擎（ME）和图形引擎（GE）分工处理：主处理器解封装音视频并解码，ME 重建视频图像，GE 完成色彩空间转换、缩放和画面合成。音频播放时钟用于同步视频帧的显示：
-
-```mermaid
-flowchart LR
-    NET["网络下载与缓存"] --> DEMUX["解封装"]
-
-    subgraph CPU["主处理器（CPU）"]
-        direction TB
-        DEMUX --> H264["H.264 熵解码<br/>CABAC / CAVLC"]
-        DEMUX --> AAC["AAC 音频解码"]
-        AAC --> AUDIO["音频输出"]
-    end
-
-    subgraph ME["媒体引擎（ME）"]
-        direction TB
-        RECON["H.264 图像重建<br/>帧内预测 / 运动补偿 / 反离散余弦变换"]
-    end
-
-    subgraph GE["图形引擎（GE）"]
-        direction TB
-        CONVERT["YUV 4:2:0（YUV420P）→ RGBA8888<br/>色彩空间转换与缩放"]
-        OVERLAY["播放控制栏、字幕与弹幕叠加"]
-        CONVERT --> OVERLAY
-    end
-
-    H264 -- "宏块预测信息与残差" --> RECON
-    RECON -- "重建后的 YUV 4:2:0 图像" --> FRAMES["视频帧队列<br/>按音频时钟同步"]
-    AUDIO -- "音频播放时钟" --> FRAMES
-    FRAMES --> CONVERT
-    OVERLAY --> SCREEN["显存 → PSP 屏幕"]
-```
-
-- **主处理器（CPU）**：负责解封装、AAC 音频解码和 H.264 熵解码（CABAC/CAVLC）；将每个宏块的预测信息与残差写入环形缓冲区，交给 ME 重建。视频帧按音频播放时钟同步显示。
-- **媒体引擎（ME）**：根据主处理器提交的数据完成帧内预测、6 抽头运动补偿和整数反离散余弦变换（IDCT），生成 YUV 4:2:0（YUV420P）图像。
-- **图形引擎（GE）**：通过五遍 CLUT（颜色查找表）绘制，将 YUV420P 图像转换为 RGBA8888 并缩放；再叠加播放控制栏、字幕和弹幕，在垂直同步（VBlank）时显示。
-
-FFmpeg 默认构建的格式支持：
-
-- **解封装：** `mov`（MOV / MP4 / M4A / fMP4）、`flv`。
-- **解码：** `h264`、`aac`。
-
-注意，目前视频播放默认跳过非参考帧，帧率在 15fps 左右。
-
-## 界面截图
-
-Material 界面（默认）
+# 界面展示
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-light.png" alt="首页推荐（浅色）" width="480"><br>首页推荐（浅色）</td>
-    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-dark.png" alt="首页推荐（深色）" width="480"><br>首页推荐（深色）</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-light.png" alt="浅色首页" width="480"><br>首页 · 浅色</td>
+    <td align="center" width="50%"><img src="docs/screenshots/material-home-recommended-dark.png" alt="深色首页" width="480"><br>首页 · 深色</td>
   </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/material-pgc-filter-light.png" alt="番剧索引" width="480"><br>番剧筛选</td>
+    <td align="center" width="50%"><img src="docs/screenshots/playback-menu.png" alt="播放菜单" width="480"><br>画质、倍速和播放设置</td>
+  </tr>
+</table>
+
+<details>
+<summary>查看更多界面和主题</summary>
+
+<table>
   <tr>
     <td align="center" width="50%"><img src="docs/screenshots/material-home-popular-dark.png" alt="热门视频" width="480"><br>热门视频</td>
     <td align="center" width="50%"><img src="docs/screenshots/material-video-detail-dark.png" alt="视频详情" width="480"><br>视频详情</td>
@@ -181,41 +115,28 @@ Material 界面（默认）
   </tr>
   <tr>
     <td align="center" width="50%"><img src="docs/screenshots/material-pgc-episodes-light.png" alt="番剧分集" width="480"><br>番剧分集</td>
-    <td align="center" width="50%"><img src="docs/screenshots/material-pgc-filter-light.png" alt="番剧索引筛选" width="480"><br>番剧索引筛选</td>
-  </tr>
-  <tr>
     <td align="center" width="50%"><img src="docs/screenshots/material-settings-light.png" alt="设置（浅色主题）" width="480"><br>设置（浅色主题）</td>
+  </tr>
+  <tr>
     <td align="center" width="50%"><img src="docs/screenshots/material-settings-dark.png" alt="设置（深色主题）" width="480"><br>设置（深色主题）</td>
-  </tr>
-</table>
-
-磁贴与 Metro 界面
-
-<table>
-  <tr>
     <td align="center" width="50%"><img src="docs/screenshots/home-tiles-dark.jpg" alt="磁贴主页" width="480"><br>磁贴主页</td>
-    <td align="center" width="50%"><img src="docs/screenshots/home-metro-dark.jpg" alt="Metro 推荐列表" width="480"><br>Metro 推荐列表</td>
   </tr>
   <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/home-metro-dark.jpg" alt="Metro 推荐列表" width="480"><br>Metro 推荐列表</td>
     <td align="center" width="50%"><img src="docs/screenshots/account-metro-dark.jpg" alt="Metro 我的页面" width="480"><br>Metro 我的页面</td>
+  </tr>
+  <tr>
     <td align="center" width="50%"><img src="docs/screenshots/comments-metro-dark.jpg" alt="Metro 评论列表" width="480"><br>Metro 评论列表</td>
   </tr>
 </table>
 
-视频播放与弹幕
-
-<table>
-  <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/playback-osd.png" alt="视频播放、弹幕与控制栏" width="480"><br>视频播放、弹幕与控制栏</td>
-    <td align="center" width="50%"><img src="docs/screenshots/playback-menu.png" alt="播放菜单（画质 / 倍速 / 字幕 / 弹幕）" width="480"><br>播放菜单（画质 / 倍速 / 字幕 / 弹幕）</td>
-  </tr>
-</table>
+</details>
 
 # 安装
 
 ### PSP
 
-1. 从 [GitHub Releases](https://github.com/wilimini/WiliMini/releases/latest) 下载
+1. 从 [GitHub Releases](https://github.com/wilimini/WiliMini/releases/latest) 或 [Codeberg](https://codeberg.org/wilimini/WiliMini/releases) 下载
    `WiliMini-<版本号>.zip`。
 2. 解压后，将完整的 `WiliMini/` 目录复制到记忆棒或 PSP Go 内置存储的
    `PSP/GAME/` 目录。
@@ -244,17 +165,35 @@ ef0:/PSP/GAME/WiliMini/EBOOT.PBP
 3. 确认后自动进行断点续传下载并校验 SHA-256。
 4. 下载完成后提示退出客户端，下次启动时加载器会自动替换安装。
 
-### 从源码构建
-
-构建完成后，将整个 `dist/PSP/GAME/WiliMini/` 目录复制到目标设备的
-`PSP/GAME/` 目录。必须启动 `EBOOT.PBP`，不要直接加载客户端 PRX；
-加载器会初始化网络模块和 Media Engine bridge。
-
 ### PPSSPP
 
-PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`。
-使用原生 ME 播放路径时，还需要准备对应机型的 PSP `flash0` 固件目录。
-具体配置请参考 [PPSSPP 播放后端](docs/ppsspp-player.md)。
+**v4.0 及以后版本不再支持 PPSSPP。** 如需使用模拟器，请下载 [v3.12](https://github.com/wilimini/WiliMini/releases/tag/v3.12) 或更早版本。
+
+# 特点
+
+WiliMini 让 PSP 也可以直接浏览 B 站内容：
+
+- **原生运行**：使用 PSP 网络连接，在设备本地渲染和解码
+- **内容浏览**：推荐、热门、搜索、动态、用户空间、番剧、影视和收藏
+- **视频播放**：支持 360p H.264/AAC DASH（PSP-2000+ 支持 480p/720p）；
+- **TV 输出**：PSP-2000+ 支持 `720×480` 电视全屏输出，跟随 PSP 系统 `16:9 / 4:3` 与 `逐行 / 隔行` 设置。
+- **播放体验**：进度控制、画质、弹幕、字幕、观看历史与播放进度
+- **硬件加速渲染**：由 PSP 图形硬件引擎（GE）批处理绘制，动效流畅不卡顿
+- **在线自动更新**：支持在 PSP 检查更新并一键自动升级，支持 GitHub 与 Codeberg 来源、断点续传与失败回滚
+- **内置拼音输入法**：内置轻量全拼输入法，可便捷进行搜索和发表评论
+- **PSP 优化**：使用 VFPU、DMA 和 Media Engine 优化性能
+- **主题切换**：支持深色与浅色主题，支持经典、磁贴、 Metro 与 Material 等多种主页风格
+- **语言选项**：设置页和按键提示支持简体中文与英文
+- **全型号支持**：支持 PSP-1000, PSP-2000, PSP-3000, PSP Go
+
+目前主要在 PSP-3000 + ARK-5 上验证。根据评论区反馈，也支持PSP-1000，PSP-2000，PSP-Go。
+
+||PSP 1000|PSP 2000/PSP 3000/PSP Go|
+|---|---|---|
+|支持情况|支持|支持|
+|色彩空间转换|GE|GE|
+|堆大小|13MB|24MB|
+|帧缓冲|2/4|2/4/6/8|
 
 # 操作说明
 
@@ -272,7 +211,42 @@ PPSSPP 运行需要支持 Media Engine 执行，并启用 `EmulateMediaEngine`�
 中文输入请使用客户端内置拼音输入法，详见[输入法文档](docs/pinyin-ime.md)。
 机身音量键可调节音量。完整播放操作见[播放控制说明](docs/playback-controls.md)。
 
+# 视频播放架构
+
+WiliMini 在 PSP 本机完成整个播放流程。主处理器（SC）解析压缩数据，ME CPU 重建图像并调用独立 AVC 硬件加速运动补偿，GE 负责色彩空间转换和最终显示。音频时钟驱动视频呈现，网络下载与解码并行。
+
+```mermaid
+flowchart LR
+    SC["SC（主处理器）<br/>解封装 / H.264 熵解码 / AAC 解码"]
+    ME["ME CPU（媒体引擎处理器）<br/>帧内预测 / 整数反变换 / 残差重建"]
+    AVC["AVC ASIC<br/>硬件运动补偿 / 加权预测"]
+    GE["GE（图形引擎）<br/>色彩空间转换 / 缩放 / 画面合成"]
+
+    SC -->|"宏块预测信息与残差系数"| ME
+    ME -->|"运动补偿参数"| AVC
+    AVC -->|"预测结果"| ME
+    ME -->|"重建后的 YUV420P 图像"| GE
+```
+
+- **SC（主处理器）**：负责网络下载、解封装、H.264 熵解码及 AAC 音频解码，向 ME 提交帧级命令。
+- **ME CPU**：完成帧内预测、4×4 / 8×8 整数反变换、残差加法及未被硬件覆盖的运动补偿。
+- **AVC ASIC**：负责亮度与色度的硬件运动补偿以及加权预测。
+- **GE**：通过五遍 CLUT 完成 YUV420P 到 RGBA8888 的色彩空间转换、缩放，并叠加播放控制、字幕和弹幕。
+
+FFmpeg 默认构建的格式支持：
+
+- **解封装：** `mov`（MOV / MP4 / M4A / fMP4）、`flv`。
+- **解码：** `h264`、`aac`。
+
+更多实现细节：[播放器文档](decoder/README.md) · [AVC 硬件分析](docs/me-firmware-661-avc-analysis.md)。
+
 # 开发
+
+## 从源码构建
+
+构建完成后，将整个 `dist/PSP/GAME/WiliMini/` 目录复制到目标设备的
+`PSP/GAME/` 目录。必须启动 `EBOOT.PBP`，不要直接加载客户端 PRX；
+加载器会初始化网络模块和 Media Engine bridge。
 
 ## 环境准备
 
@@ -345,6 +319,8 @@ cmake --build build/client --target package --parallel 4
 
 ## PPSSPP 回放与主机检查
 
+PPSSPP 回放仅用于开发测试，不代表 v4.0 及以后版本支持模拟器。
+
 构建 Headless PPSSPP 并运行客户端：
 
 ```sh
@@ -389,7 +365,7 @@ cd host0:/
 # 项目结构
 
 ```text
-client/       Bilibili 客户端、UI、网络服务和播放控制
+client/       B 站客户端、UI、网络服务和播放控制
 decoder/      FFmpeg 播放器、音频、VFPU 和 Media Engine 路径
 cmake/        依赖、客户端和打包配置
 platform/     PSP 平台集成
@@ -407,7 +383,6 @@ results/      PPSSPP、真机和性能实验结果
 2. 确认使用的是完整的 `WiliMini/` 安装目录，而不是源码。
 3. 先搜索已有的 [Issues](https://github.com/wilimini/WiliMini/issues) 和讨论。
 4. 尽量提供完整复现步骤、设备型号、固件/自制系统版本、日志和截图。
-5. 如果是 PPSSPP 问题，请同时提供模拟器版本、机型配置和 Media Engine 设置。
 
 # 贡献
 
@@ -418,7 +393,7 @@ results/      PPSSPP、真机和性能实验结果
 - 先确认改动对应的功能或问题，并说明测试环境；
 - 保持 PSP 特定代码、平台无关服务逻辑和实验性调优相互隔离；
 - 不提交账号 Cookie、扫码登录会话、令牌或私人设备日志；
-- 使用 `make package` 验证构建，并在可能时补充 PPSSPP 或真机验证结果。
+- 使用 `make package` 验证构建，并在可能时补充真机验证结果。
 
 如果要改进播放器、Media Engine、VFPU 或 DMA 路径，请先阅读
 [播放器说明](decoder/README.md) 和相关实验文档，特别注意缓冲区所有权、
@@ -441,12 +416,14 @@ WiliMini 采用 GNU General Public License v3 协议开源。第三方依赖及�
 | [PSP Media Engine MIST](https://github.com/mcidclan/psp-media-engine-mist) | Media Engine 集成 | MIT |
 | [PSP Media Engine Custom Core](https://github.com/mcidclan/psp-media-engine-custom-core) | Media Engine core mapper 与辅助库 | MIT |
 | [rime-ice](https://github.com/iDvel/rime-ice) | 拼音输入法词库 | GPL-3.0-or-later |
-| [wiliwili](https://github.com/xfangfang/wiliwili) | Bilibili API、结果数据代码和界面资源 | GPL-3.0-only |
+| [wiliwili](https://github.com/xfangfang/wiliwili) | B 站 API、结果数据代码和界面资源 | GPL-3.0-only |
 | [WenQuanYi Micro Hei](https://sourceforge.net/projects/wqy/) | 客户端正文与标题字体 | Apache-2.0 |
 | [Source Han Sans](https://github.com/adobe-fonts/source-han-sans) | 中文标题和音乐歌词字体 | SIL OFL-1.1 |
 | [Google Noto Fonts](https://fonts.google.com/noto) | Emoji、符号及其他字符的备用字形 | SIL OFL-1.1 |
 
 PSP GE 的 YUV 转 RGB 技术参考：J. Dorie and M. Melanson, [“Using Advanced 3D Texturing Hardware to Convert Planar YUV to RGB”](https://multimedia.cx/yuv-3d-rgb.txt), ver. 1.0, Aug. 20, 2003.
+
+PSP 展示图基于 [Sony PSP-1000 FREE](https://sketchfab.com/3d-models/sony-psp-1000-free-0446f2b8b57a4dbeae65769eb5d17354)，作者 [fodi358 (Denis)](https://sketchfab.com/fodi358)，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)；模型文件来自 [PSPMAN Web](https://www.obsoletesony.com/pspman/demo/)，修改了屏幕纹理及材质并重新渲染。
 
 # Star History
 
