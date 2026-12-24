@@ -10,24 +10,30 @@ and initialization phase**. In particular, ME-local RAM is not the main CPU's
 RAM at the same numeric address. An AVC register ID and a VME DMA scratchpad
 word offset are not CPU addresses.
 
-## Address spaces
+## Physical-first address spaces
 
-| Address or range (ME view) | Meaning | Evidence / qualifications |
-| --- | --- | --- |
-| `0x00000000..0x003fffff` | ME-local eDRAM on PSP-2000+ | [Reload memory map][reload]; PSP-1000 has 2 MiB instead. |
-| `0x80000000..` / `0xa0000000..` | Cached / uncached kernel-segment aliases (where implemented) | Mask the segment bits, not the actual region bits. |
-| `0x00180000` | ME heap start | [me_heap.c](src/05_vme_heap_rt/me_heap.c); distinct from a physical memory size. |
-| `0x00340000..0x003fffff` | Local payload destination and subsequent local tables/globals | [me_boot_loop.c](src/01_kernel_boot/me_boot_loop.c), KL4E output bound `0xc0000`; individual object extent and initialization still need recovery. |
-| `0x08000000..` | Shared main RAM | Physical address space; actual valid RAM size and partitions depend on model. |
-| `0x88300000` | ME firmware code base in shared kernel RAM | [Custom Core README][core]; [analysis notes](../docs/me-firmware-661-avc-analysis.md). |
-| `0x88300000..0x8838e193` | Candidate flat decrypted image window | Based on the 582,036-byte image described in the analysis notes and the base in `diff_fn.py`; verify the exact image passed to the script, especially the second compressed payload. |
-| `0x8838e194..0x883ffbff` | Window explicitly zeroed at cold boot in the reconstructed boot routine | Do not assume a constant table at a pointer in this span is present in the raw file. See discrepancy below. |
-| `0x44000000..0x44007fff` | Four canonical VME Base buffers | [VME header][header], [VME emulator memory][memory]. Each buffer is 0x2000 bytes = 2048 words, 24-bit samples in 32-bit slots. |
-| `0x44020000..0x44027fff` | Four canonical VME Top buffers | Same size and indexing as Base. Other mirror addresses are not normalized in this pass. |
-| `0x440f8000..0x440f81a7` | VME datapath register window (106 32-bit registers in current emulator model) | [VME emulator registers][regs]; not a claim that every index or all mirrors are understood. |
-| `0x440ff000..` | VME DMA control | [VME header][header], [Reload memory map][reload]. Exact semantics of some fields depend on command. |
-| `0xbc000000..` | SoC control MMIO | [Hardware register header][hw]; individual registers are named only where supported. |
-| `0xbfc00600..0xbfc007ff` | ME boot and SC/ME command mailbox | [me_boot_loop.c](src/01_kernel_boot/me_boot_loop.c). Keep the addresses as ME-visible hardware access locations. |
+The physical address is the canonical key **within the ME's address space**.
+The CPU-visible address is retained to choose the correct cache/privilege
+attributes. For the VME window, community documentation uses both stripped
+and CPU-visible names, but the actual bit-30-cleared hardware decode has not
+been independently established by this analysis. Do not turn that convention
+into a verified physical address.
+
+| Physical address / range (ME domain) | Region | Documented ME-visible access address | Evidence / qualifications |
+| --- | --- | --- | --- |
+| `0x00000000..0x003fffff` | ME-local eDRAM on PSP-2000+ | `0x00000000..` / normal KSEG aliases | [Reload memory map][reload]; PSP-1000 has 2 MiB instead. |
+| `0x00180000` | ME heap start | `0x00180000` | [me_heap.c](src/05_vme_heap_rt/me_heap.c); distinct from a physical memory size. |
+| `0x00340000..0x003fffff` | Local payload destination and subsequent local tables/globals | `0x00340000..` | [me_boot_loop.c](src/01_kernel_boot/me_boot_loop.c); individual extents still need recovery. |
+| `0x08000000..` | Shared main RAM | Normal cached/uncached aliases | Valid RAM size and partitions depend on model. |
+| `0x08300000` | ME firmware code base in shared kernel RAM | `0x88300000` / `0xa8300000` | [Custom Core README][core]; [analysis notes](../docs/me-firmware-661-avc-analysis.md). |
+| `0x08300000..0x0838e193` | Candidate flat decrypted image window | `0x88300000..0x8838e193` | Based on the stated image length; verify the exact input to `diff_fn.py`. |
+| `0x0838e194..0x083ffbff` | Window zeroed at cold boot in reconstructed code | `0x8838e194..0x883ffbff` | Do not assume a table at a pointer in this span is present in the raw file. |
+| Unverified | Four canonical VME Base buffers | `0x44000000..0x44007fff` | [VME header][header], [VME emulator memory][memory]; each buffer is 2048 words (0x2000 bytes). |
+| Unverified | Four canonical VME Top buffers | `0x44020000..0x44027fff` | Same indexing; other mirrors not normalized. |
+| Unverified | VME datapath configuration | `0x440f8000..0x440f81a7` | [VME emulator registers][regs]; 106 32-bit registers in current emulator model. |
+| Unverified | VME DMA control | `0x440ff000..` | [VME header][header], [Reload memory map][reload]; fields depend on command. |
+| `0x1c000000..` (segment-derived) | SoC control MMIO | `0xbc000000..` | [Hardware register header][hw]; hardware decode/individual registers not all independently verified. |
+| `0x1fc00600..0x1fc007ff` (segment-derived) | ME boot and SC/ME command mailbox | `0xbfc00600..0xbfc007ff` | [me_boot_loop.c](src/01_kernel_boot/me_boot_loop.c); retain actual hardware access addresses. |
 
 ### Segment bits are not relocation
 
@@ -42,9 +48,9 @@ This is not an instruction for rewriting every literal.
 | `0x003c9a04` | `0x003c9a04` (local eDRAM) | `0x403c9a04` |
 | `0x883c9a04` | `0x083c9a04` (main RAM) | `0x483c9a04` |
 | `0x88300000` | `0x08300000` | `0x48300000` |
-| `0x44001ffc` | `0x04001ffc` (ME VME aperture, not SC framebuffer) | Not a recommendation to DMA to this address |
+| `0x44001ffc` | Unverified (bit-30-cleared arithmetic value `0x04001ffc` is not established physical backing) | Not a recommendation to DMA to this address |
 
-The first two addresses are **not equivalent** under segment conversion.
+The first two addresses are **not equivalent** under segment conversion. The documented `0x440xxxxx` aperture is not a normal KSEG0/KSEG1 alias; its numeric overlap after stripping bit 30 with SC VRAM does not establish shared physical backing.
 Recover the cold-boot copy/decompression mapping before deciding whether
 a firmware data reference is a relocation, a second copy, or a reconstruction
 error.
@@ -70,9 +76,12 @@ address macros, VME register macros with literal arguments, selected VME DMA
 function arguments and address-annotated extern globals. It is not exhaustive:
 computed addresses, GP-relative globals without explicit addresses, indirect
 calls, arrays, and assembly operands require further cross-referencing.
-The `segment_physical_candidate` column removes only segment alias bits;
-it does not prove hardware decoding, shared backing, or that an address is
-valid. No byte data is extracted from Sony binaries.
+The `physical_address` column lists documented local/shared RAM locations or
+segment-derived MMIO candidates, qualified by `physical_status`. VME rows
+leave this column empty and retain the documented ME-visible `address`.
+`segment_derived` is a numerical KSEG conversion, not independent proof of
+hardware decode; `unverified_vme` explicitly means the backing is unknown.
+No byte data is extracted from Sony binaries.
 
 Confidence:
 - `upstream`: an upstream implementation documents the region/register or
