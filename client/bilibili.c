@@ -255,6 +255,41 @@ static void network_ensure_buvid3(void) {
     }
 }
 
+static unsigned char *ca_blob_data;
+static size_t ca_blob_len;
+static void network_load_ca_blob(void) {
+    if (ca_blob_data) return;
+    /* Keep cacert.pem in RAM only on extended-RAM PSPs (PSP-2000+); PSP-1000
+     * keeps the file-backed path to preserve its tighter 32 MiB budget. */
+    if (sceKernelTotalFreeMemSize() <= 16u * 1024u * 1024u) return;
+    SceUID fd = sceIoOpen("cacert.pem", PSP_O_RDONLY, 0);
+    if (fd < 0) return;
+    SceOff len = sceIoLseek(fd, 0, PSP_SEEK_END);
+    if (len > 0 && len <= 512 * 1024) {
+        sceIoLseek(fd, 0, PSP_SEEK_SET);
+        unsigned char *buf = malloc((size_t)len);
+        if (buf) {
+            if (sceIoRead(fd, buf, (SceSize)len) == (int)len) {
+                ca_blob_data = buf;
+                ca_blob_len = (size_t)len;
+            } else {
+                free(buf);
+            }
+        }
+    }
+    sceIoClose(fd);
+}
+static void curl_apply_ca(CURL *c) {
+    if (ca_blob_data && ca_blob_len > 0) {
+        struct curl_blob blob = {ca_blob_data, ca_blob_len, CURL_BLOB_NOCOPY};
+        curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
+        curl_easy_setopt(c, CURLOPT_CAINFO, (char *)NULL);
+    } else {
+        curl_easy_setopt(c, CURLOPT_CAINFO, "cacert.pem");
+    }
+    curl_easy_setopt(c, CURLOPT_CAPATH, (char *)NULL);
+}
+
 int network_init(void) {
     int mods[]={PSP_MODULE_NET_COMMON,PSP_MODULE_NET_INET};
     for(unsigned i=0;i<2;++i){int r=sceUtilityLoadModule(mods[i]);if(r<0 && (unsigned)r!=SCE_ERROR_MODULE_ALREADY_LOADED)return r;}
@@ -265,6 +300,7 @@ int network_init(void) {
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK)return -1;
     psp_dns_init();
     http_share_init();
+    network_load_ca_blob();
     transport=curl_easy_init();if(!transport)return -1;
     __atomic_store_n(&initialized,1,__ATOMIC_RELEASE);return 0;
 }
@@ -346,7 +382,7 @@ int network_connect(void) {
     snprintf(network_error,sizeof(network_error),profile?"Wi-Fi connect request failed":"SELECT: choose a Wi-Fi connection");
     return -1;
 }
-void network_close(void){if(!initialized)return;curl_easy_cleanup(api_transport);api_transport=NULL;curl_easy_cleanup(transport);transport=NULL;http_share_destroy();psp_dns_shutdown();curl_global_cleanup();sceNetApctlDisconnect();sceNetApctlTerm();sceNetResolverTerm();sceNetInetTerm();sceNetTerm();initialized=0;}
+void network_close(void){if(!initialized)return;curl_easy_cleanup(api_transport);api_transport=NULL;curl_easy_cleanup(transport);transport=NULL;http_share_destroy();psp_dns_shutdown();curl_global_cleanup();free(ca_blob_data);ca_blob_data=NULL;ca_blob_len=0;sceNetApctlDisconnect();sceNetApctlTerm();sceNetResolverTerm();sceNetInetTerm();sceNetTerm();initialized=0;}
 typedef struct {
     FILE *file;
     char *text;
@@ -528,8 +564,7 @@ static int request(const char *url,Sink *sink) {
         curl_easy_setopt(c,CURLOPT_HEADERDATA,sink->response);
     }
     if(headers)curl_easy_setopt(c,CURLOPT_HTTPHEADER,headers);
-    curl_easy_setopt(c,CURLOPT_CAINFO,"cacert.pem");
-    curl_easy_setopt(c,CURLOPT_CAPATH,(char *)NULL);
+    curl_apply_ca(c);
     curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,authenticated?0L:1L);
     if(sink->response && bili_http_login_host(url))curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
     curl_easy_setopt(c,CURLOPT_MAXREDIRS,5L);
@@ -973,8 +1008,7 @@ static void range_configure(CURL *curl, const char *url, const char *range,
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "wiliwili");
     curl_easy_setopt(curl, CURLOPT_REFERER, "https://www.bilibili.com");
-    curl_easy_setopt(curl, CURLOPT_CAINFO, "cacert.pem");
-    curl_easy_setopt(curl, CURLOPT_CAPATH, (char *)NULL);
+    curl_apply_ca(curl);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
@@ -1282,11 +1316,13 @@ static int range_wait(BiliRangeStream *stream, int64_t deadline, int64_t *size,
                  transfer_cancel ? "cancelled" : stream->error[0] ? stream->error : "size_timeout");
         return -1;
     }
-    /* On extended-RAM PSPs (2 MB video ring), pre-buffer up to 1 MB (capped at
-     * 2.5 s) before starting playback so avformat_find_stream_info is instant
-     * and high-bitrate opening bursts never stall av_read_frame() on 802.11b. */
-    if (strcmp(stream->label, "video") == 0 && stream->capacity >= 2048u * 1024u) {
-        unsigned target = 1024u * 1024u;
+    /* Pre-buffer half of the video ring (256 KiB on 512 KiB ring, 1 MiB on
+     * 2 MiB ring, capped at 2.5 s) before starting playback so
+     * avformat_find_stream_info is instant and opening Wi-Fi jitter does not
+     * stall av_read_frame() on 802.11b. */
+    if (strcmp(stream->label, "video") == 0 && stream->capacity >= 512u * 1024u) {
+        unsigned target = stream->capacity / 2u;
+        if (target > 1024u * 1024u) target = 1024u * 1024u;
         if ((unsigned long long)stream->size < target) target = (unsigned)stream->size;
         uint64_t prefill_end = sceKernelGetSystemTimeWide() + 2500000u;
         while (!transfer_cancel && !stream->failed && !stream->complete &&
