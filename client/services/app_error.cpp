@@ -63,7 +63,18 @@ std::string errorMessage(const AppError &e) {
         text = "服务器请求失败";
         break;
     case ErrorKind::ApiRejected:
-        text = "接口拒绝请求";
+        if (e.rawCode == -104)
+            text = "硬币不足";
+        else if (e.rawCode == 34005)
+            text = "超过投币上限";
+        else if (e.rawCode == 34002 || e.rawCode == 34003 || e.rawCode == 34004)
+            text = "无法给该视频投币";
+        else if (e.rawCode == 65006)
+            text = "已经点过赞了";
+        else if (e.rawCode == 65004)
+            text = "还未点赞";
+        else
+            text = "接口拒绝请求";
         break;
     case ErrorKind::InvalidResponse:
         text = "服务器响应无法识别";
