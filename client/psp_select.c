@@ -33,7 +33,7 @@ _Static_assert(sizeof(BiliSceFdSet) == 32, "PSP firmware socket bitmap must be 2
 _Static_assert(sizeof(void *) == 4, "PSPSDK descriptor ABI requires 32-bit pointers");
 #endif
 
-#define SELECT_POLLING_DELAY_IN_us	100
+#define SELECT_POLLING_DELAY_IN_us	2000
 #define SCE_FD_SET(n, p) \
 	((p)->bits[(n) / 32] |= (UINT32_C(1) << ((n) % 32)))
 
@@ -165,6 +165,89 @@ static int __poll_select(int n, fd_set *readfds, fd_set *writefds, fd_set *excep
 	return count;
 }
 
+#ifndef HOST_TEST
+static int __select_sockets_poll(int n, fd_set *readfds, fd_set *writefds,
+                                 fd_set *exceptfds, struct timeval *timeout)
+{
+	SceNetInetPollfd pfds[FD_SETSIZE];
+	int fd_map[FD_SETSIZE];
+	int nfds = 0;
+
+	for (int fd = 0; fd < n; ++fd) {
+		int want_r = readfds && FD_ISSET(fd, readfds);
+		int want_w = writefds && FD_ISSET(fd, writefds);
+		int want_e = exceptfds && FD_ISSET(fd, exceptfds);
+		if (!want_r && !want_w && !want_e) continue;
+		if (__descriptormap[fd] == NULL) {
+			errno = EBADF;
+			return -1;
+		}
+		if (__descriptormap[fd]->type != __DESCRIPTOR_TYPE_SOCKET)
+			return -2; /* mixed or non-socket fds: fall back to polling loop */
+		if (__descriptormap[fd]->descriptor >= 256) {
+			errno = EBADF;
+			return -1;
+		}
+		short events = 0;
+		if (want_r) events |= SCE_NET_INET_POLLIN;
+		if (want_w) events |= SCE_NET_INET_POLLOUT;
+		if (want_e) events |= SCE_NET_INET_POLLPRI;
+		pfds[nfds].fd = __descriptormap[fd]->descriptor;
+		pfds[nfds].events = events;
+		pfds[nfds].revents = 0;
+		fd_map[nfds++] = fd;
+	}
+	if (nfds == 0) return -2;
+
+	int timeout_ms = -1;
+	if (timeout) {
+		if (timeout->tv_sec == 0 && timeout->tv_usec == 0) {
+			timeout_ms = 0;
+		} else if (timeout->tv_sec >= 2000000) {
+			timeout_ms = 2000000000;
+		} else {
+			timeout_ms = (int)(timeout->tv_sec * 1000 + (timeout->tv_usec + 999) / 1000);
+		}
+	}
+
+	int pr = sceNetInetPoll(pfds, (size_t)nfds, timeout_ms);
+	if (pr < 0) {
+		errno = sceNetInetGetErrno();
+		return -1;
+	}
+
+	if (readfds) FD_ZERO(readfds);
+	if (writefds) FD_ZERO(writefds);
+	if (exceptfds) FD_ZERO(exceptfds);
+	if (pr == 0) return 0;
+
+	int count = 0;
+	for (int i = 0; i < nfds; ++i) {
+		short re = pfds[i].revents;
+		if (re & SCE_NET_INET_POLLNVAL) {
+			errno = EBADF;
+			return -1;
+		}
+		if (readfds && (pfds[i].events & SCE_NET_INET_POLLIN) &&
+		    (re & (SCE_NET_INET_POLLIN | SCE_NET_INET_POLLHUP | SCE_NET_INET_POLLERR))) {
+			FD_SET(fd_map[i], readfds);
+			++count;
+		}
+		if (writefds && (pfds[i].events & SCE_NET_INET_POLLOUT) &&
+		    (re & (SCE_NET_INET_POLLOUT | SCE_NET_INET_POLLHUP | SCE_NET_INET_POLLERR))) {
+			FD_SET(fd_map[i], writefds);
+			++count;
+		}
+		if (exceptfds && (pfds[i].events & SCE_NET_INET_POLLPRI) &&
+		    (re & (SCE_NET_INET_POLLPRI | SCE_NET_INET_POLLERR))) {
+			FD_SET(fd_map[i], exceptfds);
+			++count;
+		}
+	}
+	return count;
+}
+#endif
+
 int	select(int n, fd_set *readfds, fd_set *writefds,
 		   fd_set *exceptfds, struct timeval *timeout)
 {
@@ -176,6 +259,11 @@ int	select(int n, fd_set *readfds, fd_set *writefds,
         errno = EINVAL;
         return -1;
     }
+#ifndef HOST_TEST
+    count = __select_sockets_poll(n, readfds, writefds, exceptfds, timeout);
+    if (count != -2)
+        return count;
+#endif
     start_time = clock();
 
 	count = 0;

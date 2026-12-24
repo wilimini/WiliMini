@@ -764,6 +764,7 @@ static int run_decode(int full, char *run_path, size_t path_size, RunStats *stat
     if (ret < 0) goto done;
 
     video_stage = PSP_VIDEO_STAGE_PLAY;
+    unsigned last_net_yield_us = tick_us();
 decode_again:
     while (!quit_requested) {
         if (playback_seeking) {
@@ -855,6 +856,13 @@ decode_again:
         if (playback_seeking) continue;
         if (ret == 1) { ret = 0; goto done; }
         if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) goto done;
+        if (client_playback) {
+            unsigned now_us = tick_us();
+            if (now_us - last_net_yield_us >= 25000u) {
+                sceKernelDelayThread(500);
+                last_net_yield_us = tick_us();
+            }
+        }
     }
 
     if (!quit_requested && stats->eof) {

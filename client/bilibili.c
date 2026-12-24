@@ -35,7 +35,7 @@
 #define BILI_STREAM_CURL_BUFSIZE 0
 #endif
 #ifndef BILI_STREAM_THREAD_PRIORITY
-#define BILI_STREAM_THREAD_PRIORITY 0x28
+#define BILI_STREAM_THREAD_PRIORITY 0x2A
 #endif
 #ifndef BILI_STREAM_USE_RANGE
 #define BILI_STREAM_USE_RANGE 0
@@ -255,10 +255,10 @@ static void network_ensure_buvid3(void) {
 int network_init(void) {
     int mods[]={PSP_MODULE_NET_COMMON,PSP_MODULE_NET_INET};
     for(unsigned i=0;i<2;++i){int r=sceUtilityLoadModule(mods[i]);if(r<0 && (unsigned)r!=SCE_ERROR_MODULE_ALREADY_LOADED)return r;}
-    int r=sceNetInit(1024*1024,0x30,0x1000,0x30,0x1000);if(r<0)return r;
+    int r=sceNetInit(1024*1024,0x28,0x1000,0x28,0x1000);if(r<0)return r;
     if((r=sceNetInetInit())<0)return r;
     if((r=sceNetResolverInit())<0)return r;
-    if((r=sceNetApctlInit(0x8000,0x30))<0)return r;
+    if((r=sceNetApctlInit(0x8000,0x28))<0)return r;
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK)return -1;
     psp_dns_init();
     http_share_init();
@@ -1228,7 +1228,7 @@ static int range_start(const BiliMediaUrl *media, const char *label,
         snprintf(error, error_size, "range_start_create_sync");
         goto fail;
     }
-    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x28,
+    stream->thread = sceKernelCreateThread("bili_range", range_download_thread, 0x2A,
                                             BILI_RANGE_THREAD_STACK, PSP_THREAD_ATTR_USER, NULL);
     if (stream->thread < 0) {
         snprintf(error, error_size, "range_start_create_thread code=%d", stream->thread);
