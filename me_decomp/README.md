@@ -11,6 +11,7 @@ Full C/C++ rewrite of all **16 subsystems** (**1,529 functions**, 100% coverage 
 - `names/`: Ghidra naming & typing overlay (`me_t2img.tsv`, `types.h`) with 0 placeholder names remaining
 - `toolchain/`: Dockerfile and open-source PSPDEV patches for `psp-gcc-4.1.0:local`
 - `tools/`: compilation and instruction-diff verification scripts (`progress.py`, `diff_fn.py`)
+- `vme/`: Virtual Mobile Engine (VME) hardware/ISA specification, all-246-kernel subsystem deep-dive, catalog (`vme_ucodes_catalog.tsv`), and standalone disassembler (`vme_disasm.py`)
 
 ## Build & Verify
 
