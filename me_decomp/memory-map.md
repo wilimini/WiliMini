@@ -14,10 +14,11 @@ word offset are not CPU addresses.
 
 The physical address is the canonical key **within the ME's address space**.
 The CPU-visible address is retained to choose the correct cache/privilege
-attributes. For the VME window, community documentation uses both stripped
-and CPU-visible names, but the actual bit-30-cleared hardware decode has not
-been independently established by this analysis. Do not turn that convention
-into a verified physical address.
+attributes. The [Reload memory map][reload] explicitly lists the VME physical-region bases
+and uses the bit-30-set aliases for register access. PSP's KU1 uncached alias
+is documented in [PSPTEK][psptek] and [PPSSPP's hardware measurements][cache].
+Consequently the VME physical column is KU1-derived within the ME domain,
+not an independently measured bus or SC-backing address.
 
 | Physical address / range (ME domain) | Region | Documented ME-visible access address | Evidence / qualifications |
 | --- | --- | --- | --- |
@@ -28,10 +29,10 @@ into a verified physical address.
 | `0x08300000` | ME firmware code base in shared kernel RAM | `0x88300000` / `0xa8300000` | [Custom Core README][core]; [analysis notes](../docs/me-firmware-661-avc-analysis.md). |
 | `0x08300000..0x0838e193` | Candidate flat decrypted image window | `0x88300000..0x8838e193` | Based on the stated image length; verify the exact input to `diff_fn.py`. |
 | `0x0838e194..0x083ffbff` | Window zeroed at cold boot in reconstructed code | `0x8838e194..0x883ffbff` | Do not assume a table at a pointer in this span is present in the raw file. |
-| Unverified | Four canonical VME Base buffers | `0x44000000..0x44007fff` | [VME header][header], [VME emulator memory][memory]; each buffer is 2048 words (0x2000 bytes). |
-| Unverified | Four canonical VME Top buffers | `0x44020000..0x44027fff` | Same indexing; other mirrors not normalized. |
-| Unverified | VME datapath configuration | `0x440f8000..0x440f81a7` | [VME emulator registers][regs]; 106 32-bit registers in current emulator model. |
-| Unverified | VME DMA control | `0x440ff000..` | [VME header][header], [Reload memory map][reload]; fields depend on command. |
+| `0x04000000..0x04007fff` (KU1-derived) | Four canonical VME Base buffers | `0x44000000..0x44007fff` | [VME header][header], [VME emulator memory][memory]; each buffer is 2048 words (0x2000 bytes). |
+| `0x04020000..0x04027fff` (KU1-derived) | Four canonical VME Top buffers | `0x44020000..0x44027fff` | Same indexing; other mirrors not normalized. |
+| `0x040f8000..0x040f81a7` (KU1-derived) | VME datapath configuration | `0x440f8000..0x440f81a7` | [VME emulator registers][regs]; 106 32-bit registers in current emulator model. |
+| `0x040ff000..` (KU1-derived) | VME DMA control | `0x440ff000..` | [VME header][header], [Reload memory map][reload]; fields depend on command. |
 | `0x1c000000..` (segment-derived) | SoC control MMIO | `0xbc000000..` | [Hardware register header][hw]; hardware decode/individual registers not all independently verified. |
 | `0x1fc00600..0x1fc007ff` (segment-derived) | ME boot and SC/ME command mailbox | `0xbfc00600..0xbfc007ff` | [me_boot_loop.c](src/01_kernel_boot/me_boot_loop.c); retain actual hardware access addresses. |
 
@@ -48,9 +49,9 @@ This is not an instruction for rewriting every literal.
 | `0x003c9a04` | `0x003c9a04` (local eDRAM) | `0x403c9a04` |
 | `0x883c9a04` | `0x083c9a04` (main RAM) | `0x483c9a04` |
 | `0x88300000` | `0x08300000` | `0x48300000` |
-| `0x44001ffc` | Unverified (bit-30-cleared arithmetic value `0x04001ffc` is not established physical backing) | Not a recommendation to DMA to this address |
+| `0x44001ffc` | `0x04001ffc` (KU1-derived ME aperture) | Not a recommendation to DMA to this address |
 
-The first two addresses are **not equivalent** under segment conversion. The documented `0x440xxxxx` aperture is not a normal KSEG0/KSEG1 alias; its numeric overlap after stripping bit 30 with SC VRAM does not establish shared physical backing.
+The first two addresses are **not equivalent** under segment conversion. The documented `0x440xxxxx` aperture is a PSP KU1 uncached alias, not KSEG0/KSEG1. The matching ME physical region is obtained by clearing bit 30; the numerical overlap with SC VRAM does not establish shared physical backing.
 Recover the cold-boot copy/decompression mapping before deciding whether
 a firmware data reference is a relocation, a second copy, or a reconstruction
 error.
@@ -77,10 +78,10 @@ function arguments and address-annotated extern globals. It is not exhaustive:
 computed addresses, GP-relative globals without explicit addresses, indirect
 calls, arrays, and assembly operands require further cross-referencing.
 The `physical_address` column lists documented local/shared RAM locations or
-segment-derived MMIO candidates, qualified by `physical_status`. VME rows
-leave this column empty and retain the documented ME-visible `address`.
-`segment_derived` is a numerical KSEG conversion, not independent proof of
-hardware decode; `unverified_vme` explicitly means the backing is unknown.
+segment-derived MMIO candidates, qualified by `physical_status`. VME rows use the KU1-derived physical address and retain the documented
+ME-visible `address`. `segment_derived` and `ku1_derived` describe numerical
+alias conversions supported by the architecture and upstream mapping, not
+independently measured bus decoding or shared backing.
 No byte data is extracted from Sony binaries.
 
 Confidence:
@@ -162,3 +163,6 @@ or release path. The original decompilation remains unchanged.
 [reload]: https://github.com/mcidclan/psp-media-engine-reload/blob/006ac291d03ce0fb35b2df1567ad55b838e1da17/README.md#memory-map
 [memory]: https://github.com/Th6uD1nk/vme2-next-level/blob/f9178abcf9096923ba0361f5f86a5a082928b438/vmee/memory.py
 [regs]: https://github.com/Th6uD1nk/vme2-next-level/blob/f9178abcf9096923ba0361f5f86a5a082928b438/vmee/registers.py
+
+[psptek]: https://uofw.github.io/upspd/docs/hardware/PSPTEK.htm
+[cache]: https://www.ppsspp.org/docs/psp-hardware/cpu/caches/
