@@ -68,6 +68,13 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -Wno-null-pointer-subtraction -fsan
     client/services/pgc_index.cpp client/services/community_service.cpp client/services/stream_json.cpp \
     -o "$out/pgc-index-test"
 "$out/pgc-index-test"
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -Wno-null-pointer-subtraction -fsanitize=address,undefined \
+    -Idecoder/include -Iplatform/include -Ithird_party/nlohmann -Ithird_party/pystring -Iclient -Iclient/api/wiliwili \
+    tests/video_actions_test.cpp client/api_client.cpp client/services/network.cpp \
+    client/services/pgc_index.cpp client/services/community_service.cpp client/services/stream_json.cpp \
+    client/services/app_error.cpp \
+    -o "$out/video-actions-test"
+"$out/video-actions-test"
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror tests/playback_controls_test.c -lm -o "$out/playback-controls-test"
 "$out/playback-controls-test"
 ${CC:-cc} -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/audio_speed_test.c -lm -o "$out/audio-speed-test"

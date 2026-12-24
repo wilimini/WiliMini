@@ -292,6 +292,26 @@ void App::browseActivate() {
     return;
   }
   if (frame.page.request.kind == BrowseKind::VideoActions) {
+    if (item.next.id == "video-like") {
+      CommunityWrite w;
+      w.action = CommunityAction::LikeVideo;
+      w.id = frame.page.request.id;
+      w.undo = frame.page.videoLiked;
+      communityWrite(w);
+      return;
+    }
+    if (item.next.id == "video-coin-1" || item.next.id == "video-coin-2") {
+      CommunityWrite w;
+      w.action = CommunityAction::CoinVideo;
+      w.id = frame.page.request.id;
+      w.multiply = item.next.id == "video-coin-2" ? 2 : 1;
+      communityWrite(w);
+      return;
+    }
+    if (item.next.id == "video-coin-done") {
+      status_ = "已达投币上限";
+      return;
+    }
     if (item.next.id == "restart") {
       browseBack();
       requestPlayback(true);
@@ -739,7 +759,26 @@ void App::commitCommunityWrite() {
     items[2].title = activeComment_.comment.action == 1 ? "取消点赞" : "点赞";
     items[3].title = activeComment_.comment.action == 2 ? "取消点踩" : "点踩";
   }
-  if (jobWrite_.action == CommunityAction::LikeDynamic ||
+  if (jobWrite_.action == CommunityAction::LikeVideo ||
+      jobWrite_.action == CommunityAction::CoinVideo) {
+    for (auto &entry : navigation_.entries()) {
+      auto *page = std::get_if<DetailRoute>(&entry.state);
+      if (!page || std::to_string(page->detail.card.aid) != jobWrite_.id)
+        continue;
+      if (jobWrite_.action == CommunityAction::LikeVideo) {
+        if (jobWrite_.undo) {
+          if (page->detail.like > 0) --page->detail.like;
+        } else {
+          ++page->detail.like;
+        }
+      } else {
+        page->detail.coin += static_cast<uint64_t>(jobWrite_.multiply == 2 ? 2 : 1);
+      }
+    }
+  }
+  if (jobWrite_.action == CommunityAction::LikeVideo ||
+      jobWrite_.action == CommunityAction::CoinVideo ||
+      jobWrite_.action == CommunityAction::LikeDynamic ||
       jobWrite_.action == CommunityAction::Follow ||
       jobWrite_.action == CommunityAction::FollowSeason ||
       jobWrite_.action == CommunityAction::Collect ||
@@ -748,7 +787,12 @@ void App::commitCommunityWrite() {
     if (screen() == Screen::Browse)
       browseRefresh();
   }
-  status_ = "操作成功";
+  if (jobWrite_.action == CommunityAction::LikeVideo)
+    status_ = jobWrite_.undo ? "已取消点赞" : "已点赞";
+  else if (jobWrite_.action == CommunityAction::CoinVideo)
+    status_ = jobWrite_.multiply == 2 ? "已投 2 币" : "已投 1 币";
+  else
+    status_ = "操作成功";
 }
 
 #if BILI_EXTENDED_FEATURES

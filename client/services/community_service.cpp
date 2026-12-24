@@ -435,13 +435,36 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
       for (const auto &item : array(later.value.data, "list"))
         if (str(item, "aid") == r.id)
           out.followed = true;
+      auto rel = api_.get(Api::VideoRelation, {{"aid", r.id}}, false, op);
+      if (rel) {
+        out.videoLiked = flag(rel.value.data, "like");
+        out.videoCoins = std::max(0, number(rel.value.data, "coin"));
+      }
     }
-    out.items = {link(BrowseKind::Text, "本地稍后观看", "local-later"),
-                 link(BrowseKind::Text,
-                      out.followed ? "从云端稍后再看移除" : "加入云端稍后再看",
-                      "cloud-later"),
-                 link(BrowseKind::ChooseCollection, "选择收藏夹", r.id),
-                 link(BrowseKind::Text, "从头播放", "restart")};
+    auto likeItem = link(BrowseKind::Text,
+                         out.videoLiked ? "取消点赞" : "点赞", "video-like");
+    if (out.videoLiked)
+      likeItem.subtitle = "已点赞";
+    out.items.push_back(std::move(likeItem));
+    if (out.videoCoins >= 2) {
+      auto coinDone = link(BrowseKind::Text, "已投 2 币", "video-coin-done");
+      coinDone.subtitle = "已达投币上限";
+      out.items.push_back(std::move(coinDone));
+    } else if (out.videoCoins == 1) {
+      auto coinMore = link(BrowseKind::Text, "再投 1 币", "video-coin-1");
+      coinMore.subtitle = "已投 1 币";
+      out.items.push_back(std::move(coinMore));
+    } else {
+      out.items.push_back(link(BrowseKind::Text, "投 1 币", "video-coin-1"));
+      out.items.push_back(link(BrowseKind::Text, "投 2 币", "video-coin-2"));
+    }
+    out.items.push_back(link(BrowseKind::ChooseCollection, "选择收藏夹", r.id));
+    out.items.push_back(link(BrowseKind::Text, "本地稍后观看", "local-later"));
+    out.items.push_back(link(BrowseKind::Text,
+                             out.followed ? "从云端稍后再看移除"
+                                          : "加入云端稍后再看",
+                             "cloud-later"));
+    out.items.push_back(link(BrowseKind::Text, "从头播放", "restart"));
     return {std::move(out), {}};
   }
   case BrowseKind::ChooseCollection:
@@ -1110,6 +1133,16 @@ Result<ApiResponse> CommunityService::write(const CommunityWrite &w,
       if (w.seasonId)
         p.emplace_back("sid", std::to_string(w.seasonId));
     }
+    break;
+  case CommunityAction::LikeVideo:
+    endpoint = Api::LikeWeb;
+    p.insert(p.end(), {{"aid", w.id}, {"like", w.undo ? "2" : "1"}});
+    break;
+  case CommunityAction::CoinVideo:
+    endpoint = Api::CoinWeb;
+    p.insert(p.end(), {{"aid", w.id},
+                       {"multiply", w.multiply == 2 ? "2" : "1"},
+                       {"select_like", "0"}});
     break;
   case CommunityAction::LikeDynamic:
     endpoint = Api::DynamicLike;

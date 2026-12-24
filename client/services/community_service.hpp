@@ -96,8 +96,12 @@ struct BrowsePage {
   bool pgcHasMore = false;
 #endif
   bool followed = false;
+  bool videoLiked = false;
+  int videoCoins = 0;
 };
 enum class CommunityAction {
+  LikeVideo,
+  CoinVideo,
   LikeDynamic,
   LikeComment,
   HateComment,
@@ -116,6 +120,7 @@ struct CommunityWrite {
   CommunityAction action = CommunityAction::AddComment;
   std::string oid, id, root, parent, text;
   int type = 1;
+  int multiply = 1;
   bool undo = false;
   uint64_t aid = 0, cid = 0, seasonId = 0, episodeId = 0;
   int progress = 0, duration = 0;
