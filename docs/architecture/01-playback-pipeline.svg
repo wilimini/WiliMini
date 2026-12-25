@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="810" viewBox="0 0 1440 810" role="img" aria-label="Heterogeneous playback pipeline">
+<title>Heterogeneous playback pipeline</title>
+<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#394A5D"/></marker><marker id="ctrl" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#657689"/></marker></defs>
+<rect width="1440" height="810" fill="#FFFFFF"/>
+<text x="48" y="43" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="start" letter-spacing="1.8">WILIMINI  /  PLAYBACK ARCHITECTURE</text>
+<text x="48" y="91" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="700" text-anchor="start" letter-spacing="0">Heterogeneous playback pipeline</text>
+<text x="50" y="122" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="400" text-anchor="start" letter-spacing="0">H.264 High Profile  •  native decoding on PSP  •  default Custom Core path</text>
+<text x="1391" y="48" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="end" letter-spacing="0">FIG. 01</text>
+<rect x="48" y="160" width="490" height="555" rx="10" fill="#E8F1FD" stroke="#3674B6" stroke-width="2.2"/>
+<rect x="49" y="161" width="488" height="61" rx="8" fill="#3674B6" stroke="#3674B6" stroke-width="0"/>
+<rect x="49" y="208" width="488" height="14" rx="0" fill="#3674B6" stroke="#3674B6" stroke-width="0"/>
+<text x="66" y="188" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">SC</text>
+<text x="66" y="209" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Main Allegrex CPU</text>
+<rect x="638" y="160" width="370" height="322" rx="10" fill="#E7F5EF" stroke="#27845D" stroke-width="2.2"/>
+<rect x="639" y="161" width="368" height="61" rx="8" fill="#27845D" stroke="#27845D" stroke-width="0"/>
+<rect x="639" y="208" width="368" height="14" rx="0" fill="#27845D" stroke="#27845D" stroke-width="0"/>
+<text x="656" y="188" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">ME CPU</text>
+<text x="656" y="209" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Media Engine Allegrex CPU</text>
+<rect x="638" y="530" width="370" height="185" rx="10" fill="#FFF1DF" stroke="#B87524" stroke-width="2.2"/>
+<rect x="639" y="531" width="368" height="61" rx="8" fill="#B87524" stroke="#B87524" stroke-width="0"/>
+<rect x="639" y="578" width="368" height="14" rx="0" fill="#B87524" stroke="#B87524" stroke-width="0"/>
+<text x="656" y="558" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">AVC ASIC</text>
+<text x="656" y="579" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Dedicated H.264 motion-compensation hardware</text>
+<rect x="1108" y="160" width="284" height="555" rx="10" fill="#F1EBFA" stroke="#8056AE" stroke-width="2.2"/>
+<rect x="1109" y="161" width="282" height="61" rx="8" fill="#8056AE" stroke="#8056AE" stroke-width="0"/>
+<rect x="1109" y="208" width="282" height="14" rx="0" fill="#8056AE" stroke="#8056AE" stroke-width="0"/>
+<text x="1126" y="188" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">GE</text>
+<text x="1126" y="209" fill="#fff" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Graphics Engine</text>
+<rect x="73" y="249" width="190" height="73" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="168.0" y="278" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Network I/O</text>
+<text x="168.0" y="303" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">HTTP range reads</text>
+<rect x="318" y="249" width="195" height="73" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="415.5" y="278" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Demuxer</text>
+<text x="415.5" y="303" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">MOV / FLV</text>
+<path d="M263,285 L318,285" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="318" y="370" width="195" height="98" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="415.5" y="399" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Entropy decode</text>
+<text x="415.5" y="424" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">CABAC / CAVLC</text>
+<text x="415.5" y="445" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">MB modes + residuals</text>
+<path d="M415,322 L415,370" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="73" y="370" width="190" height="98" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="168.0" y="399" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">AAC decode</text>
+<text x="168.0" y="424" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">PCM samples</text>
+<path d="M366,322 L366,345 L168,345 L168,370" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="73" y="515" width="190" height="73" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="168.0" y="544" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">PCM output</text>
+<text x="168.0" y="569" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Audio clock</text>
+<path d="M168,468 L168,515" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="318" y="610" width="195" height="82" rx="6" fill="#fff" stroke="#3674B6" stroke-width="1.6"/>
+<text x="415.5" y="639" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Frame pacer</text>
+<text x="415.5" y="664" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Present by audio PTS</text>
+<path d="M263,552 L290,552 L290,651 L318,651" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<text x="299" y="577" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start" letter-spacing="0">clock</text>
+<text x="168" y="650" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" text-anchor="middle" letter-spacing="0">Audio out</text>
+<path d="M168,588 L168,629" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="663" y="249" width="320" height="151" rx="6" fill="#fff" stroke="#27845D" stroke-width="1.6"/>
+<text x="823.0" y="278" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Frame reconstruction</text>
+<text x="823.0" y="303" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Intra prediction</text>
+<text x="823.0" y="324" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">4×4 / 8×8 inverse transform</text>
+<text x="823.0" y="345" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Residual add + software MC fallback</text>
+<path d="M513,419 L568,419 L568,324 L663,324" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="607" y="357" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">MB data</text>
+<text x="607" y="373" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">commands</text>
+<rect x="663" y="611" width="320" height="83" rx="6" fill="#fff" stroke="#B87524" stroke-width="1.6"/>
+<text x="823.0" y="640" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Motion compensation</text>
+<text x="823.0" y="665" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Luma / chroma + weighted prediction</text>
+<path d="M705,400 L705,503 L620,503 L620,652 L663,652" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<path d="M983,652 L1028,652 L1028,503 L946,503 L946,400" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="697" y="495" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="end" letter-spacing="0">MC commands</text>
+<text x="955" y="495" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start" letter-spacing="0">Predicted pixels</text>
+<rect x="1133" y="249" width="234" height="100" rx="6" fill="#fff" stroke="#8056AE" stroke-width="1.6"/>
+<text x="1250.0" y="278" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Color space conversion</text>
+<text x="1250.0" y="303" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">YUV420P → RGBA8888</text>
+<text x="1250.0" y="324" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Five-pass CLUT</text>
+<path d="M983,324 L1133,324" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="1057" y="307" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle" letter-spacing="0">YUV420P</text>
+<rect x="1133" y="413" width="234" height="94" rx="6" fill="#fff" stroke="#8056AE" stroke-width="1.6"/>
+<text x="1250.0" y="442" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Scale &amp; composite</text>
+<text x="1250.0" y="467" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Subtitles / OSD / danmaku</text>
+<path d="M1250,349 L1250,413" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="1133" y="610" width="234" height="82" rx="6" fill="#fff" stroke="#8056AE" stroke-width="1.6"/>
+<text x="1250.0" y="639" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Display framebuffer</text>
+<text x="1250.0" y="664" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">PSP LCD / video output</text>
+<path d="M1250,507 L1250,610" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<path d="M513,651 L579,651 L579,739 L1085,739 L1085,460 L1133,460" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<text x="932" y="731" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" text-anchor="middle" letter-spacing="0">Presentation timing / GE submission</text>
+<path d="M48,770 L1392,770" fill="none" stroke="#D6DEE7" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="48" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Solid arrows: logical media data   ·   Dashed arrows: commands and timing</text>
+<text x="1392" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="end" letter-spacing="0">Not a physical interconnect diagram</text>
+</svg>
