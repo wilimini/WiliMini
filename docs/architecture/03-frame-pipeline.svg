@@ -6,16 +6,16 @@
 <path d="M235,79 L1374,79" fill="none" stroke="#34465D" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arr)"/>
 <text x="1370" y="62" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#253546" font-weight="400" text-anchor="end">Time</text>
 <text x="48" y="131" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#253546" font-weight="600" text-anchor="start">SC</text>
-<text x="48" y="153" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">single CPU core</text>
+<text x="48" y="153" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Main CPU</text>
 <path d="M235,171 L1374,171" fill="none" stroke="#D9DFE5" stroke-width="1" stroke-linejoin="round"/>
 <text x="48" y="243" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#253546" font-weight="600" text-anchor="start">ME CPU</text>
-<text x="48" y="265" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">frame reconstruction</text>
+<text x="48" y="265" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Reconstruction</text>
 <path d="M235,283 L1374,283" fill="none" stroke="#D9DFE5" stroke-width="1" stroke-linejoin="round"/>
 <text x="48" y="355" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#253546" font-weight="600" text-anchor="start">AVC ASIC</text>
-<text x="48" y="377" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">block-level MC</text>
+<text x="48" y="377" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Motion compensation</text>
 <path d="M235,395 L1374,395" fill="none" stroke="#D9DFE5" stroke-width="1" stroke-linejoin="round"/>
 <text x="48" y="467" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#253546" font-weight="600" text-anchor="start">GE</text>
-<text x="48" y="489" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">frame presentation</text>
+<text x="48" y="489" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Display</text>
 <path d="M235,507 L1374,507" fill="none" stroke="#D9DFE5" stroke-width="1" stroke-linejoin="round"/>
 <rect x="244" y="111" width="112" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
 <text x="300.0" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Network</text>
@@ -24,15 +24,15 @@
 <rect x="559" y="111" width="116" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
 <text x="617.0" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Network</text>
 <rect x="684" y="111" width="241" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
-<text x="804.5" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Later frame: entropy</text>
+<text x="804.5" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Later frame</text>
 <rect x="934" y="111" width="115" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
 <text x="991.5" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Network</text>
 <rect x="1058" y="111" width="304" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
-<text x="1210.0" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Later frame: entropy</text>
+<text x="1210.0" y="140" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Later frame</text>
 <rect x="244" y="223" width="296" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
 <text x="392.0" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Earlier frame</text>
 <rect x="550" y="223" width="350" height="46" rx="2" fill="#E3EBF5" stroke="#435D7C" stroke-width="1.8"/>
-<text x="725.0" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#26384C" font-weight="600" text-anchor="middle">Reconstruct (including MC waits)</text>
+<text x="725.0" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#26384C" font-weight="600" text-anchor="middle">Frame reconstruction</text>
 <rect x="925" y="223" width="370" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
 <text x="1110.0" y="252" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" fill="#56616D" font-weight="400" text-anchor="middle">Later frame</text>
 <rect x="270" y="335" width="53" height="46" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
@@ -57,13 +57,13 @@
 <text x="561" y="199" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#34465D" font-weight="600" text-anchor="start">Commands ready</text>
 <path d="M900,269 L900,425 L1000,425 L1000,447" fill="none" stroke="#435D7C" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="5 5" marker-end="url(#arr)"/>
 <text x="910" y="305" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#34465D" font-weight="600" text-anchor="start">YUV ready</text>
-<text x="1010" y="417" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Audio clock permits presentation</text>
+<text x="1010" y="417" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">A/V sync</text>
 <rect x="48" y="540" width="25" height="17" rx="2" fill="#E3EBF5" stroke="#435D7C" stroke-width="1.8"/>
-<text x="83" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Follow one frame</text>
+<text x="83" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Selected frame</text>
 <rect x="265" y="540" width="25" height="17" rx="2" fill="#F4F5F6" stroke="#B5BEC8" stroke-width="1"/>
-<text x="300" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Other frames / network work</text>
+<text x="300" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Other work</text>
 <rect x="568" y="540" width="25" height="17" rx="2" fill="#F2E7D7" stroke="#8D765A" stroke-width="1.6"/>
-<text x="603" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Its AVC operations</text>
+<text x="603" y="554" font-family="DejaVu Sans, Arial, sans-serif" font-size="15" fill="#253546" font-weight="400" text-anchor="start">Motion compensation</text>
 <path d="M48,577 L1390,577" fill="none" stroke="#D6DCE3" stroke-width="1" stroke-linejoin="round"/>
-<text x="48" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Illustrative dependencies and overlap, not a measured trace. Frame lengths and request counts are schematic.</text>
+<text x="48" y="599" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" fill="#596879" font-weight="400" text-anchor="start">Conceptual timing; not a measured trace.</text>
 </svg>

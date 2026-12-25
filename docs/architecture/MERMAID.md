@@ -10,30 +10,29 @@ dashed arrows denote control or timing.
 flowchart LR
     subgraph SC["SC · main Allegrex CPU"]
         direction TB
-        NET["Network I/O<br/>HTTP range reads"] --> DEMUX["Demuxer<br/>MOV / FLV"]
-        DEMUX --> ENT["H.264 entropy decode<br/>CABAC / CAVLC"]
-        DEMUX --> AAC["AAC decode"]
-        AAC --> PCM["PCM output"]
-        PCM --> AUDIO["Audio out"]
-        PCM -. audio clock .-> PACER["Frame pacer"]
+        NET["Download"] --> DEMUX["Demuxing"]
+        DEMUX --> ENT["Entropy decoding<br/>CABAC / CAVLC"]
+        DEMUX --> AAC["AAC decoding"]
+        AAC --> PCM["Audio output"]
+        PCM -. audio clock .-> PACER["A/V sync"]
     end
     subgraph ME["ME CPU · Media Engine"]
-        RECON["Frame reconstruction<br/>Intra prediction<br/>4x4 / 8x8 inverse transform<br/>Residual add / software MC fallback"]
+        RECON["Frame reconstruction<br/>Intra prediction<br/>Inverse transform<br/>Residual addition"]
     end
     subgraph AVC["AVC ASIC"]
-        MC["Hardware motion compensation<br/>Luma / chroma / weighted prediction"]
+        MC["Motion compensation"]
     end
     subgraph GE["GE · Graphics Engine"]
         direction TB
-        CSC["Color space conversion<br/>YUV420P to RGBA8888<br/>Five-pass CLUT"]
-        CSC --> COMPOSE["Scale and composite<br/>OSD / subtitles / danmaku"]
-        COMPOSE --> FB["Display framebuffer"]
+        CSC["Color space conversion"]
+        CSC --> COMPOSE["Scale and composite"]
+        COMPOSE --> FB["Display"]
     end
-    ENT -->|Macroblock commands| RECON
+    ENT -->|Frame commands| RECON
     RECON -. MC commands .-> MC
-    MC -->|Predicted pixels| RECON
-    RECON -->|YUV420P| CSC
-    PACER -. Presentation timing and submission .-> COMPOSE
+    MC -->|Prediction| RECON
+    RECON -->|YUV| CSC
+    PACER -. Presentation control .-> COMPOSE
 ```
 
 ## (b) Memory and interconnect
@@ -42,20 +41,20 @@ flowchart LR
 flowchart TB
     subgraph SYS["System group"]
         direction TB
-        SC["SC<br/>Read compressed data<br/>Write commands"]
-        GE["GE<br/>Read YUV planes"]
-        VRAM["GE eDRAM (VRAM)<br/>2 MiB default · display buffers"]
-        SYSBUS["System Bus (AHB)"]
+        SC["SC<br/>Main CPU"]
+        GE["GE<br/>Graphics Engine"]
+        VRAM["GE eDRAM (VRAM)<br/>Display buffers"]
+        SYSBUS["System Bus"]
         SC <--> SYSBUS
         GE <--> SYSBUS
         GE <--> VRAM
     end
     subgraph MEDIA["Media Engine group"]
         direction TB
-        ME["ME CPU<br/>Read commands<br/>Write YUV planes"]
-        AVC["AVC ASIC<br/>Motion compensation"]
-        MEDRAM["ME eDRAM<br/>2 / 4 MiB · reference frames"]
-        MEBUS["Media Engine Bus (AHB)"]
+        ME["ME CPU<br/>Media Engine"]
+        AVC["AVC ASIC<br/>H.264 accelerator"]
+        MEDRAM["ME eDRAM<br/>Reference frames"]
+        MEBUS["Media Engine Bus"]
         ME <--> MEBUS
         AVC <--> MEBUS
         MEDRAM <--> MEBUS
@@ -63,7 +62,7 @@ flowchart TB
     end
     SYSBUS <--> DDR["DDR controller"]
     MEBUS <--> DDR
-    DDR <--> RAM["Shared RAM / main DDR<br/>Network buffers · ME command ring · YUV420P planes"]
+    DDR <--> RAM["Shared RAM (DDR)<br/>Network buffers · ME command ring · YUV frames"]
 ```
 
 Only the hardware relevant to this playback path is shown. Buffer
@@ -87,17 +86,17 @@ sequenceDiagram
     par SC handles later work
         SC->>SC: Interleave network and entropy decoding
     and ME reconstructs the selected frame
-        ME->>ME: Intra prediction / inverse transform
+        ME->>ME: Reconstruction
         loop Hardware MC requests as needed
-            ME->>AVC: Motion compensation parameters
-            AVC-->>ME: Predicted pixels
+            ME->>AVC: MC parameters
+            AVC-->>ME: Prediction
         end
         ME->>ME: Complete frame reconstruction
         ME-->>SC: YUV frame ready
     and GE handles an earlier ready frame
-        GE->>GE: Color space conversion / composition
+        GE->>GE: Rendering
     end
-    Note over SC,GE: Audio clock determines when to present
+    Note over SC,GE: A/V synchronization
     SC->>GE: Submit selected ready YUV frame
-    GE->>GE: Color space conversion / composition
+    GE->>GE: Rendering
 ```

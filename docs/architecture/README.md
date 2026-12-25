@@ -1,6 +1,6 @@
 # WiliMini playback architecture
 
-Draft diagrams for review, covering the native Custom Core playback path. Each diagram has a distinct purpose: the logical pipeline, the relevant hardware and memory topology, and the conceptual execution timeline. They intentionally omit unused blocks.
+Draft diagrams for review, covering the native Custom Core playback path. The diagrams show only the main stages; implementation details are given in the accompanying prose. Each diagram has a distinct purpose: the logical pipeline, the relevant hardware and memory topology, and the conceptual execution timeline. They intentionally omit unused blocks.
 
 **Text alternatives:** [Mermaid diagrams and source](MERMAID.md) · [Plain ASCII diagrams](architecture.txt).
 
@@ -8,7 +8,7 @@ Draft diagrams for review, covering the native Custom Core playback path. Each d
 
 ![Heterogeneous playback pipeline](01-playback-pipeline.svg)
 
-The SC runs the network client, demultiplexer, H.264 entropy decoder and AAC software decoder. The ME CPU reconstructs video frames and invokes the AVC ASIC for supported motion compensation and weighted prediction operations. The GE performs color space conversion, scaling and composition. The audio clock drives presentation; the SC submits work to the GE. The arrows show logical relationships, not direct physical wires between the processors.
+The SC runs the network client, demultiplexer, H.264 entropy decoder and AAC software decoder. The ME CPU reconstructs video frames and invokes the AVC ASIC for supported motion compensation and weighted prediction operations. The GE performs color space conversion, scaling and composition. The audio clock drives presentation; the SC submits work to the GE. More specifically, the entropy decoder handles CABAC/CAVLC, the ME uses 4×4/8×8 inverse transforms and software motion compensation when necessary, the AVC supports luma/chroma and weighted prediction, and the GE uses five-pass CLUT conversion from YUV420P to RGBA8888. The arrows show logical relationships, not direct physical wires between the processors.
 
 ## 2. Memory and interconnect
 
