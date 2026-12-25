@@ -260,82 +260,90 @@ sequenceDiagram
 <summary>ASCII 字符画</summary>
 
 ```text
-WILIMINI // Native H.264 playback
+WILIMINI // Native H.264 playback (Custom Core)
 
-(a) PLAYBACK PIPELINE
+(a) LOGICAL PLAYBACK PIPELINE
+=============================
 
-+---------------------------- SC ------------------------------+
-|                                                             |
-|  Download --> Demuxing --> Entropy decoding                 |
-|                   |                 |                       |
-|                   v                 |                       |
-|               AAC decoding          |                       |
-|                   |                 |                       |
-|                   v                 |                       |
-|               Audio output          |                       |
-|                   :                 |                       |
-|  A/V sync <.......: audio clock     |                       |
-+------:------------------------------|-----------------------+
-       :                              | Frame commands
-       :                              v
-       :       +---------------- ME CPU ----------------+
-       :       | Frame reconstruction                   |
-       :       | Intra prediction                       |
-       :       | Inverse transform                      |
-       :       | Residual addition                      |
-       :       +-------:--------------------^-------+----+
-       :               : MC parameters      |       |
-       :               v                    |       |
-       :       +---------- AVC ASIC --------+---+   | YUV
-       :       | Motion compensation            |   |
-       :       +--------------------------------+   |
-       :                                            v
-       :       +----------------- GE --------------------+
-       :       | Color space conversion                  |
-       :       |                 |                       |
-       :       |                 v                       |
-       +.......> Scale and composite                     |
-               |                 |                       |
-               |                 v                       |
-               | Display                                 |
-               +-----------------------------------------+
++-------------------- SC (main Allegrex CPU) ---------------------+
+|                                                                |
+|  Network I/O --> Demuxer --> H.264 entropy decode               |
+|                     |        (CABAC / CAVLC)                   |
+|                     v                |                         |
+|                  AAC decode          |                         |
+|                     |                |                         |
+|                     v                |                         |
+|                  PCM output          |                         |
+|                     |                |                         |
+|                     v                |                         |
+|                  Audio out           |                         |
+|                     :                |                         |
+|  Frame pacer <......: audio clock    |                         |
++--------:-----------------------------|-------------------------+
+         :                             | Macroblock commands
+         :                             v
+         :       +---------------- ME CPU ----------------+
+         :       | Intra prediction, inverse transform    |
+         :       | Residual add, software MC fallback     |
+         :       +-------:--------------------^-------+----+
+         :               : MC commands        |       |
+         :               v                    |       |
+         :       +---------- AVC ASIC --------+---+   | YUV420P
+         :       | Hardware motion compensation   |   |
+         :       | Luma/chroma, weighted prediction|   |
+         :       +---------------------------------+   |
+         :                                             |
+         :                                             v
+         :       +---------------- GE --------------------+
+         :       | Color space conversion (five-pass CLUT)|
+         :       |                 |                      |
+         :       |                 v                      |
+         +.......> Scale & compose (OSD, subtitles, etc.) |
+                 |                 |                      |
+                 |                 v                      |
+                 | Display framebuffer                    |
+                 +----------------------------------------+
 
-Solid: data flow. Dotted: control.
+Solid arrows: logical media data. Dotted arrows: control/timing.
 
 
 (b) MEMORY AND INTERCONNECT
+===========================
 
-+----------- SYSTEM GROUP ----------+  +--------- MEDIA ENGINE GROUP ---------+
-|                   +------------+  |  |                                      |
-|                   | GE eDRAM   |  |  | +----------+  +----------+ +-------+ |
-|                   | (VRAM)     |  |  | | ME CPU   |.>| AVC ASIC | | ME    | |
-|                   +-----+------+  |  | +----+-----+  +-----+----+ | eDRAM | |
-|                         |         |  |      |              |      +---+---+ |
-| +---------+       +-----+------+  |  |      |              |          |     |
-| | SC      |       | GE         |  |  |      |              |          |     |
-| +----+----+       +-----+------+  |  |      |              |          |     |
-|      |                  |         |  |      |              |          |     |
-|      +------------------+         |  |      +--------------+----------+     |
-|       SYSTEM BUS        |         |  |       MEDIA ENGINE BUS         |     |
-+-------------------------|---------+  +--------------------------------|-----+
-                          |                                               |
-                          +----------+              +---------------------+
++---------- SYSTEM GROUP ----------+  +------------- MEDIA ENGINE GROUP -------------+
+|                   +------------+ |  |                                              |
+|                   | GE eDRAM   | |  | +----------+       +----------+ +----------+ |
+|                   | (VRAM)     | |  | | ME CPU   |......>| AVC ASIC | | ME eDRAM | |
+|                   | 2 MiB def. | |  | | YUV out  | regs  | MC       | | 2/4 MiB  | |
+|                   +-----+------+ |  | +----+-----+       +----+-----+ +-----+----+ |
+|                         |        |  |      |                  |             |      |
+| +---------+       +-----+------+ |  |      |                  |             |      |
+| | SC      |       | GE         | |  |      |                  |             |      |
+| | cmd out |       | YUV read   | |  |      |                  |             |      |
+| +----+----+       +-----+------+ |  |      |                  |             |      |
+|      |                  |        |  |      |                  |             |      |
+|      +------------------+        |  |      +------------------+-------------+      |
+|      SYSTEM BUS (AHB)   |        |  |      ME BUS (AHB)       |                    |
++-------------------------|--------+  +-------------------------|--------------------+
+                          |                                     |
+                          +----------+              +-----------+
                                      |              |
                                 +----+--------------+----+
                                 |    DDR controller      |
                                 +-----------+------------+
                                             |
                     +-----------------------+-----------------------+
-                    | SHARED RAM (DDR)                              |
+                    | SHARED RAM / MAIN DDR (32 or 64 MiB)          |
                     | +-------------+ +------------+ +------------+ |
                     | | Network     | | ME command | | Decoded    | |
-                    | | buffers     | | ring       | | YUV frames | |
+                    | | buffers     | | ring       | | YUV planes | |
                     | +-------------+ +------------+ +------------+ |
                     +-----------------------------------------------+
 
-GE eDRAM is VRAM. ME eDRAM is a separate storage resource.
-Logical buffers are shown, not physical addresses.
-
+GE eDRAM is VRAM (the normal enabled size is 2 MiB), not an extra
+memory in addition to VRAM. ME eDRAM is a separate storage resource.
+The DDR panel lists logical buffer uses, not physical addresses.
+Only active playback components are shown; bus topology is simplified.
 ```
 
 </details>
