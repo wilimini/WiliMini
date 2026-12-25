@@ -220,18 +220,141 @@ WiliMini 让 PSP 也可以直接浏览 B 站内容：
 
 WiliMini 在 PSP 本机完成整个播放流程。主处理器（SC）解析压缩数据，ME CPU 重建图像并调用独立 AVC 硬件加速运动补偿，GE 负责色彩空间转换和最终显示。音频时钟驱动视频呈现，网络下载与解码并行。
 
-```mermaid
-flowchart LR
-    SC["SC（主处理器）<br/>解封装 / H.264 熵解码 / AAC 解码"]
-    ME["ME CPU（媒体引擎处理器）<br/>帧内预测 / 整数反变换 / 残差重建"]
-    AVC["AVC ASIC<br/>硬件运动补偿 / 加权预测"]
-    GE["GE（图形引擎）<br/>色彩空间转换 / 缩放 / 画面合成"]
+<p align="center">
+  <img src="docs/architecture/01-playback-pipeline.svg" alt="Native H.264 playback pipeline" width="100%"/>
+</p>
+<p align="center">
+  <img src="docs/architecture/02-memory-interconnect.svg" alt="Memory and interconnect" width="100%"/>
+</p>
 
-    SC -->|"宏块预测信息与残差系数"| ME
-    ME -->|"运动补偿参数"| AVC
-    AVC -->|"预测结果"| ME
-    ME -->|"重建后的 YUV420P 图像"| GE
+```mermaid
+sequenceDiagram
+    participant SC as SC (one CPU core)
+    participant ME as ME CPU
+    participant AVC as AVC ASIC
+    participant GE as GE
+    SC->>SC: Network, demux, entropy decode
+    SC-->>ME: Publish macroblock commands
+    par SC handles later work
+        SC->>SC: Interleave network and entropy decoding
+    and ME reconstructs the selected frame
+        ME->>ME: Reconstruction
+        loop Hardware MC requests as needed
+            ME->>AVC: MC parameters
+            AVC-->>ME: Prediction
+        end
+        ME->>ME: Complete frame reconstruction
+        ME-->>SC: YUV frame ready
+    and GE handles an earlier ready frame
+        GE->>GE: Rendering
+    end
+    Note over SC,GE: A/V synchronization
+    SC->>GE: Submit selected ready YUV frame
+    GE->>GE: Rendering
 ```
+
+<details>
+<summary>ASCII 字符画</summary>
+
+```text
+WILIMINI // Native H.264 playback
+
+(a) PLAYBACK PIPELINE
+
++---------------------------- SC ------------------------------+
+|                                                             |
+|  Download --> Demuxing --> Entropy decoding                 |
+|                   |                 |                       |
+|                   v                 |                       |
+|               AAC decoding          |                       |
+|                   |                 |                       |
+|                   v                 |                       |
+|               Audio output          |                       |
+|                   :                 |                       |
+|  A/V sync <.......: audio clock     |                       |
++------:------------------------------|-----------------------+
+       :                              | Frame commands
+       :                              v
+       :       +---------------- ME CPU ----------------+
+       :       | Frame reconstruction                   |
+       :       | Intra prediction                       |
+       :       | Inverse transform                      |
+       :       | Residual addition                      |
+       :       +-------:--------------------^-------+----+
+       :               : MC parameters      |       |
+       :               v                    |       |
+       :       +---------- AVC ASIC --------+---+   | YUV
+       :       | Motion compensation            |   |
+       :       +--------------------------------+   |
+       :                                            v
+       :       +----------------- GE --------------------+
+       :       | Color space conversion                  |
+       :       |                 |                       |
+       :       |                 v                       |
+       +.......> Scale and composite                     |
+               |                 |                       |
+               |                 v                       |
+               | Display                                 |
+               +-----------------------------------------+
+
+Solid: data flow. Dotted: control.
+
+
+(b) MEMORY AND INTERCONNECT
+
++----------- SYSTEM GROUP ----------+  +--------- MEDIA ENGINE GROUP ---------+
+|                   +------------+  |  |                                      |
+|                   | GE eDRAM   |  |  | +----------+  +----------+ +-------+ |
+|                   | (VRAM)     |  |  | | ME CPU   |.>| AVC ASIC | | ME    | |
+|                   +-----+------+  |  | +----+-----+  +-----+----+ | eDRAM | |
+|                         |         |  |      |              |      +---+---+ |
+| +---------+       +-----+------+  |  |      |              |          |     |
+| | SC      |       | GE         |  |  |      |              |          |     |
+| +----+----+       +-----+------+  |  |      |              |          |     |
+|      |                  |         |  |      |              |          |     |
+|      +------------------+         |  |      +--------------+----------+     |
+|       SYSTEM BUS        |         |  |       MEDIA ENGINE BUS         |     |
++-------------------------|---------+  +--------------------------------|-----+
+                          |                                               |
+                          +----------+              +---------------------+
+                                     |              |
+                                +----+--------------+----+
+                                |    DDR controller      |
+                                +-----------+------------+
+                                            |
+                    +-----------------------+-----------------------+
+                    | SHARED RAM (DDR)                              |
+                    | +-------------+ +------------+ +------------+ |
+                    | | Network     | | ME command | | Decoded    | |
+                    | | buffers     | | ring       | | YUV frames | |
+                    | +-------------+ +------------+ +------------+ |
+                    +-----------------------------------------------+
+
+GE eDRAM is VRAM. ME eDRAM is a separate storage resource.
+Logical buffers are shown, not physical addresses.
+
+
+(c) ASYNCHRONOUS EXECUTION
+
+                  Time ----------------------------------------->
+
+SC         [Network][* Entropy *][Network][Later frame]
+                                :
+                                : Commands ready
+                                v
+ME CPU     [Earlier frame       ][* Reconstruction *]
+                                                   :
+AVC ASIC     [MC] [MC]             [MC] [MC] [MC]  :
+                                                   : YUV ready
+                                                   v
+GE         [Earlier frame]       [Earlier frame]  [* Render *]
+
+[* ... *] follows one frame. MC = motion compensation.
+A/V synchronization governs presentation.
+Conceptual timing, not a measured trace.
+```
+
+</details>
 
 - **SC（主处理器）**：负责网络下载、解封装、H.264 熵解码及 AAC 音频解码，向 ME 提交帧级命令。
 - **ME CPU**：完成帧内预测、4×4 / 8×8 整数反变换、残差加法及未被硬件覆盖的运动补偿。

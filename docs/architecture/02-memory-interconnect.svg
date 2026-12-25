@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="700" viewBox="0 110 1440 700" role="img" aria-label="Memory and interconnect">
+<title>Memory and interconnect</title>
+<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#394A5D"/></marker><marker id="ctrl" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#657689"/></marker></defs>
+<rect width="1440" height="810" fill="#FFFFFF"/>
+<text x="48" y="139" fill="#243346" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600">(b) Memory and interconnect</text><rect x="48" y="153" width="650" height="370" rx="4" fill="#FBFCFD" stroke="#A9B5C3" stroke-width="1.8"/>
+<rect x="742" y="153" width="650" height="370" rx="4" fill="#FCFDFC" stroke="#A7B9AE" stroke-width="1.8"/>
+<text x="68" y="182" fill="#8295AD" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700" text-anchor="start" letter-spacing="1.1">SYSTEM GROUP</text>
+<text x="762" y="182" fill="#7E9A89" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700" text-anchor="start" letter-spacing="1.1">MEDIA ENGINE GROUP</text>
+<rect x="415" y="198" width="253" height="70" rx="6" fill="#EDF2F6" stroke="#647789" stroke-width="1.8"/>
+<text x="541" y="225" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">GE eDRAM (VRAM)</text>
+<text x="541" y="248" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Display buffers</text>
+<rect x="1092" y="198" width="270" height="70" rx="6" fill="#EDF2F6" stroke="#647789" stroke-width="1.8"/>
+<text x="1227" y="225" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">ME eDRAM</text>
+<text x="1227" y="248" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Reference frames</text>
+<rect x="78" y="296" width="248" height="122" rx="4" fill="#F6F8FB" stroke="#8295AD" stroke-width="1.5"/>
+<text x="202" y="348" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="0">SC</text>
+<text x="202" y="376" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="middle" letter-spacing="0">Main CPU</text>
+<rect x="415" y="296" width="253" height="122" rx="4" fill="#F8F6FA" stroke="#9A8BAF" stroke-width="1.5"/>
+<text x="541" y="348" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="0">GE</text>
+<text x="541" y="376" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="middle" letter-spacing="0">Graphics Engine</text>
+<path d="M541,268 L541,296" fill="none" stroke="#394A5D" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="772" y="296" width="228" height="122" rx="4" fill="#F6F9F7" stroke="#7E9A89" stroke-width="1.5"/>
+<text x="886" y="348" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="0">ME CPU</text>
+<text x="886" y="376" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="middle" letter-spacing="0">Media Engine</text>
+<rect x="1092" y="296" width="242" height="122" rx="4" fill="#FBF8F3" stroke="#A89172" stroke-width="1.5"/>
+<text x="1213" y="348" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="middle" letter-spacing="0">AVC ASIC</text>
+<text x="1213" y="376" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="middle" letter-spacing="0">H.264 accelerator</text>
+<path d="M1000,357 L1092,357" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<text x="1046" y="332" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">Register</text>
+<text x="1046" y="347" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">commands</text>
+<rect x="78" y="469" width="590" height="28" rx="3" fill="#EDF1F6" stroke="#739DC9" stroke-width="1.5"/>
+<text x="373" y="489" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="0">SYSTEM BUS</text>
+<rect x="772" y="469" width="590" height="28" rx="3" fill="#EDF3EF" stroke="#77AA92" stroke-width="1.5"/>
+<text x="1067" y="489" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="0">MEDIA ENGINE BUS</text>
+<path d="M202,418 L202,469" fill="none" stroke="#394A5D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M541,418 L541,469" fill="none" stroke="#394A5D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M886,418 L886,469" fill="none" stroke="#394A5D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M1213,418 L1213,469" fill="none" stroke="#394A5D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M1362,233 L1374,233 L1374,451 L1305,451 L1305,469" fill="none" stroke="#394A5D" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M373,497 L373,559 L602,559" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<path d="M1067,497 L1067,559 L838,559" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<rect x="602" y="536" width="236" height="52" rx="6" fill="#F5F7FA" stroke="#647789" stroke-width="1.8"/>
+<text x="720" y="569" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">DDR controller</text>
+<path d="M720,588 L720,625" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)" marker-start="url(#arr)"/>
+<rect x="48" y="625" width="1344" height="125" rx="9" fill="#EDF2F6" stroke="#647789" stroke-width="1.5"/>
+<text x="68" y="651" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="start" letter-spacing="0">SHARED RAM (DDR)</text>
+<rect x="68" y="665" width="330" height="65" rx="5" fill="#fff" stroke="#647789" stroke-width="1.2"/>
+<text x="233" y="704" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700" text-anchor="middle" letter-spacing="0">Network buffers</text>
+<rect x="418" y="665" width="385" height="65" rx="5" fill="#fff" stroke="#647789" stroke-width="1.2"/>
+<text x="610" y="704" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700" text-anchor="middle" letter-spacing="0">ME command ring</text>
+<rect x="823" y="665" width="549" height="65" rx="5" fill="#fff" stroke="#647789" stroke-width="1.2"/>
+<text x="1098" y="704" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="700" text-anchor="middle" letter-spacing="0">Decoded YUV frames</text>
+<path d="M48,770 L1392,770" fill="none" stroke="#D6DEE7" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="48" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Simplified hardware topology. Only playback-related components are shown.</text>
+<text x="1392" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="end" letter-spacing="0">Hardware grouping: Rodrigo Copetti</text>
+</svg>

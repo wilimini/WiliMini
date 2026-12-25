@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="700" viewBox="0 110 1440 700" role="img" aria-label="Heterogeneous playback pipeline">
+<title>Heterogeneous playback pipeline</title>
+<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#394A5D"/></marker><marker id="ctrl" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#657689"/></marker></defs>
+<rect width="1440" height="810" fill="#FFFFFF"/>
+<text x="48" y="139" fill="#243346" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600">(a) Native H.264 playback pipeline</text><rect x="48" y="160" width="490" height="555" rx="4" fill="#F6F8FB" stroke="#8295AD" stroke-width="1.5"/>
+<rect x="49" y="161" width="488" height="61" rx="4" fill="#E6ECF3" stroke="#8295AD" stroke-width="0"/>
+<rect x="49" y="208" width="488" height="14" rx="0" fill="#E6ECF3" stroke="#8295AD" stroke-width="0"/>
+<text x="66" y="188" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">SC</text>
+<text x="66" y="209" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Main CPU</text>
+<rect x="638" y="160" width="370" height="322" rx="4" fill="#F6F9F7" stroke="#7E9A89" stroke-width="1.5"/>
+<rect x="639" y="161" width="368" height="61" rx="4" fill="#E5EEE8" stroke="#7E9A89" stroke-width="0"/>
+<rect x="639" y="208" width="368" height="14" rx="0" fill="#E5EEE8" stroke="#7E9A89" stroke-width="0"/>
+<text x="656" y="188" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">ME CPU</text>
+<text x="656" y="209" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Media Engine</text>
+<rect x="638" y="530" width="370" height="185" rx="4" fill="#FBF8F3" stroke="#A89172" stroke-width="1.5"/>
+<rect x="639" y="531" width="368" height="61" rx="4" fill="#F1EBE1" stroke="#A89172" stroke-width="0"/>
+<rect x="639" y="578" width="368" height="14" rx="0" fill="#F1EBE1" stroke="#A89172" stroke-width="0"/>
+<text x="656" y="558" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">AVC ASIC</text>
+<text x="656" y="579" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">H.264 accelerator</text>
+<rect x="1108" y="160" width="284" height="555" rx="4" fill="#F8F6FA" stroke="#9A8BAF" stroke-width="1.5"/>
+<rect x="1109" y="161" width="282" height="61" rx="4" fill="#ECE8F1" stroke="#9A8BAF" stroke-width="0"/>
+<rect x="1109" y="208" width="282" height="14" rx="0" fill="#ECE8F1" stroke="#9A8BAF" stroke-width="0"/>
+<text x="1126" y="188" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">GE</text>
+<text x="1126" y="209" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Graphics Engine</text>
+<rect x="73" y="249" width="190" height="73" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="168.0" y="292" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Download</text>
+<rect x="318" y="249" width="195" height="73" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="415.5" y="292" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Demuxing</text>
+<path d="M263,285 L318,285" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="318" y="370" width="195" height="98" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="415.5" y="410" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Entropy decoding</text>
+<text x="415.5" y="437" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">CABAC / CAVLC</text>
+<path d="M415,322 L415,370" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="73" y="370" width="190" height="98" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="168.0" y="425" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">AAC decoding</text>
+<path d="M366,322 L366,345 L168,345 L168,370" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="73" y="515" width="190" height="73" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="168.0" y="544" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Audio output</text>
+<text x="168.0" y="569" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Audio clock</text>
+<path d="M168,468 L168,515" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="318" y="610" width="195" height="82" rx="6" fill="#fff" stroke="#8295AD" stroke-width="1.6"/>
+<text x="415.5" y="657" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">A/V sync</text>
+<path d="M263,552 L290,552 L290,651 L318,651" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<rect x="663" y="249" width="320" height="151" rx="6" fill="#fff" stroke="#7E9A89" stroke-width="1.6"/>
+<text x="823.0" y="278" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Frame reconstruction</text>
+<text x="823.0" y="303" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Intra prediction</text>
+<text x="823.0" y="324" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Inverse transform</text>
+<text x="823.0" y="345" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="400" text-anchor="middle" letter-spacing="0">Residual addition</text>
+<path d="M513,419 L568,419 L568,324 L663,324" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="607" y="357" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">Frame</text>
+<text x="607" y="373" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="middle" letter-spacing="0">commands</text>
+<rect x="663" y="611" width="320" height="83" rx="6" fill="#fff" stroke="#A89172" stroke-width="1.6"/>
+<text x="823.0" y="660" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Motion compensation</text>
+<path d="M705,400 L705,503 L620,503 L620,652 L663,652" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<path d="M983,652 L1028,652 L1028,503 L946,503 L946,400" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="697" y="495" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="end" letter-spacing="0">MC parameters</text>
+<text x="955" y="495" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="400" text-anchor="start" letter-spacing="0">Prediction</text>
+<rect x="1133" y="249" width="234" height="100" rx="6" fill="#fff" stroke="#9A8BAF" stroke-width="1.6"/>
+<text x="1250.0" y="306" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Color space conversion</text>
+<path d="M983,324 L1133,324" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<text x="1057" y="307" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle" letter-spacing="0">YUV</text>
+<rect x="1133" y="413" width="234" height="94" rx="6" fill="#fff" stroke="#9A8BAF" stroke-width="1.6"/>
+<text x="1250.0" y="466" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Scale &amp; composite</text>
+<path d="M1250,349 L1250,413" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<rect x="1133" y="610" width="234" height="82" rx="6" fill="#fff" stroke="#9A8BAF" stroke-width="1.6"/>
+<text x="1250.0" y="657" fill="#243346" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" text-anchor="middle" letter-spacing="0">Display</text>
+<path d="M1250,507 L1250,610" fill="none" stroke="#394A5D" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr)"/>
+<path d="M513,651 L579,651 L579,739 L1085,739 L1085,460 L1133,460" fill="none" stroke="#657689" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ctrl)"/>
+<text x="932" y="731" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" text-anchor="middle" letter-spacing="0">Presentation control</text>
+<path d="M48,770 L1392,770" fill="none" stroke="#D6DEE7" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="48" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="start" letter-spacing="0">Solid: data flow   ·   Dashed: control</text>
+<text x="1392" y="792" fill="#586777" font-family="Inter, DejaVu Sans, Arial, sans-serif" font-size="13" font-weight="400" text-anchor="end" letter-spacing="0">Not a physical interconnect diagram</text>
+</svg>
