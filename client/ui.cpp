@@ -580,6 +580,9 @@ unsigned statCoverLockMisses = 0;  // lookups that showed a placeholder because 
 #endif
 
 void geResetState() {
+    // GU_SEND does not auto-emit FRAMEBUF after sceGuSwapBuffers() (unlike GU_DIRECT),
+    // so bind the current draw_buffer explicitly at the start of every list.
+    sceGuDrawBuffer(GU_PSM_8888, draw_buffer, 512);
     sceGuDisable(GU_DEPTH_TEST);
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
