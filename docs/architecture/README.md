@@ -2,6 +2,8 @@
 
 Draft diagrams for review, covering the native Custom Core playback path. Each diagram has a distinct purpose: the logical pipeline, the relevant hardware and memory topology, and the conceptual execution timeline. They intentionally omit unused blocks.
 
+**Text alternatives:** [Mermaid diagrams and source](MERMAID.md) · [Plain ASCII diagrams](architecture.txt).
+
 ## 1. Playback overview
 
 ![Heterogeneous playback pipeline](01-playback-pipeline.svg)
@@ -12,7 +14,7 @@ The SC runs the network client, demultiplexer, H.264 entropy decoder and AAC sof
 
 ![Memory and interconnect](02-memory-interconnect.svg)
 
-The system and Media Engine groups connect to the shared DDR controller through their respective buses. The figure shows only the hardware relevant to this playback path. ME eDRAM and GE eDRAM are distinct storage resources, not execution engines. The shared RAM panel describes logical buffers rather than a physical address map; with Custom Core the frame command ring and YUV planes can use Partition 5 volatile RAM. ME eDRAM capacities shown reflect the modes used by WiliMini on PSP-1000 and later hardware, respectively.
+The system and Media Engine groups connect to the shared DDR controller through their respective buses. The figure shows only the hardware relevant to this playback path. ME eDRAM and GE eDRAM are distinct storage resources, not execution engines. GE eDRAM is the physical storage used as VRAM: these names refer to one memory region, not two. The figure shows the normal 2 MiB GE VRAM configuration; the SDK also exposes a 4 MiB enable mode on supported later models. See [PSPSDK pspge.h](https://github.com/pspdev/pspsdk/blob/master/src/ge/pspge.h). The shared RAM panel describes logical buffers rather than a physical address map; with Custom Core the frame command ring and YUV planes can use Partition 5 volatile RAM. ME eDRAM capacities shown reflect the modes used by WiliMini on PSP-1000 and later hardware, respectively.
 
 The underlying hardware topology is simplified from Rodrigo Copetti's [PlayStation Portable Architecture](https://www.copetti.org/writings/consoles/playstation-portable/), especially the Bus Design, Multimedia CPU and Graphics Engine sections. The register command link and the buffer roles describe WiliMini's software usage, not a complete schematic or an independently verified silicon netlist.
 
@@ -20,7 +22,7 @@ The underlying hardware topology is simplified from Rodrigo Copetti's [PlayStati
 
 ![Asynchronous frame pipeline](03-frame-pipeline.svg)
 
-The SC has a single CPU core: network work and entropy decoding are interleaved, not simultaneous. The ME reconstructs earlier frames while the SC prepares later ones; ASIC calls operate on blocks within ME work. The ME lane includes time spent waiting for its hardware accelerator. GE operations follow completed YUV frames and audio-driven presentation timing. This is an illustrative schedule, not a measured trace, fixed per-frame policy, or guarantee of a particular frame rate.
+The SC has a single CPU core: network work and entropy decoding are interleaved, not simultaneous. The ME reconstructs earlier frames while the SC prepares later ones; ASIC calls operate on blocks within ME work. The ME lane includes time spent waiting for its hardware accelerator. GE operations follow completed YUV frames and audio-driven presentation timing. The highlighted path follows one frame, rather than assigning frame numbers to every interval. This is an illustrative schedule, not a measured trace, fixed per-frame policy, or guarantee of a particular frame rate.
 
 ## References
 
@@ -32,3 +34,4 @@ The SC has a single CPU core: network work and entropy decoding are interleaved,
 - [PR #81: Network thread scheduling and receive buffers](https://github.com/wilimini/WiliMini/pull/81)
 - [Rodrigo Copetti: PlayStation Portable Architecture](https://www.copetti.org/writings/consoles/playstation-portable/)
 - [Berkeley Gemmini: architecture documentation](https://github.com/ucb-bar/gemmini#architecture) (visual inspiration).
+- [CUDA Best Practices Guide: timeline comparison of copy and execution](https://docs.nvidia.com/cuda/archive/11.4.3/pdf/CUDA_C_Best_Practices_Guide.pdf#page=34) (timing-diagram inspiration).
