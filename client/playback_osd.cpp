@@ -598,7 +598,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     // right before copying fields into the single-buffered scanout buffer.
     if (!interlaced && hasFlipped_ && sceDisplayGetVcount() == lastFlipVcount_)
         sceDisplayWaitVblankStart();
-    sceGuStart(GU_DIRECT, commands_);
+    sceGuStart(GU_SEND, commands_);
     sceGuOffset(2048 - screenW_ / 2, 2048 - screenH_ / 2);
     sceGuViewport(2048, 2048, screenW_, screenH_);
     sceGuScissor(0, 0, screenW_, screenH_);
@@ -856,24 +856,26 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
     }
     } // hasOverlay
 
+    sceGuFinish();
+    sceGuSendList(GU_TAIL, commands_, nullptr);
     if (tv && yuvFrame) {
         // Overlap CPU YUV retention with GE execution so paused/OSD redraws have
         // the clean source frame without consuming a 3rd 1.47 MiB VRAM page.
         saveYuvFrame(*yuvFrame);
     }
-    sceGuFinish();
     sceGuSync(0, 0);
     if (interlaced) {
         // The 720x503 interlaced scanout buffer is single-buffered in 4 MiB
         // EDRAM; wait for VBlank before splitting odd/even fields into it so
         // the EDRAM copy completes before active scanout begins.
         sceDisplayWaitVblankStart();
-        sceGuStart(GU_DIRECT, commands_);
+        sceGuStart(GU_SEND, commands_);
         sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
                        vram(768 * 4), 0, 0, 768, vram(tvFrameBytes));
         sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
                        vram(0), 0, 0, 768, vram(tvFrameBytes + 768 * 262 * 4));
         sceGuFinish();
+        sceGuSendList(GU_TAIL, commands_, nullptr);
         sceGuSync(0, 0);
         if (!hasFlipped_) {
             sceDisplaySetFrameBuf(vram(tvFrameBytes), 768,

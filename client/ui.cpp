@@ -643,8 +643,9 @@ void geRestartRaw() {
     ++statRestarts;
 #endif
     sceGuFinish();
+    sceGuSendList(GU_TAIL, commands, nullptr);
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    sceGuStart(GU_DIRECT, commands);
+    sceGuStart(GU_SEND, commands);
     geResetState();
     listUsed = 0;
     ++renderEpoch;
@@ -684,6 +685,7 @@ void geEndList() {
     statListBytes = std::max(statListBytes, listUsed);
 #endif
     sceGuFinish();
+    sceGuSendList(GU_TAIL, commands, nullptr);
 }
 
 // Queues a sprite: destination (dx,dy,dw,dh) on screen, source (su,sv,sw,sh) in the texture, trimmed
@@ -1228,7 +1230,7 @@ void fillRect(int x, int y, int width, int height, uint32_t shade) {
 
 void beginFrame() {
     // Wait for the previous NEXTFRAME swap to latch in display hardware on VBlank
-    // before GU_DIRECT writes into the other buffer: zero tearing and zero software
+    // before the GE writes into the other buffer: zero tearing and zero software
     // VBlank wakeup jitter. (In TV-out mode UI draws into an offscreen surface, so
     // presentUiSurface() guards the TV scanout pages instead.)
     if (uiTvMode == WILI_TV_OUT_OFF && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
@@ -1239,7 +1241,7 @@ void beginFrame() {
     pendingCount = 0;
     pendingTex = TexState{};
     listUsed = 0;
-    sceGuStart(GU_DIRECT, commands);
+    sceGuStart(GU_SEND, commands);
     geResetState();
 }
 
