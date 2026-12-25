@@ -226,6 +226,9 @@ WiliMini 在 PSP 本机完成整个播放流程。主处理器（SC）解析压�
 <p align="center">
   <img src="docs/architecture/02-memory-interconnect.svg" alt="Memory and interconnect" width="100%"/>
 </p>
+<p align="center">
+  <img src="docs/architecture/03-frame-pipeline.svg" alt="Asynchronous frame pipeline" width="100%"/>
+</p>
 
 ```mermaid
 sequenceDiagram
@@ -333,25 +336,6 @@ Solid: data flow. Dotted: control.
 GE eDRAM is VRAM. ME eDRAM is a separate storage resource.
 Logical buffers are shown, not physical addresses.
 
-
-(c) ASYNCHRONOUS EXECUTION
-
-                  Time ----------------------------------------->
-
-SC         [Network][* Entropy *][Network][Later frame]
-                                :
-                                : Commands ready
-                                v
-ME CPU     [Earlier frame       ][* Reconstruction *]
-                                                   :
-AVC ASIC     [MC] [MC]             [MC] [MC] [MC]  :
-                                                   : YUV ready
-                                                   v
-GE         [Earlier frame]       [Earlier frame]  [* Render *]
-
-[* ... *] follows one frame. MC = motion compensation.
-A/V synchronization governs presentation.
-Conceptual timing, not a measured trace.
 ```
 
 </details>
