@@ -70,6 +70,7 @@ struct BrowseItem {
   int64_t startMs = 0;
   uint64_t seasonId = 0;
   bool completed = false;
+  bool chargingExclusive = false;
   BrowseRequest next;
   CommunityComment comment;
 };
