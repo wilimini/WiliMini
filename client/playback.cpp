@@ -71,14 +71,36 @@ const bilibili::DashMedia* selectAudio(const bilibili::VideoUrlResult& result) {
     return nullptr;
 }
 
+bool isPcdnUrl(const std::string& url) {
+    return url.find(".mcdn.bilivideo.") != std::string::npos ||
+           url.find(".szbdyd.com") != std::string::npos;
+}
+
 void fillMediaUrl(BiliMediaUrl& target, const bilibili::DashMedia& source) {
     target = BiliMediaUrl{};
-    target.url = source.base_url.c_str();
-    const size_t count = source.backup_url.size() < (BILI_MEDIA_URLS - 1)
-                             ? source.backup_url.size()
-                             : (BILI_MEDIA_URLS - 1);
-    for (size_t i = 0; i < count; ++i) target.backups[i] = source.backup_url[i].c_str();
-    target.backup_count = static_cast<int>(count);
+    const char* primary[BILI_MEDIA_URLS]{};
+    const char* pcdn[BILI_MEDIA_URLS]{};
+    size_t nPrimary = 0, nPcdn = 0;
+    auto addUrl = [&](const std::string& u) {
+        if (u.empty()) return;
+        for (size_t i = 0; i < nPrimary; ++i) if (u == primary[i]) return;
+        for (size_t i = 0; i < nPcdn; ++i) if (u == pcdn[i]) return;
+        if (isPcdnUrl(u)) {
+            if (nPcdn < BILI_MEDIA_URLS) pcdn[nPcdn++] = u.c_str();
+        } else {
+            if (nPrimary < BILI_MEDIA_URLS) primary[nPrimary++] = u.c_str();
+        }
+    };
+    addUrl(source.base_url);
+    for (const auto& b : source.backup_url) addUrl(b);
+    const char* ordered[BILI_MEDIA_URLS]{};
+    size_t total = 0;
+    for (size_t i = 0; i < nPrimary && total < BILI_MEDIA_URLS; ++i) ordered[total++] = primary[i];
+    for (size_t i = 0; i < nPcdn && total < BILI_MEDIA_URLS; ++i) ordered[total++] = pcdn[i];
+    if (total == 0) return;
+    target.url = ordered[0];
+    for (size_t i = 1; i < total; ++i) target.backups[i - 1] = ordered[i];
+    target.backup_count = static_cast<int>(total - 1);
 }
 
 }  // namespace
