@@ -84,13 +84,13 @@ uint32_t kMatShadow = color(0, 0, 0, 38);
 uint32_t kMatShadowStrong = color(0, 0, 0, 64);
 constexpr uint32_t kBlue = color(0, 174, 236);
 constexpr uint32_t kBlack = color(0, 0, 0);
-// Music mode uses its own dark palette, whatever the theme.
-constexpr uint32_t kMusicBg = color(14, 12, 24);
+// Music mode uses its own warm charcoal + subtle rose-pink dark palette, whatever the theme.
+constexpr uint32_t kMusicBg = color(20, 17, 19);
 constexpr uint32_t kMusicText = color(255, 255, 255);
-constexpr uint32_t kMusicDim = color(217, 198, 206);
-constexpr uint32_t kMusicAccent = color(255, 125, 151);
-constexpr uint32_t kMusicTrack = color(88, 56, 72);
-constexpr uint32_t kMusicChip = color(76, 44, 62);
+constexpr uint32_t kMusicDim = color(210, 198, 204);
+constexpr uint32_t kMusicAccent = color(251, 114, 153);
+constexpr uint32_t kMusicTrack = color(68, 56, 62);
+constexpr uint32_t kMusicChip = color(54, 45, 50);
 int bodySize = 14;
 // Text-entry settings, refreshed with every UI frame so a dialog sees the current values.
 pspapp::InputMethod inputMethodPreference = pspapp::InputMethod::Pinyin;
@@ -3581,7 +3581,7 @@ float lyricSpring(float t) {
 }
 
 struct MusicPalette { uint32_t top, bottom; };
-constexpr MusicPalette kMusicFallback{color(111, 47, 99), color(48, 64, 125)};
+constexpr MusicPalette kMusicFallback{color(96, 48, 64), color(38, 30, 36)};
 
 MusicPalette musicPalette(const CoverSlot& slot) {
     const auto* pixels = reinterpret_cast<const uint16_t*>(slot.texture.data);
@@ -3860,7 +3860,7 @@ void drawMusicLyrics(const pspapp::App& app, const pspapp::MusicView& view, int6
 void drawMusicQueue(const pspapp::App& app, const pspapp::MusicView& view) {
     constexpr int rx = 232, rw = 220, top = 40, pitch = 32, rows = 5;
     drawText(rx, 12, 0.9f, kMusicText, uiText(app, pspapp::TextId::music_queue_title), 120);
-    drawMusicChip(rx + rw, 12, "\xE2\x96\xB3 " + musicRepeatText(app, view.repeat));
+    drawMusicChip(rx + rw, 12, BTN_TRIANGLE " " + musicRepeatText(app, view.repeat));
     const auto& tracks = app.musicTracks();
     const size_t focus = std::min(app.musicQueueFocus(), tracks.empty() ? size_t{0} : tracks.size() - 1);
     const size_t first = tracks.size() <= static_cast<size_t>(rows) ? 0
@@ -3940,7 +3940,7 @@ void drawMusicControls(const pspapp::App& app, const pspapp::MusicView& view, co
     drawMusicPlay(view, cx[2], centerY, 18);
     drawLineIcon(IconNext, cx[3] - 13, centerY - 13, 26, kMusicText);
     drawLineIcon(IconList, cx[4] - 13, centerY - 13, 26, app.musicTracks().size() > 1 ? kMusicText : kMusicTrack);
-    const std::string keys[5] = {"\xE2\x96\xB3", "L", app.preferences().confirmButton(), "R", "\xE2\x96\xA1"};
+    const std::string keys[5] = {BTN_TRIANGLE, BTN_L, app.preferences().confirmButton(), BTN_R, BTN_SQUARE};
     for (int i = 0; i < 5; ++i) drawText(cx[i] - 14, 222, 0.5f, kMusicDim, keys[i], 28, true);
 }
 
