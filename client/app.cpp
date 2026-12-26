@@ -2658,7 +2658,7 @@ void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, Psp
     navigation_.current().playbackFailed = error < 0 && !cancelled;
     if (navigation_.current().playbackFailed) {
         navigation_.current().error = pspapp::playbackError(error, stage);
-        if (streamHttpStatus > 0)
+        if (streamHttpStatus >= 400)
             navigation_.current().error.httpStatus = streamHttpStatus;
         status_ = errorMessage(navigation_.current().error);
         logError("last-error.txt", navigation_.current().error);
