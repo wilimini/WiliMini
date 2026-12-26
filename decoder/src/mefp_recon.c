@@ -842,6 +842,39 @@ static void me_apply_chroma_residual(uint8_t *dest_cb, uint8_t *dest_cr,
     *cp_inout = cp;
 }
 
+static const int kTmpBlockOffset[36] = {
+    /* Luma 4x4 (stride 16) in H.264 scan8 order */
+      0,   4,  64,  68,   8,  12,  72,  76,
+    128, 132, 192, 196, 136, 140, 200, 204,
+    /* Cb 4x4 (stride 8) */
+      0,   4,  32,  36,   0,   0,   0,   0,
+      0,   0,   0,   0,   0,   0,   0,   0,
+    /* Cr 4x4 (stride 8) */
+      0,   4,  32,  36,
+};
+
+static inline void me_stream_store_16x16(uint8_t *dst_uc, int linesize, const uint8_t *src)
+{
+    const uint32_t *s32 = (const uint32_t *)src;
+    for (int r = 0; r < 16; ++r, dst_uc += linesize, s32 += 4) {
+        uint32_t *d32 = (uint32_t *)dst_uc;
+        d32[0] = s32[0];
+        d32[1] = s32[1];
+        d32[2] = s32[2];
+        d32[3] = s32[3];
+    }
+}
+
+static inline void me_stream_store_8x8(uint8_t *dst_uc, int uvlinesize, const uint8_t *src)
+{
+    const uint32_t *s32 = (const uint32_t *)src;
+    for (int r = 0; r < 8; ++r, dst_uc += uvlinesize, s32 += 2) {
+        uint32_t *d32 = (uint32_t *)dst_uc;
+        d32[0] = s32[0];
+        d32[1] = s32[1];
+    }
+}
+
 static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile MefpRing *q, MeAvcMcState *avc_mc)
 {
     uint8_t *cur_y  = (uint8_t *)((uintptr_t)s->cur_data[0] | 0x80000000u);
@@ -865,6 +898,35 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
         (avc_mc && avc_mc->active && avc_mc->last_out_slot >= 0 &&
          !s->is_nonref && s->mb_count == (unsigned)(s->mb_width * s->mb_height));
 
+    /* Compute per-row uncached-streaming bitmask from me_avc_mc_frame's
+     * row_cached_mask (zero extra pass over s->mbs). A row is safe to stream
+     * via uncached 0xA0000000 32-bit `sw` iff no MB in the row uses cached
+     * cur_y/cb/cr access, no Intra/cached MB in row mb_y+1 reads its bottom
+     * edge or shares a 64B cache line, and either planes are 64B-aligned or
+     * row mb_y-1 is also uncached. */
+    const int mb_h = s->mb_height;
+    const int can_uncached =
+        hw_mc_ran && avc_mc->has_chroma &&
+        mb_h > 0 && mb_h <= 64 &&
+        linesize >= 64 && uvlinesize >= 64 &&
+        (((uintptr_t)cur_y | (uintptr_t)cur_cb | (uintptr_t)cur_cr |
+          (uintptr_t)linesize | (uintptr_t)uvlinesize) & 3u) == 0u;
+    const int aligned64 = can_uncached &&
+        (((uintptr_t)cur_y | (uintptr_t)cur_cb | (uintptr_t)cur_cr) & 63u) == 0u &&
+        (uvlinesize & 7) == 0;
+    uint64_t uc_row_mask = 0;
+    if (can_uncached) {
+        const uint64_t cm = avc_mc->row_cached_mask;
+        uint64_t blocked = cm | (cm >> 1);
+        if (!aligned64)
+            blocked |= (cm << 1);
+        uc_row_mask = ~blocked;
+    }
+
+    uint8_t tmp_y[256] __attribute__((aligned(64)));
+    uint8_t tmp_cb[64] __attribute__((aligned(64)));
+    uint8_t tmp_cr[64] __attribute__((aligned(64)));
+
     unsigned intra_cnt = 0, inter_cnt = 0;
 
     for (unsigned idx = 0; idx < s->mb_count; ++idx) {
@@ -877,6 +939,60 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
 
         if (mb->kind == MEFP_MB_INTER) {
             ++inter_cnt;
+            const int mb_y = mb->mb_y;
+            if ((uc_row_mask >> mb_y) & 1u) {
+                uint8_t *dest_y_uc  = (uint8_t *)((uintptr_t)dest_y  | 0xA0000000u);
+                uint8_t *dest_cb_uc = (uint8_t *)((uintptr_t)dest_cb | 0xA0000000u);
+                uint8_t *dest_cr_uc = (uint8_t *)((uintptr_t)dest_cr | 0xA0000000u);
+                const int has_luma_res   = (mb->luma_res_mask != 0u);
+                const int has_chroma_res = (mb->chroma_res_mask != 0u);
+
+                me_avc_mc_readback_mb(avc_mc, mb->mb_x, mb_y,
+                                      has_luma_res ? tmp_y : dest_y_uc,
+                                      has_chroma_res ? tmp_cb : dest_cb_uc,
+                                      has_chroma_res ? tmp_cr : dest_cr_uc,
+                                      has_luma_res ? 16 : linesize,
+                                      has_chroma_res ? 8 : uvlinesize);
+                if (has_luma_res) {
+                    if (mb->flags & MEFP_FLAG_DCT8) {
+                        for (int k = 0; k < 4; ++k) {
+                            unsigned code = (mb->luma_res_mask >> (2 * k)) & 3u;
+                            if (code == 1u) {
+                                mefp_idct8_dc_add(tmp_y + kTmpBlockOffset[k * 4], cp[0], 16);
+                                cp += 2;
+                            } else if (code == 2u) {
+                                mefp_idct8_add(tmp_y + kTmpBlockOffset[k * 4], cp, 16);
+                                cp += 64;
+                            }
+                        }
+                    } else {
+                        for (int i = 0; i < 16; ++i) {
+                            unsigned code = (mb->luma_res_mask >> (2 * i)) & 3u;
+                            if (code == 1u) {
+                                mefp_idct4_dc_add(tmp_y + kTmpBlockOffset[i], cp[0], 16);
+                                cp += 2;
+                            } else if (code == 2u) {
+                                mefp_idct4_add(tmp_y + kTmpBlockOffset[i], cp, 16);
+                                cp += 16;
+                            }
+                        }
+                    }
+                    me_stream_store_16x16(dest_y_uc, linesize, tmp_y);
+                }
+                if (has_chroma_res) {
+                    me_apply_chroma_residual(tmp_cb, tmp_cr, kTmpBlockOffset, 8,
+                                             mb->chroma_res_mask, &cp);
+                    me_stream_store_8x8(dest_cb_uc, uvlinesize, tmp_cb);
+                    me_stream_store_8x8(dest_cr_uc, uvlinesize, tmp_cr);
+                }
+                if (write_through && (has_luma_res || has_chroma_res)) {
+                    me_avc_mc_store_mb(avc_mc, mb->mb_x, mb_y,
+                                       tmp_y, tmp_cb, tmp_cr,
+                                       16, 8, has_luma_res, has_chroma_res);
+                }
+                continue;
+            }
+
             mb_hw_y = hw_mc_ran && me_avc_mc_mb_done(avc_mc, idx);
             mb_hw_c = mb_hw_y && avc_mc->has_chroma;
             if (mb_hw_y) {

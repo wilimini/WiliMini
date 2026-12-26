@@ -195,8 +195,10 @@ static void upload_ref_slot(const MeAvcMcState *st, int slot,
     __asm__ volatile("sync" ::: "memory");
 }
 
-/* Read back one predicted Inter MB (16x16 Y, and optionally 8x8 Cb/Cr) from
- * `st->last_out_slot` into linear `dest_y`/`dest_cb`/`dest_cr`. */
+/* Read back one predicted Inter MB (16x16 Y when dest_y != NULL, and
+ * optionally 8x8 Cb/Cr when st->has_chroma && dest_cb && dest_cr) from
+ * `st->last_out_slot` into linear `dest_y`/`dest_cb`/`dest_cr` using 32-bit
+ * word stores so uncached (0xA0000000) destinations stream at full width. */
 void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
                            uint8_t *dest_y, uint8_t *dest_cb, uint8_t *dest_cr,
                            int linesize, int uvlinesize)
@@ -204,25 +206,28 @@ void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
     const int out_slot = st->last_out_slot;
     const uint32_t bank_off = (mb_x & 1) ? st->bank_stride : 0u;
     const uint32_t band_idx = (uint32_t)(mb_x >> 1);
-    const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
-    const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
 
-    const uint32_t ye = slot_y_even_16b(st, out_slot) * 8u + bank_off + y_mb_off;
-    const uint32_t yo = (slot_y_even_16b(st, out_slot) + st->y_step_16b) * 8u + bank_off + y_mb_off;
-    const uint32_t *se = (const uint32_t *)(EDRAM_CACHED + ye);
-    const uint32_t *so = (const uint32_t *)(EDRAM_CACHED + yo);
+    if (dest_y) {
+        const uint32_t y_band_bytes = (uint32_t)(st->mb_h * 8) * 16u;
+        const uint32_t y_mb_off = band_idx * y_band_bytes + (uint32_t)(mb_y * 8) * 16u;
 
-    uint8_t *dy = dest_y;
-    for (int r = 0; r < 8; ++r, se += 4, so += 4) {
-        uint32_t *d0 = (uint32_t *)dy;
-        d0[0] = se[0]; d0[1] = se[1]; d0[2] = se[2]; d0[3] = se[3];
-        dy += linesize;
-        uint32_t *d1 = (uint32_t *)dy;
-        d1[0] = so[0]; d1[1] = so[1]; d1[2] = so[2]; d1[3] = so[3];
-        dy += linesize;
+        const uint32_t ye = slot_y_even_16b(st, out_slot) * 8u + bank_off + y_mb_off;
+        const uint32_t yo = (slot_y_even_16b(st, out_slot) + st->y_step_16b) * 8u + bank_off + y_mb_off;
+        const uint32_t *se = (const uint32_t *)(EDRAM_CACHED + ye);
+        const uint32_t *so = (const uint32_t *)(EDRAM_CACHED + yo);
+
+        uint8_t *dy = dest_y;
+        for (int r = 0; r < 8; ++r, se += 4, so += 4) {
+            uint32_t *d0 = (uint32_t *)dy;
+            d0[0] = se[0]; d0[1] = se[1]; d0[2] = se[2]; d0[3] = se[3];
+            dy += linesize;
+            uint32_t *d1 = (uint32_t *)dy;
+            d1[0] = so[0]; d1[1] = so[1]; d1[2] = so[2]; d1[3] = so[3];
+            dy += linesize;
+        }
     }
 
-    if (st->has_chroma) {
+    if (st->has_chroma && dest_cb && dest_cr) {
         const uint32_t c_band_bytes = (uint32_t)(st->mb_h * 4) * 16u;
         const uint32_t c_mb_off = band_idx * c_band_bytes + (uint32_t)(mb_y * 4) * 16u;
         const uint32_t ce = slot_c_even_16b(st, out_slot) * 8u + bank_off + c_mb_off;
@@ -231,15 +236,19 @@ void me_avc_mc_readback_mb(const MeAvcMcState *st, int mb_x, int mb_y,
         const uint8_t *sco = (const uint8_t *)(EDRAM_CACHED + co);
         uint8_t *dcb = dest_cb, *dcr = dest_cr;
         for (int r = 0; r < 4; ++r, sce += 16, sco += 16) {
-            for (int k = 0; k < 8; ++k) {
-                dcb[k] = sce[k * 2];
-                dcr[k] = sce[k * 2 + 1];
-            }
+            uint32_t *cb0 = (uint32_t *)dcb;
+            uint32_t *cr0 = (uint32_t *)dcr;
+            cb0[0] = (uint32_t)sce[0] | ((uint32_t)sce[2] << 8) | ((uint32_t)sce[4] << 16) | ((uint32_t)sce[6] << 24);
+            cb0[1] = (uint32_t)sce[8] | ((uint32_t)sce[10] << 8) | ((uint32_t)sce[12] << 16) | ((uint32_t)sce[14] << 24);
+            cr0[0] = (uint32_t)sce[1] | ((uint32_t)sce[3] << 8) | ((uint32_t)sce[5] << 16) | ((uint32_t)sce[7] << 24);
+            cr0[1] = (uint32_t)sce[9] | ((uint32_t)sce[11] << 8) | ((uint32_t)sce[13] << 16) | ((uint32_t)sce[15] << 24);
             dcb += uvlinesize; dcr += uvlinesize;
-            for (int k = 0; k < 8; ++k) {
-                dcb[k] = sco[k * 2];
-                dcr[k] = sco[k * 2 + 1];
-            }
+            uint32_t *cb1 = (uint32_t *)dcb;
+            uint32_t *cr1 = (uint32_t *)dcr;
+            cb1[0] = (uint32_t)sco[0] | ((uint32_t)sco[2] << 8) | ((uint32_t)sco[4] << 16) | ((uint32_t)sco[6] << 24);
+            cb1[1] = (uint32_t)sco[8] | ((uint32_t)sco[10] << 8) | ((uint32_t)sco[12] << 16) | ((uint32_t)sco[14] << 24);
+            cr1[0] = (uint32_t)sco[1] | ((uint32_t)sco[3] << 8) | ((uint32_t)sco[5] << 16) | ((uint32_t)sco[7] << 24);
+            cr1[1] = (uint32_t)sco[9] | ((uint32_t)sco[11] << 8) | ((uint32_t)sco[13] << 16) | ((uint32_t)sco[15] << 24);
             dcb += uvlinesize; dcr += uvlinesize;
         }
     }
@@ -786,9 +795,13 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
     for (int i = 0; i < 8; ++i) hw_of_edram[i] = -1;
 
     unsigned hw_mb_cnt = 0, up_cnt = 0;
+    uint64_t row_cached_mask = 0;
     for (unsigned i = 0; i < s->mb_count; ++i) {
         const MefpMbCmd *mb = &s->mbs[i];
-        if (mb->kind != MEFP_MB_INTER || mb->mc_count == 0) continue;
+        if (mb->kind != MEFP_MB_INTER || mb->mc_count == 0) {
+            if (mb->mb_y < 64u) row_cached_mask |= (1ull << mb->mb_y);
+            continue;
+        }
         unsigned sidx = (mb->flags >> 1) & 7u;
         const MefpSliceInfo *sl = &s->slices[sidx];
         int mb_ok = 1;
@@ -841,8 +854,11 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
         if (mb_ok) {
             st->mb_done_bits[i >> 5] |= (1u << (i & 31u));
             ++hw_mb_cnt;
+        } else if (mb->mb_y < 64u) {
+            row_cached_mask |= (1ull << mb->mb_y);
         }
     }
+    st->row_cached_mask = row_cached_mask;
     if (hw_mb_cnt == 0) {
         if (full_frame_ref)
             st->last_out_slot = out_slot;

@@ -35,11 +35,11 @@
 # 新闻
 
 - 2026 年
-  - [12/25] v4.4 发布，优化在线播放网络吞吐与预缓冲（128 KiB Socket 接收缓冲、64 KiB curl 缓冲、0x28 同级轮转与 PSP-2000+ 证书驻留内存），视频操作菜单新增点赞与投币，并移除 720p 画质选项。
+  - [12/25] v4.4 发布，优化网络线程调度，调整网络缓冲区大小；新增视频点赞与投币功能，并移除 720p 画质选项。
   - [12/24] v4.3 发布，优化 480p 硬件解码和网络线程。
-  - [12/23] v4.2 发布，优化 2MB eDRAM 的 AVC 硬件运动补偿布局，统一采用 Mode 1 与 512 字节紧凑对齐，全机型（PSP-1000/2000/3000）在 2MB eDRAM 内即可容纳三张完整 852×480 图像，实现 480p 亮度+色度全硬件运动补偿，并移除非参考帧软件色度近似回退
-  - [12/23] v4.1 发布，AVC 硬件运动补偿新增纯硬件显式/隐式加权预测支持（减少主内存总线争抢，提升加权 B 帧与淡入淡出场景解码速度），并修复 PPSSPP 模拟器下的硬件 MC 兼容性
-  - [12/23] v4.0 发布，接入 PSP 原生 AVC 硬件运动补偿（2MB eDRAM 模式、360p 亮度+色度全硬解、480p 亮度硬解、逐宏块回读与 IDCT 融合），默认开启全帧率播放并新增“跳过非参考帧”设置项，同时优化在线流式缓冲与 ME 报错提示
+  - [12/23] v4.2 发布，优化 ME eDRAM 布局，实现全机型 480p 硬件运动补偿。
+  - [12/23] v4.1 发布，将显式与隐式加权预测迁移至 AVC 硬件，进一步减少软件运动补偿。
+  - [12/23] v4.0 发布，引入 PSP 原生 AVC 硬件解码组件，利用其运动补偿单元加速 H.264 High Profile 解码，默认开启全帧率播放，新增跳过非参考帧选项。
 
 <details>
 <summary>历史版本（v3.x 及更早）</summary>
@@ -220,18 +220,133 @@ WiliMini 让 PSP 也可以直接浏览 B 站内容：
 
 WiliMini 在 PSP 本机完成整个播放流程。主处理器（SC）解析压缩数据，ME CPU 重建图像并调用独立 AVC 硬件加速运动补偿，GE 负责色彩空间转换和最终显示。音频时钟驱动视频呈现，网络下载与解码并行。
 
-```mermaid
-flowchart LR
-    SC["SC（主处理器）<br/>解封装 / H.264 熵解码 / AAC 解码"]
-    ME["ME CPU（媒体引擎处理器）<br/>帧内预测 / 整数反变换 / 残差重建"]
-    AVC["AVC ASIC<br/>硬件运动补偿 / 加权预测"]
-    GE["GE（图形引擎）<br/>色彩空间转换 / 缩放 / 画面合成"]
+<p align="center">
+  <img src="docs/architecture/01-playback-pipeline.svg" alt="Native H.264 playback pipeline" width="100%"/>
+</p>
+<p align="center">
+  <img src="docs/architecture/02-memory-interconnect.svg" alt="Memory and interconnect" width="100%"/>
+</p>
+<p align="center">
+  <img src="docs/architecture/03-frame-pipeline.svg" alt="Asynchronous frame pipeline" width="100%"/>
+</p>
 
-    SC -->|"宏块预测信息与残差系数"| ME
-    ME -->|"运动补偿参数"| AVC
-    AVC -->|"预测结果"| ME
-    ME -->|"重建后的 YUV420P 图像"| GE
+```mermaid
+sequenceDiagram
+    participant SC as SC (one CPU core)
+    participant ME as ME CPU
+    participant AVC as AVC ASIC
+    participant GE as GE
+    SC->>SC: Network, demux, entropy decode
+    SC-->>ME: Publish macroblock commands
+    par SC handles later work
+        SC->>SC: Interleave network and entropy decoding
+    and ME reconstructs the selected frame
+        ME->>ME: Reconstruction
+        loop Hardware MC requests as needed
+            ME->>AVC: MC parameters
+            AVC-->>ME: Prediction
+        end
+        ME->>ME: Complete frame reconstruction
+        ME-->>SC: YUV frame ready
+    and GE handles an earlier ready frame
+        GE->>GE: Rendering
+    end
+    Note over SC,GE: A/V synchronization
+    SC->>GE: Submit selected ready YUV frame
+    GE->>GE: Rendering
 ```
+
+<details>
+<summary>ASCII 字符画</summary>
+
+```text
+WILIMINI // Native H.264 playback (Custom Core)
+
+(a) LOGICAL PLAYBACK PIPELINE
+=============================
+
++-------------------- SC (main Allegrex CPU) ---------------------+
+|                                                                |
+|  Network I/O --> Demuxer --> H.264 entropy decode               |
+|                     |        (CABAC / CAVLC)                   |
+|                     v                |                         |
+|                  AAC decode          |                         |
+|                     |                |                         |
+|                     v                |                         |
+|                  PCM output          |                         |
+|                     |                |                         |
+|                     v                |                         |
+|                  Audio out           |                         |
+|                     :                |                         |
+|  Frame pacer <......: audio clock    |                         |
++--------:-----------------------------|-------------------------+
+         :                             | Macroblock commands
+         :                             v
+         :       +---------------- ME CPU ----------------+
+         :       | Intra prediction, inverse transform    |
+         :       | Residual add, software MC fallback     |
+         :       +-------:--------------------^-------+----+
+         :               : MC commands        |       |
+         :               v                    |       |
+         :       +---------- AVC ASIC --------+---+   | YUV420P
+         :       | Hardware motion compensation   |   |
+         :       | Luma/chroma, weighted prediction|   |
+         :       +---------------------------------+   |
+         :                                             |
+         :                                             v
+         :       +---------------- GE --------------------+
+         :       | Color space conversion (five-pass CLUT)|
+         :       |                 |                      |
+         :       |                 v                      |
+         +.......> Scale & compose (OSD, subtitles, etc.) |
+                 |                 |                      |
+                 |                 v                      |
+                 | Display framebuffer                    |
+                 +----------------------------------------+
+
+Solid arrows: logical media data. Dotted arrows: control/timing.
+
+
+(b) MEMORY AND INTERCONNECT
+===========================
+
++---------- SYSTEM GROUP ----------+  +------------- MEDIA ENGINE GROUP -------------+
+|                   +------------+ |  |                                              |
+|                   | GE eDRAM   | |  | +----------+       +----------+ +----------+ |
+|                   | (VRAM)     | |  | | ME CPU   |......>| AVC ASIC | | ME eDRAM | |
+|                   | 2 MiB def. | |  | | YUV out  | regs  | MC       | | 2/4 MiB  | |
+|                   +-----+------+ |  | +----+-----+       +----+-----+ +-----+----+ |
+|                         |        |  |      |                  |             |      |
+| +---------+       +-----+------+ |  |      |                  |             |      |
+| | SC      |       | GE         | |  |      |                  |             |      |
+| | cmd out |       | YUV read   | |  |      |                  |             |      |
+| +----+----+       +-----+------+ |  |      |                  |             |      |
+|      |                  |        |  |      |                  |             |      |
+|      +------------------+        |  |      +------------------+-------------+      |
+|      SYSTEM BUS (AHB)   |        |  |      ME BUS (AHB)       |                    |
++-------------------------|--------+  +-------------------------|--------------------+
+                          |                                     |
+                          +----------+              +-----------+
+                                     |              |
+                                +----+--------------+----+
+                                |    DDR controller      |
+                                +-----------+------------+
+                                            |
+                    +-----------------------+-----------------------+
+                    | SHARED RAM / MAIN DDR (32 or 64 MiB)          |
+                    | +-------------+ +------------+ +------------+ |
+                    | | Network     | | ME command | | Decoded    | |
+                    | | buffers     | | ring       | | YUV planes | |
+                    | +-------------+ +------------+ +------------+ |
+                    +-----------------------------------------------+
+
+GE eDRAM is VRAM (the normal enabled size is 2 MiB), not an extra
+memory in addition to VRAM. ME eDRAM is a separate storage resource.
+The DDR panel lists logical buffer uses, not physical addresses.
+Only active playback components are shown; bus topology is simplified.
+```
+
+</details>
 
 - **SC（主处理器）**：负责网络下载、解封装、H.264 熵解码及 AAC 音频解码，向 ME 提交帧级命令。
 - **ME CPU**：完成帧内预测、4×4 / 8×8 整数反变换、残差加法及未被硬件覆盖的运动补偿。
