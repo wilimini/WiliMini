@@ -3656,6 +3656,7 @@ enum MusicGlyphId {
     MusicGlyphNext,
     MusicGlyphNote,
     MusicGlyphGlow,
+    MusicGlyphShadow,
     MusicGlyphCount
 };
 
@@ -3707,6 +3708,11 @@ const SpriteRef* musicGlyphSprite(MusicGlyphId id) {
             const float dx = (gx - 16.f) / 15.f, dy = (gy - 16.f) / 15.f;
             const float r = std::sqrt(dx * dx + dy * dy);
             alpha = 1.f - musicEase(r);
+        } else if (id == MusicGlyphShadow) {
+            // Continuous Gaussian falloff around a rounded square for true soft cover shadow.
+            const float d = std::max(0.f, sdRoundedBox(gx - 16.f, gy - 16.f, 10.2f, 10.2f, 2.0f));
+            const float t = d / 5.4f;
+            alpha = t >= 1.f ? 0.f : std::exp(-3.2f * t * t) * (1.f - t * t);
         } else {
             float d = 1e9f;
             switch (id) {
@@ -3770,7 +3776,7 @@ struct MusicMotion {
     bool lastPaused = false;
     bool initialized = false;
 
-    float phase = 0.f;
+    float phaseA = 0.f, phaseB = 0.f, phaseC = 0.f;
     float meshSpeed = 1.f;
     MusicPalette cur = kMusicFallback;
     MusicPalette target = kMusicFallback;
@@ -3798,7 +3804,7 @@ MusicMotion& updateMusicMotion(uint64_t page, const pspapp::MusicView& view, psp
         m.lastPosMs = view.positionMs;
         m.lastIndex = view.index;
         m.lastPaused = view.paused;
-        m.phase = 0.f;
+        m.phaseA = m.phaseB = m.phaseC = 0.f;
         m.meshSpeed = playing ? 1.f : 0.08f;
         m.cur = m.target = kMusicFallback;
         m.coverScale.snap(playing ? 1.f : 0.90f);
@@ -3858,11 +3864,17 @@ MusicMotion& updateMusicMotion(uint64_t page, const pspapp::MusicView& view, psp
     blendC(m.cur.b, m.target.b);
     blendC(m.cur.c, m.target.c);
 
-    // Smooth mesh velocity inertia (coasts gently to 8% instead of freezing on pause).
+    // Smooth mesh velocity inertia; 3 independent phases wrap cleanly at 2*pi with zero jump.
     const float targetSpeed = playing ? 1.f : 0.08f;
     m.meshSpeed += (targetSpeed - m.meshSpeed) * (1.f - std::exp(-dt * 4.5f));
-    m.phase += dt * 0.62f * m.meshSpeed;
-    if (m.phase >= 6.283185f) m.phase -= 6.283185f;
+    constexpr float kTwoPi = 6.2831853f;
+    const auto advancePhase = [&](float& ph, float rate) {
+        ph += dt * rate * m.meshSpeed;
+        if (ph >= kTwoPi) ph -= kTwoPi;
+    };
+    advancePhase(m.phaseA, 0.56f);
+    advancePhase(m.phaseB, 0.41f);
+    advancePhase(m.phaseC, 0.29f);
 
     // Cover breathing spring: underdamped on Play, calm critically-damped on Pause.
     m.coverScale.target = playing ? 1.f : 0.90f;
@@ -3906,10 +3918,9 @@ void drawMusicBackground(const MusicMotion& m) {
     // A 3-pool Gouraud mesh lets the GE interpolate moving pools of colour in one draw.
     constexpr int columns = 6, rows = 4, count = columns * rows * 6;
     Vtx grid[rows + 1][columns + 1];
-    const float p = m.phase;
-    const float ax = 0.30f + 0.24f * std::sin(p), ay = 0.30f + 0.18f * std::cos(p * 0.8f);
-    const float bx = 0.72f + 0.22f * std::cos(p * 0.7f), by = 0.70f + 0.18f * std::sin(p * 0.9f);
-    const float cx = 0.52f + 0.20f * std::sin(p * 0.5f + 2.1f), cy = 0.22f + 0.14f * std::cos(p * 0.6f + 1.0f);
+    const float ax = 0.30f + 0.24f * std::sin(m.phaseA), ay = 0.30f + 0.18f * std::cos(m.phaseA);
+    const float bx = 0.72f + 0.22f * std::cos(m.phaseB), by = 0.70f + 0.18f * std::sin(m.phaseB + 0.8f);
+    const float cx = 0.52f + 0.20f * std::sin(m.phaseC + 2.1f), cy = 0.22f + 0.14f * std::cos(m.phaseC + 1.0f);
     for (int y = 0; y <= rows; ++y) for (int x = 0; x <= columns; ++x) {
         const float u = x / static_cast<float>(columns), v = y / static_cast<float>(rows);
         const float wa = 1.f / (1.f + 12.f * (u - ax) * (u - ax) + 7.f * (v - ay) * (v - ay));
@@ -3988,14 +3999,12 @@ void drawMusicCover(const CoverSlot* slot, float fx, float fy, float fsize, floa
     const int size = std::max(32, static_cast<int>(fsize + 0.5f));
     const int x = static_cast<int>(fx + 0.5f);
     const int y = static_cast<int>(fy + 0.5f);
-    // Soft layered ambient drop shadow that deepens as the cover lifts during playback.
+    // Single hardware-filtered Gaussian ambient drop shadow (zero stepped boxes).
     const float k = std::clamp(lift, 0.f, 1.f);
-    const int spread = static_cast<int>(3.f + 5.f * k + 0.5f);
-    const int drop = static_cast<int>(2.f + 4.f * k + 0.5f);
-    fillRounded(x - spread, y + drop, size + spread * 2, size + spread, 12,
-                color(0, 0, 0, static_cast<uint8_t>(22 + 24 * k)));
-    fillRounded(x - spread / 2, y + drop / 2 + 1, size + spread, size + spread / 2 + 1, 10,
-                color(0, 0, 0, static_cast<uint8_t>(30 + 28 * k)));
+    const float shadowScale = 1.24f + 0.08f * k;
+    const int dropY = static_cast<int>(4.f + 5.f * k + 0.5f);
+    drawMusicGlyph(MusicGlyphShadow, x + size / 2, y + size / 2 + dropY, size * shadowScale,
+                   color(0, 0, 0, static_cast<uint8_t>(92 + 54 * k)));
 
     if (slot) {
         // Draw the 8px rounded silhouette in strips so the flowing background shows at the corners.
