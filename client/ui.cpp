@@ -434,7 +434,12 @@ void presentUiSurface() {
         sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
                        2 * kStrips, nullptr, verts);
 
-        // Restore the 480x272 offscreen target for the next UI or sceUtility frame.
+        // Restore the 480x272 offscreen target and UI GE state before finishing.
+        sceGuTexSync();
+        sceGuDisable(GU_TEXTURE_2D);
+        sceGuColor(0xffffffffu);
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
         sceGuOffset(2048 - 240, 2048 - 136);
         sceGuViewport(2048, 2048, 480, 272);
@@ -449,6 +454,7 @@ void presentUiSurface() {
                            uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
             sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
                            uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
+            sceGuTexSync();
             sceGuFinish();
             sceGuSync(0, 0);
             if (!hasSwapped) {
@@ -581,6 +587,11 @@ unsigned statCoverLockMisses = 0;  // lookups that showed a placeholder because 
 
 void geResetState() {
     sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_CULL_FACE);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuShadeModel(GU_FLAT);
+    sceGuColor(0xffffffffu);
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuScissor(0, 0, kWidth, kHeight);
@@ -609,12 +620,14 @@ void geApplyTexture(const TexState& tex) {
     switch (tex.kind) {
     case TexKind::Glyph4:
         clutInit();
-        sceGuClutMode(GU_PSM_8888, 0, 0xff, 0);
+        sceGuTexSync();
+        sceGuClutMode(GU_PSM_8888, 0, 0x0f, 0);
         sceGuClutLoad(2, clutGlyph);
         sceGuTexMode(GU_PSM_T4, 0, 0, 0);
         break;
     case TexKind::Mask8:
         clutInit();
+        sceGuTexSync();
         sceGuClutMode(GU_PSM_8888, 0, 0xff, 0);
         sceGuClutLoad(32, clutMask);
         sceGuTexMode(GU_PSM_T8, 0, 0, 0);
