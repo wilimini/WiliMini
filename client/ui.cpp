@@ -3717,7 +3717,7 @@ void drawMusicCover(const CoverSlot* slot, int x, int y, int size) {
             strip(y + size - i - 1, y + size - i, insets[i]);
         }
     } else {
-        fillRounded(x, y, size, size, 6, color(79, 45, 82));
+        fillRounded(x, y, size, size, 6, color(68, 46, 54));
         drawLineIcon(IconNote, x + size / 2 - 20, y + size / 2 - 20, 40, kMusicText);
     }
 }
@@ -3756,7 +3756,7 @@ void drawLyricCue(std::string_view text, int centerY, float scale, float focus, 
     const int lineHeight = static_cast<int>(29.f * scale + 0.5f);
     const int firstY = centerY - count * lineHeight / 2;
     const auto alpha = static_cast<uint8_t>(255.f * edge * (0.38f + 0.20f * focus));
-    const uint32_t base = color(227, 217, 232, alpha);
+    const uint32_t base = color(230, 220, 224, alpha);
     const uint32_t lit = color(255, 253, 250, static_cast<uint8_t>(255.f * focus * edge));
     int character = 0;
     for (int i = 0; i < count; ++i) {
