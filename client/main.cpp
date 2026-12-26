@@ -202,6 +202,7 @@ int main(int argc, char** argv) {
     }
     ui_startup_status("正在读取设置与本地缓存…");
     app.init();
+    ui_set_tv_scale(app.preferences().tvScaleX, app.preferences().tvScaleY);
     logMemory("app_init");
     app.setStatus("正在初始化网络…");
     ui_render(app);
@@ -368,6 +369,15 @@ int main(int argc, char** argv) {
                     networkDialog();
                     app.setStatus(network_ready() ? "Wi-Fi 已连接" : "已返回 · 未连接 Wi-Fi");
                     previous = ~0u;
+                } else if (app.screen() == pspapp::Screen::Settings &&
+                           app.settingSelection() == static_cast<size_t>(pspapp::SettingItem::TvScreenSize)) {
+                    if (ui_tv_out_mode() == WILI_TV_OUT_OFF) {
+                        app.setStatus(pspapp::text(pspapp::TextId::settings_tv_only, app.preferences().locale));
+                    } else {
+                        ui_calibrate_tv_screen(app);
+                        ui_set_tv_scale(app.preferences().tvScaleX, app.preferences().tvScaleY);
+                        previous = ~0u;
+                    }
                 } else app.activate();
             } else if (pressed & PSP_CTRL_UP) {
                 if (app.screen() == pspapp::Screen::LicenseText) ui_scroll_document(app, -1);

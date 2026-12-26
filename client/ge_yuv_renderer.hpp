@@ -12,6 +12,17 @@ struct YuvViewportRect {
     int h;
 };
 
+/* Computes the calibrated TV safe area inside (viewW x viewH) for independent
+ * horizontal/vertical scale percentages in [80, 100], keeping dimensions even
+ * for clean interlaced fields. */
+inline YuvViewportRect computeTvSafeRect(int tvScaleX, int tvScaleY, int viewW = 720, int viewH = 480) {
+    const int sx = std::clamp(tvScaleX, 80, 100);
+    const int sy = std::clamp(tvScaleY, 80, 100);
+    const int w = (sx >= 100) ? viewW : std::max(2, ((viewW * sx + 50) / 100) & ~1);
+    const int h = (sy >= 100) ? viewH : std::max(2, ((viewH * sy + 50) / 100) & ~1);
+    return {(viewW - w) / 2, (viewH - h) / 2, w, h};
+}
+
 /* Computes destination rectangle inside (viewW x viewH) preserving source
  * aspect ratio against the physical display aspect ratio (dispAspectW : dispAspectH).
  * On the built-in LCD (viewW=480, viewH=272, contentH=270, 480:270), 16:9 fills
@@ -56,7 +67,8 @@ public:
     void draw(const PspVideoYuvFrame& frame,
               int viewW = 480, int viewH = 272,
               int contentH = 270,
-              int dispAspectW = 480, int dispAspectH = 270) const;
+              int dispAspectW = 480, int dispAspectH = 270,
+              int tvScaleX = 100, int tvScaleY = 100) const;
 
 private:
     alignas(16) unsigned int clut_[5][256]{};

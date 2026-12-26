@@ -78,6 +78,19 @@ void App::changeSetting(int direction) {
             : text(TextId::settings_saved, preferences_.locale);
 }
 
+bool App::setTvScale(int scaleX, int scaleY) {
+    Preferences next = preferences_;
+    next.tvScaleX = std::clamp(scaleX, 80, 100);
+    next.tvScaleY = std::clamp(scaleY, 80, 100);
+    if (!savePreferences("settings.json", next)) {
+        status_ = text(TextId::settings_save_failed, preferences_.locale);
+        return false;
+    }
+    preferences_ = next;
+    status_ = text(TextId::settings_saved, preferences_.locale);
+    return true;
+}
+
 namespace {
 // Free bytes on the storage device that holds the package.
 uint64_t packageFreeBytes() {
