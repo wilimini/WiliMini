@@ -984,7 +984,8 @@ void drawMask(const SpriteRef& ref, int x, int y, uint32_t shade) {
 
 void drawMaskScaled(const SpriteRef& ref, int x, int y, int w, int h, uint32_t shade) {
     if (w <= 0 || h <= 0 || (shade >> 24) == 0) return;
-    geSprite(maskAtlas.tex(TexKind::Mask8, true), x, y, w, h, ref.u, ref.v, ref.w, ref.h, shade);
+    geSprite(maskAtlas.tex(TexKind::Mask8, true), x, y, w, h, ref.u, ref.v, ref.w, ref.h, shade,
+             0, 0, kWidth, kHeight);
 }
 
 void drawMaskClipped(const SpriteRef& ref, int x, int y, uint32_t shade, int clipTop, int clipBottom) {
@@ -3903,7 +3904,7 @@ MusicMotion& updateMusicMotion(uint64_t page, const pspapp::MusicView& view, psp
 
 void drawMusicBackground(const MusicMotion& m) {
     // A 3-pool Gouraud mesh lets the GE interpolate moving pools of colour in one draw.
-    constexpr int columns = 7, rows = 5, count = columns * rows * 6;
+    constexpr int columns = 6, rows = 4, count = columns * rows * 6;
     Vtx grid[rows + 1][columns + 1];
     const float p = m.phase;
     const float ax = 0.30f + 0.24f * std::sin(p), ay = 0.30f + 0.18f * std::cos(p * 0.8f);
@@ -3943,6 +3944,7 @@ void drawMusicBackground(const MusicMotion& m) {
     sceGuShadeModel(GU_SMOOTH);
     sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
                    count, nullptr, vertices - count);
+    sceGuShadeModel(GU_FLAT);
     listUsed += bytes + 512;
 #ifdef BILI_UI_FRAME_STATS
     ++statBatches;
@@ -4011,12 +4013,12 @@ void drawMusicCover(const CoverSlot* slot, float fx, float fy, float fsize, floa
             strip(y + size - i - 1, y + size - i, insets[i]);
         }
     } else {
-        // Frosted-glass fallback card with hairline sheen and solid antialiased note glyph.
+        // Frosted-glass fallback card with subtle translucent hairline border and solid note glyph.
         fillRounded(x, y, size, size, 8, color(255, 255, 255, 22));
-        fillRect(x + 8, y, size - 16, 1, color(255, 255, 255, 42));
-        fillRect(x + 8, y + size - 1, size - 16, 1, color(255, 255, 255, 26));
-        fillRect(x, y + 8, 1, size - 16, color(255, 255, 255, 32));
-        fillRect(x + size - 1, y + 8, 1, size - 16, color(255, 255, 255, 32));
+        geSprite(TexState{}, x + 8, y, size - 16, 1, 0, 0, color(255, 255, 255, 40));
+        geSprite(TexState{}, x + 8, y + size - 1, size - 16, 1, 0, 0, color(255, 255, 255, 24));
+        geSprite(TexState{}, x, y + 8, 1, size - 16, 0, 0, color(255, 255, 255, 30));
+        geSprite(TexState{}, x + size - 1, y + 8, 1, size - 16, 0, 0, color(255, 255, 255, 30));
         drawMusicGlyph(MusicGlyphNote, x + size / 2, y + size / 2, size * 0.34f, color(255, 255, 255, 118));
     }
 }
@@ -4247,33 +4249,53 @@ void drawMusicControls(const pspapp::App& app, const pspapp::MusicView& view, co
     const int yOff = static_cast<int>((1.f - std::clamp(mix, 0.f, 1.f)) * 10.f + 0.5f);
     constexpr int rx = 228, rw = 224;
 
-    drawText(rx, 18 + yOff, 0.5f, color(255, 255, 255, static_cast<uint8_t>(148 * alpha / 255)),
-             uiText(app, pspapp::TextId::music_part,
-                    {{"n", std::to_string(index + 1)}, {"total", std::to_string(total)}}), 110);
+    if (total > 1) {
+        drawText(rx, 20 + yOff, 0.5f, color(255, 255, 255, static_cast<uint8_t>(138 * alpha / 255)),
+                 std::to_string(index + 1) + " / " + std::to_string(total), 80);
+    }
     drawWrapped(rx, 46 + yOff, 0.9f, color(255, 255, 255, alpha), title, rw, 2, 20);
     const std::string status = musicStatus(app, view);
     const uint32_t subCol = status.empty()
         ? color(255, 255, 255, static_cast<uint8_t>(172 * alpha / 255))
         : color(255, 200, 214, static_cast<uint8_t>(238 * alpha / 255));
     drawText(rx, 92 + yOff, 0.5f, subCol, status.empty() ? sub : status, rw);
-    drawMusicProgress(rx, 126 + yOff, rw, view, m.barHeight.v, m.seekTimer > 0.f, alpha);
+    drawMusicProgress(rx, 130 + yOff, rw, view, m.barHeight.v, m.seekTimer > 0.f, alpha);
 
     // Primary Apple Music solid transport cluster: Prev, Play/Pause, Next.
-    constexpr int centerY = 172, gap = 54;
+    constexpr int centerY = 178, gap = 54;
     const int tc = rx + rw / 2;
-    drawMusicTransportCluster(tc, centerY + yOff, gap, 28.f, 22.f, view, m, alpha);
+    drawMusicTransportCluster(tc, centerY + yOff, gap, 30.f, 22.f, view, m, alpha);
     const uint32_t keyCol = color(255, 255, 255, static_cast<uint8_t>(118 * alpha / 255));
     drawText(tc - gap - 14, centerY + 19 + yOff, 0.46f, keyCol, BTN_L, 28, true);
     drawText(tc - 14, centerY + 19 + yOff, 0.46f, keyCol, app.preferences().confirmButton(), 28, true);
     drawText(tc + gap - 14, centerY + 19 + yOff, 0.46f, keyCol, BTN_R, 28, true);
 
-    // Secondary utility tier: frosted glass pills cleanly separated below transport.
-    const int pillY = 216 + yOff;
-    int px = rx;
-    px += drawMusicPill(px, pillY, BTN_TRIANGLE " " + musicRepeatText(app, view.repeat),
-                        view.repeat != pspapp::RepeatMode::Once, alpha) + 8;
+    // Subtle Apple Music icon-only secondary row (no bulky text pills):
+    // repeat state on the left (highlighted soft glass circle only when active), queue on the right if multi-track.
+    const int secY = 224 + yOff;
+    const bool repeatOn = view.repeat != pspapp::RepeatMode::Once;
+    const int repeatIcon = view.repeat == pspapp::RepeatMode::All ? IconRepeat
+                         : view.repeat == pspapp::RepeatMode::One ? IconRepeatOne : IconOnce;
+    const int secGap = total > 1 ? 36 : 0;
+    const int repX = tc - secGap;
+    if (repeatOn) {
+        fillRounded(repX - 13, secY - 12, 26, 24, 12, color(255, 255, 255, static_cast<uint8_t>(44 * alpha / 255)));
+    }
+    const auto repAlpha = static_cast<uint8_t>((repeatOn ? 255 : 128) * alpha / 255);
+    const SpriteRef* repRef = maskSprite((2u << 28) | (static_cast<uint32_t>(repeatIcon) << 8) | 22u);
+    if (!repRef) {
+        const auto& bmp = iconBitmap(repeatIcon, 22);
+        if (!bmp.empty()) repRef = addMaskSprite((2u << 28) | (static_cast<uint32_t>(repeatIcon) << 8) | 22u, 22, 22, bmp.data());
+    }
+    if (repRef) drawMaskScaled(*repRef, repX - 9, secY - 9, 18, 18, color(255, 255, 255, repAlpha));
     if (total > 1) {
-        drawMusicPill(px, pillY, BTN_SQUARE " " + uiText(app, pspapp::TextId::music_queue_title), false, alpha);
+        const int qX = tc + secGap;
+        const SpriteRef* qRef = maskSprite((2u << 28) | (static_cast<uint32_t>(IconList) << 8) | 22u);
+        if (!qRef) {
+            const auto& bmp = iconBitmap(IconList, 22);
+            if (!bmp.empty()) qRef = addMaskSprite((2u << 28) | (static_cast<uint32_t>(IconList) << 8) | 22u, 22, 22, bmp.data());
+        }
+        if (qRef) drawMaskScaled(*qRef, qX - 9, secY - 9, 18, 18, color(255, 255, 255, static_cast<uint8_t>(145 * alpha / 255)));
     }
 }
 
@@ -5983,7 +6005,7 @@ void ui_render(const pspapp::App& app) {
         coverGeneration = app.coverGeneration();
     }
     beginFrame();
-    fillRect(0, 0, kWidth, kHeight, kBackground);
+    if (app.screen() != pspapp::Screen::Music) fillRect(0, 0, kWidth, kHeight, kBackground);
     materialChromeLeft = materialChromeBottom = 0;
     const int64_t nowMs = static_cast<int64_t>(sceKernelGetSystemTimeWide() / 1000);
     const bool hub = app.tileHubVisible();
