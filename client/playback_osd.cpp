@@ -366,11 +366,13 @@ void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
         sceKernelDcacheWritebackRange(subtitlePixels_, sizeof(subtitlePixels_));
     }
     const bool tv = tvOutMode_ > 0;
-    const int marginBottom = tv ? 22 : 0;
-    const int barY = screenH_ - marginBottom - 52;
+    const auto safe = tv ? computeTvSafeRect(preferences_.tvScaleX, preferences_.tvScaleY, 720, 480)
+                         : YuvViewportRect{0, 0, screenW_, screenH_};
+    const int marginBottom = tv ? 18 : 0;
+    const int barY = safe.y + safe.h - marginBottom - 52;
     const int y = (status.controls_visible || status.seeking || status.menu_open)
-        ? (barY - 54) : (screenH_ - marginBottom - 54);
-    const int baseX = narrow ? (tv ? 114 : 0) : (screenW_ - 480) / 2;
+        ? (barY - 54) : (safe.y + safe.h - marginBottom - 54);
+    const int baseX = narrow ? (tv ? safe.x + (safe.w - 480) / 2 : 0) : (safe.x + (safe.w - 480) / 2);
     sceGuEnable(GU_TEXTURE_2D);
     sceGuClutMode(GU_PSM_8888, 0, 15, 0);
     sceGuClutLoad(2, commentPalette_);
@@ -453,8 +455,10 @@ void PlaybackOsd::commentSprite(int x, int y, int width, unsigned color) {
 void PlaybackOsd::drawComments(const PspVideoStatus& status) {
     if (!status.settings.danmaku_enabled || status.buffering || !haveFrame_) return;
     const bool tv = tvOutMode_ > 0;
-    const int topY = tv ? 46 : 36;
-    const int stopY = screenH_ - ((status.settings.subtitle_track > 0 &&
+    const auto safe = tv ? computeTvSafeRect(preferences_.tvScaleX, preferences_.tvScaleY, 720, 480)
+                         : YuvViewportRect{0, 0, screenW_, screenH_};
+    const int topY = safe.y + (tv ? 38 : 36);
+    const int stopY = safe.y + safe.h - ((status.settings.subtitle_track > 0 &&
         (status.controls_visible || status.seeking || status.buffering)) ? 112 : 82);
     const int pxPerSec = tv ? 90 : 60;
     const int lanePitch = tv ? 28 : 24;
@@ -465,17 +469,17 @@ void PlaybackOsd::drawComments(const PspVideoStatus& status) {
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexFilter(GU_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuScissor(0, topY, screenW_, stopY);
+    sceGuScissor(safe.x, topY, safe.x + safe.w, stopY);
     const int density = std::clamp(status.settings.danmaku_density, 0, 2);
     const unsigned alpha = std::clamp(status.settings.danmaku_opacity, 0, 100) * 255u / 100u << 24;
     for (const auto& comment : comments_) {
         const int lane = comment.lanes[density];
         const int64_t elapsed = status.position_ms - comment.timeMs;
-        const int64_t duration = comment.mode == 1 ? (screenW_ + comment.width) * 1000 / pxPerSec : 4000;
+        const int64_t duration = comment.mode == 1 ? (safe.w + comment.width) * 1000 / pxPerSec : 4000;
         if (lane < 0 || elapsed < 0 || elapsed >= duration) continue;
         const int x = comment.mode == 1
-            ? screenW_ - static_cast<int>(elapsed * pxPerSec / 1000)
-            : (screenW_ - comment.width) / 2;
+            ? safe.x + safe.w - static_cast<int>(elapsed * pxPerSec / 1000)
+            : safe.x + (safe.w - comment.width) / 2;
         const int y = topY + lane * lanePitch;
         sceGuTexImage(0, comment.textureWidth, 32, comment.textureWidth, comment.pixels.get());
         commentSprite(x - 1, y, comment.width, alpha);
@@ -614,7 +618,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(drawOffset), 768);
         const PspVideoYuvFrame* drawYuv = yuvFrame ? yuvFrame : (haveSavedYuv_ ? &savedYuvDesc_ : nullptr);
         if (drawYuv) {
-            yuv_.draw(*drawYuv, 720, 480, 480, aspectW, aspectH);
+            yuv_.draw(*drawYuv, 720, 480, 480, aspectW, aspectH, preferences_.tvScaleX, preferences_.tvScaleY);
         } else {
             rectangle(0, 0, 720, 480, 0xff000000u);
         }
@@ -647,12 +651,14 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         }
     }
 
-    const int marginX = tv ? 36 : 16;
-    const int marginTop = tv ? 22 : 12;
-    const int marginBottom = tv ? 22 : 0;
-    const int rightEdge = screenW_ - marginX;
-    const int barY = screenH_ - marginBottom - 52;
-    const int barW = screenW_ - 2 * marginX;
+    const auto safe = tv ? computeTvSafeRect(preferences_.tvScaleX, preferences_.tvScaleY, 720, 480)
+                         : YuvViewportRect{0, 0, screenW_, screenH_};
+    const int marginX = tv ? safe.x + 24 : 16;
+    const int marginTop = tv ? safe.y + 18 : 12;
+    const int marginBottom = tv ? 18 : 0;
+    const int rightEdge = tv ? safe.x + safe.w - 24 : screenW_ - 16;
+    const int barY = safe.y + safe.h - marginBottom - 52;
+    const int barW = rightEdge - marginX;
 
     if (hasOverlay) {
     sceGuEnable(GU_BLEND);
@@ -725,7 +731,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
         if (showSpeed) {
             static constexpr int categories[4] = {1, 5, 4, 0};
             static constexpr int lcdXs[4] = {228, 288, 344, 412};
-            static constexpr int tvXs[4] = {428, 492, 556, 628};
+            const int tvXs[4] = {rightEdge - 256, rightEdge - 192, rightEdge - 128, rightEdge - 56};
             const int* xs = tv ? tvXs : lcdXs;
             for (int i = 0; i < 4; ++i) {
                 const int x = xs[i];
@@ -741,7 +747,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             }
         } else {
             const int categories[] = {1, 4, 0};
-            const int baseX = tv ? 496 : 276;
+            const int baseX = tv ? rightEdge - 188 : 276;
             for (int i = 0; i < 3; ++i) {
                 const int x = baseX + i * 64;
                 const int category = categories[i];
@@ -759,7 +765,7 @@ int PlaybackOsd::draw(const void* pixels, PspVideoPixelFormat format, const PspV
             text(boxX + 16, boxY + 24, times, white, boxX + 156, 12);
         }
     }
-    if (!haveFrame_) text(marginX, screenH_ - marginBottom - 81, startupLabels_[status.startup_stage == PSP_VIDEO_STAGE_AUDIO_INIT ? 1 :
+    if (!haveFrame_) text(marginX, safe.y + safe.h - marginBottom - 81, startupLabels_[status.startup_stage == PSP_VIDEO_STAGE_AUDIO_INIT ? 1 :
         status.startup_stage == PSP_VIDEO_STAGE_PLAY ? 2 : 0], white, rightEdge, 14);
     if (volumeVisible) {
         // Minimalist monochrome speaker + bar pill (top-center, below title when controls are visible).

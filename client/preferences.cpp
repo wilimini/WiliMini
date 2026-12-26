@@ -212,6 +212,27 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         }
         loaded.logChannels = root.value("log_channels", std::string());
         if (!validLogChannels(loaded.logChannels)) return false;
+        const auto tvScale = root.find("tv_scale");
+        if (tvScale != root.end()) {
+            if (!tvScale->is_number_integer()) return false;
+            const int v = tvScale->get<int>();
+            if (v < 80 || v > 100) return false;
+            loaded.tvScaleX = loaded.tvScaleY = v;
+        }
+        const auto tvScaleX = root.find("tv_scale_x");
+        if (tvScaleX != root.end()) {
+            if (!tvScaleX->is_number_integer()) return false;
+            const int v = tvScaleX->get<int>();
+            if (v < 80 || v > 100) return false;
+            loaded.tvScaleX = v;
+        }
+        const auto tvScaleY = root.find("tv_scale_y");
+        if (tvScaleY != root.end()) {
+            if (!tvScaleY->is_number_integer()) return false;
+            const int v = tvScaleY->get<int>();
+            if (v < 80 || v > 100) return false;
+            loaded.tvScaleY = v;
+        }
         if (loaded.bodySize != 14 && loaded.bodySize != 16) return false;
         if (loaded.playbackBufferFrames != 2 && loaded.playbackBufferFrames != 4 &&
             loaded.playbackBufferFrames != 8 && loaded.playbackBufferFrames != 16) return false;
@@ -229,6 +250,8 @@ bool savePreferences(const char* path, const Preferences& preferences) {
     if (preferences.playbackBufferFrames != 2 && preferences.playbackBufferFrames != 4 &&
         preferences.playbackBufferFrames != 8 && preferences.playbackBufferFrames != 16) return false;
     if (preferences.locale != Locale::ZhHans && preferences.locale != Locale::EnUs) return false;
+    if (preferences.tvScaleX < 80 || preferences.tvScaleX > 100 ||
+        preferences.tvScaleY < 80 || preferences.tvScaleY > 100) return false;
     if (!validLogChannels(preferences.logChannels)) return false;
     const std::string text = nlohmann::json({{"version", 1},
         {"dark_theme", preferences.darkTheme}, {"body_size", preferences.bodySize},
@@ -245,7 +268,9 @@ bool savePreferences(const char* path, const Preferences& preferences) {
         {"update_channel", preferences.updateChannel == 1 ? "codeberg" : "github"},
         {"home_style", homeStyleCode(preferences.homeStyle)},
         {"input_method", inputMethodCode(preferences.inputMethod)},
-        {"log_channels", preferences.logChannels}}).dump();
+        {"log_channels", preferences.logChannels},
+        {"tv_scale_x", preferences.tvScaleX},
+        {"tv_scale_y", preferences.tvScaleY}}).dump();
     const std::string temporary = std::string(path) + ".part";
     FILE* file = std::fopen(temporary.c_str(), "wb");
     if (!file) return false;

@@ -80,6 +80,7 @@ public:
     bool tileLive(TileId tile, std::string& big, std::string& small) const;
     std::string tileSubtitle(TileId tile) const;
     void changeSetting(int direction = 1);
+    bool setTvScale(int scaleX, int scaleY);
     bool utilityPage() const { return screen() >= Screen::Settings && screen() <= Screen::Update; }
     const Preferences& preferences() const { return preferences_; }
     // ME_BACKEND_* loaded by the bootstrap; -1 when native ME is not in use.
