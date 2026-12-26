@@ -1,0 +1,248 @@
+1
+00:00:00,000 --> 00:00:02,042
+At Hot Chips in 2004, Sony revealed
+
+2
+00:00:02,042 --> 00:00:04,542
+the architecture of the PSP's system chip.
+
+3
+00:00:04,875 --> 00:00:07,875
+Last time, we used three parts of this chip to parse the stream,
+
+4
+00:00:07,875 --> 00:00:10,583
+reconstruct frames, convert colors and display the video.
+
+5
+00:00:10,750 --> 00:00:13,167
+Now follow that dotted line to the left of the Media Engine.
+
+6
+00:00:13,333 --> 00:00:17,375
+There's an AVC decoder. Could it play a Bilibili video directly?
+
+7
+00:00:17,542 --> 00:00:20,417
+In principle, hardware could handle the entire decoding process,
+
+8
+00:00:20,417 --> 00:00:22,750
+from entropy decoding to the reconstructed picture.
+
+9
+00:00:22,917 --> 00:00:25,500
+On the left, we get prediction data and transform
+
+10
+00:00:25,500 --> 00:00:27,958
+coefficients. The lower path predicts pixels.
+
+11
+00:00:27,958 --> 00:00:31,167
+The upper path recovers the difference, called the residual.
+
+12
+00:00:31,333 --> 00:00:33,167
+Add the two, filter the block edges,
+
+13
+00:00:33,167 --> 00:00:35,042
+and write the pixels back to memory.
+
+14
+00:00:35,333 --> 00:00:37,583
+But the PSP's hardware entropy decoder can't
+
+15
+00:00:37,583 --> 00:00:40,000
+handle this High Profile stream from Bilibili.
+
+16
+00:00:40,208 --> 00:00:44,417
+Take this patch of luma. Main Profile uses four 4×4 transforms.
+
+17
+00:00:44,417 --> 00:00:47,375
+High Profile also allows one 8×8 transform.
+
+18
+00:00:47,542 --> 00:00:50,833
+So software still has to parse the stream. But look at those
+
+19
+00:00:50,833 --> 00:00:53,750
+two prediction units. Both answer the same question.
+
+20
+00:00:53,917 --> 00:00:56,458
+Which pixels can we borrow to reconstruct
+
+21
+00:00:56,458 --> 00:00:59,250
+this tram window? H.264 gives us two options.
+
+22
+00:00:59,417 --> 00:01:02,208
+First, look within this frame. See the vertical
+
+23
+00:01:02,208 --> 00:01:05,083
+edge above the missing block? Extend it downward
+
+24
+00:01:05,083 --> 00:01:08,250
+to predict the pixels below. That's intra prediction.
+
+25
+00:01:08,417 --> 00:01:11,042
+But the tram is moving right. In the previous frame,
+
+26
+00:01:11,042 --> 00:01:13,625
+the window was slightly farther left. Borrowing it
+
+27
+00:01:13,625 --> 00:01:16,208
+from that frame is an example of inter prediction.
+
+28
+00:01:16,375 --> 00:01:19,000
+To line up the windows, the decoder needs a direction
+
+29
+00:01:19,000 --> 00:01:21,458
+and a distance. This arrow points to the sampling
+
+30
+00:01:21,458 --> 00:01:24,167
+position in the reference frame. It's a motion vector.
+
+31
+00:01:24,333 --> 00:01:25,875
+Sampling there to build a prediction
+
+32
+00:01:25,875 --> 00:01:27,458
+block is called motion compensation.
+
+33
+00:01:27,625 --> 00:01:29,875
+One thing is missing from the earlier window.
+
+34
+00:01:29,875 --> 00:01:32,792
+This reflection. Add the residual decoded from the stream
+
+35
+00:01:32,792 --> 00:01:35,292
+to the prediction, and the reflection comes back.
+
+36
+00:01:35,458 --> 00:01:38,292
+Here's the opportunity. Give the motion compensation unit
+
+37
+00:01:38,292 --> 00:01:41,417
+a reference picture, motion vectors and partition information.
+
+38
+00:01:41,417 --> 00:01:44,458
+It can predict pixels without reading the compressed stream.
+
+39
+00:01:44,625 --> 00:01:47,042
+On a real PSP, the Media Engine bypassed hardware
+
+40
+00:01:47,042 --> 00:01:49,750
+entropy decoding and wrote directly to the registers.
+
+41
+00:01:49,750 --> 00:01:51,667
+The prediction block came out correct.
+
+42
+00:01:51,833 --> 00:01:54,042
+Here's the old pipeline. The Media Engine's
+
+43
+00:01:54,042 --> 00:01:56,750
+processor still did motion compensation in software.
+
+44
+00:01:56,917 --> 00:01:59,167
+Since version four, the AVC hardware can do
+
+45
+00:01:59,167 --> 00:02:00,792
+it for supported inter blocks.
+
+46
+00:02:00,958 --> 00:02:03,958
+Parameters go down. Predicted pixels come back up.
+
+47
+00:02:03,958 --> 00:02:07,708
+Intra prediction and residual reconstruction stay in software.
+
+48
+00:02:07,875 --> 00:02:10,000
+On this timeline, the main processor works ahead
+
+49
+00:02:10,000 --> 00:02:12,333
+while the Graphics Engine displays an earlier frame.
+
+50
+00:02:12,500 --> 00:02:14,292
+These short bars mark motion compensation
+
+51
+00:02:14,292 --> 00:02:16,375
+requests as the middle frame is reconstructed.
+
+52
+00:02:16,542 --> 00:02:20,958
+How much faster is it? Same PSP-3000. Same high motion clip at 360p,
+
+53
+00:02:20,958 --> 00:02:23,833
+with sixty frames per second in the source.
+
+54
+00:02:24,000 --> 00:02:26,625
+In five seconds, software decoded a hundred frames.
+
+55
+00:02:26,625 --> 00:02:29,792
+Hardware acceleration brought that to a hundred and seventy.
+
+56
+00:02:29,792 --> 00:02:32,500
+That's twenty versus thirty-four frames per second.
+
+57
+00:02:32,667 --> 00:02:35,792
+To keep up, we used to skip frames that other pictures didn't
+
+58
+00:02:35,792 --> 00:02:38,792
+need as references. Now, frame skipping is off by default.
+
+59
+00:02:38,958 --> 00:02:41,792
+In a separate test, we preloaded a 480p clip and turned
+
+60
+00:02:41,792 --> 00:02:44,750
+off comments and controls. The PSP-3000 sustained thirty
+
+61
+00:02:44,750 --> 00:02:47,375
+frames per second without dropping a single frame.
+
+62
+00:02:47,542 --> 00:02:51,708
+That's WiliMini. If you like the project, give it a star on GitHub.
+
