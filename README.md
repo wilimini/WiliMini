@@ -26,6 +26,14 @@
   <img src="docs/screenshots/hero-psp.webp" width="900" alt="PSP-1000 三维渲染，屏幕显示 WiliMini 实际首页截图"/>
 </p>
 
+<p align="center">
+  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.mp4"><img src="docs/screenshots/avc-english.webp" width="360" alt="Download The Forgotten AVC Decoder — English video about hardware motion compensation on PSP"/></a><br/>
+  <b>PlayStation Portable — The Forgotten AVC Decoder</b><br/>
+  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.mp4">下载英文视频 · Download video</a> (MP4, 2:57, 15 MB)
+  &nbsp;·&nbsp;
+  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.srt">English subtitles (SRT)</a>
+</p>
+
 项目以接近 [wiliwili](https://github.com/xfangfang/wiliwili) 的浏览体验为目标，并针对 PSP 的内存、带宽和 Media Engine 进行适配。
 
 > 如果喜欢本项目，可以点个免费的 Star 🌟
