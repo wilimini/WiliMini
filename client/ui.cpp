@@ -874,7 +874,7 @@ public:
         index_.clear();
     }
     void reset() { curX_ = curY_ = rowHeight_ = 0; index_.clear(); }
-    TexState tex(TexKind kind) const { return {kind, memory_, width_, height_}; }
+    TexState tex(TexKind kind, bool linear = false) const { return {kind, memory_, width_, height_, linear}; }
 
     const SpriteRef* find(uint32_t key) const {
         const auto found = index_.find(key);
@@ -980,6 +980,11 @@ const SpriteRef* addMaskSprite(uint32_t key, int w, int h, const uint8_t* alpha)
 // Draws a cached alpha mask 1:1, tinted with `shade`.
 void drawMask(const SpriteRef& ref, int x, int y, uint32_t shade) {
     geSprite(maskAtlas.tex(TexKind::Mask8), x, y, ref.w, ref.h, ref.u, ref.v, shade | 0xff000000u);
+}
+
+void drawMaskScaled(const SpriteRef& ref, int x, int y, int w, int h, uint32_t shade) {
+    if (w <= 0 || h <= 0 || (shade >> 24) == 0) return;
+    geSprite(maskAtlas.tex(TexKind::Mask8, true), x, y, w, h, ref.u, ref.v, ref.w, ref.h, shade);
 }
 
 void drawMaskClipped(const SpriteRef& ref, int x, int y, uint32_t shade, int clipTop, int clipBottom) {
@@ -1270,7 +1275,7 @@ void drawText(int x, int y, float scale, uint32_t shade, std::string_view text, 
     const int right = std::min(kWidth, x + maxWidth);
     if (centered) x += std::max(0, (maxWidth - bitmapMeasure(text, size)) / 2);
     const int top = std::max(0, clipTop), bottom = std::min(kHeight, clipBottom);
-    const uint32_t solid = shade | 0xff000000u;
+    const uint32_t solid = (shade & 0xff000000u) ? shade : (shade | 0xff000000u);
     for (size_t pos = 0; pos < text.size();) {
         const uint32_t cp = bitmapNext(text, pos);
         if (pspapp::isButtonIcon(cp)) {
@@ -1821,14 +1826,12 @@ void drawFooter(const pspapp::App& app) {
     constexpr int kStatusBarY = 247;
     constexpr int kStatusBarH = kHeight - kStatusBarY;  // 25px (247..272)
     if (music) {
-        fillRect(0, kStatusBarY, kWidth, kStatusBarH, kMusicBg);
-        fillRect(0, kStatusBarY, kWidth, 1, kMusicTrack);
         const auto panel = app.musicPanel();
         const auto hint = uiText(app, panel == pspapp::MusicPanel::Queue ? pspapp::TextId::hint_music_queue
                                    : panel == pspapp::MusicPanel::Lyrics ? pspapp::TextId::hint_music_lyrics
                                                                           : pspapp::TextId::hint_music,
                                  {{"confirm", confirm}, {"back", back}});
-        drawText(28, 255, 0.46f, kMusicDim, hint, 428);
+        drawText(28, 254, 0.46f, color(255, 255, 255, 118), hint, 428);
         return;
     }
     if (app.preferences().shellLayout()) {
@@ -2014,7 +2017,7 @@ void drawTitleText(int x, int y, uint32_t shade, std::string_view text, int maxW
     const int width = titleFontReady() ? titleMeasure(text) : -1;
     if (width < 0) { drawText(x, y + 10, 0.9f, shade, text, maxWidth); return; }
     const int right = std::min(kWidth, x + maxWidth);
-    const uint32_t solid = shade | 0xff000000u;
+    const uint32_t solid = (shade & 0xff000000u) ? shade : (shade | 0xff000000u);
     for (size_t pos = 0; pos < text.size();) {
         const auto* cell = titleCell(bitmapNext(text, pos));
         if (!cell) continue;
@@ -2027,7 +2030,7 @@ void drawTitleText(int x, int y, uint32_t shade, std::string_view text, int maxW
 // Tiles style: 16 px text drawn at double size (32 px) for the big numbers on live tiles.
 void drawBigText(int x, int y, uint32_t shade, std::string_view text, int maxWidth) {
     const int right = std::min(kWidth, x + maxWidth);
-    const uint32_t solid = shade | 0xff000000u;
+    const uint32_t solid = (shade & 0xff000000u) ? shade : (shade | 0xff000000u);
     for (size_t pos = 0; pos < text.size();) {
         const auto* cell = bodyCell(bitmapNext(text, pos), 16);
         if (!cell) continue;
@@ -3580,75 +3583,348 @@ float lyricSpring(float t) {
     return 1.f - std::exp(-x) * (std::cos(x) + std::sin(x));
 }
 
-struct MusicPalette { uint32_t top, bottom; };
-constexpr MusicPalette kMusicFallback{color(96, 48, 64), color(38, 30, 36)};
+// Interruptible 2nd-order physics spring (Apple HIG / SwiftUI-style motion).
+struct MusicSpring {
+    float v = 0.f, vel = 0.f, target = 0.f;
+    void snap(float x) { v = target = x; vel = 0.f; }
+    void step(float dt, float stiffness, float damping) {
+        const float h = dt * 0.5f;
+        for (int i = 0; i < 2; ++i) {
+            const float a = -stiffness * (v - target) - damping * vel;
+            vel += a * h;
+            v += vel * h;
+        }
+    }
+};
+
+struct MusicColor { float r, g, b; };
+struct MusicPalette { MusicColor a, b, c; };
+constexpr MusicPalette kMusicFallback{{56.f, 44.f, 52.f}, {28.f, 24.f, 30.f}, {44.f, 34.f, 44.f}};
+
+MusicColor musicColorFromSum(float r, float g, float b, float w) {
+    if (w <= 0.f) return {40.f, 36.f, 42.f};
+    r /= w; g /= w; b /= w;
+    const float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+    // Gentle saturation boost so album art washes feel vivid like Apple Music.
+    constexpr float sat = 1.28f;
+    r = std::clamp(luma + (r - luma) * sat, 0.f, 255.f);
+    g = std::clamp(luma + (g - luma) * sat, 0.f, 255.f);
+    b = std::clamp(luma + (b - luma) * sat, 0.f, 255.f);
+    const float peak = std::max({r, g, b, 1.f});
+    const float cap = peak > 188.f ? (188.f / peak) : (peak < 56.f ? (56.f / peak) : 1.f);
+    return {r * cap, g * cap, b * cap};
+}
 
 MusicPalette musicPalette(const CoverSlot& slot) {
     const auto* pixels = reinterpret_cast<const uint16_t*>(slot.texture.data);
-    unsigned sum[2][3]{}, weights[2]{};
+    float sum[3][3]{}, weights[3]{};
     for (int y = 4; y < slot.height; y += 8) {
         const int half = y >= slot.height / 2;
         for (int x = 4; x < slot.width; x += 8) {
             const unsigned p = pixels[y * slot.texWidth + x];
-            const unsigned r = (p & 31) * 255 / 31, g = ((p >> 5) & 63) * 255 / 63;
-            const unsigned b = ((p >> 11) & 31) * 255 / 31;
-            const unsigned peak = std::max({r, g, b});
-            const unsigned weight = 1 + (peak - std::min({r, g, b})) / 16;
-            sum[half][0] += r * weight;
-            sum[half][1] += g * weight;
-            sum[half][2] += b * weight;
-            weights[half] += weight;
+            const float r = (p & 31) * (255.f / 31.f);
+            const float g = ((p >> 5) & 63) * (255.f / 63.f);
+            const float b = ((p >> 11) & 31) * (255.f / 31.f);
+            const float peak = std::max({r, g, b});
+            const float chroma = peak - std::min({r, g, b});
+            const float w = 1.f + chroma * (1.f / 14.f);
+            sum[half][0] += r * w;
+            sum[half][1] += g * w;
+            sum[half][2] += b * w;
+            weights[half] += w;
+            // Pool 2 captures the most saturated vibrant accent across the cover.
+            const float vw = 0.25f + chroma * chroma * (1.f / 1600.f);
+            sum[2][0] += r * vw;
+            sum[2][1] += g * vw;
+            sum[2][2] += b * vw;
+            weights[2] += vw;
         }
     }
-    const auto average = [&](int half) {
-        const unsigned peak = std::max({sum[half][0], sum[half][1], sum[half][2]});
-        const unsigned divisor = std::max(1u, std::max(peak, weights[half] * 48));
-        return color(sum[half][0] * 180 / divisor, sum[half][1] * 180 / divisor, sum[half][2] * 180 / divisor);
+    return {
+        musicColorFromSum(sum[0][0], sum[0][1], sum[0][2], weights[0]),
+        musicColorFromSum(sum[1][0], sum[1][1], sum[1][2], weights[1]),
+        musicColorFromSum(sum[2][0], sum[2][1], sum[2][2], weights[2]),
     };
-    return {average(0), average(1)};
 }
 
-void drawMusicBackground(uint64_t page, const CoverSlot* cover, bool coversEnabled, bool playing, int64_t now) {
-    static uint64_t lastPage = 0;
-    static unsigned ticket = 0;
-    static int64_t lastFrame = 0, blendStart = 0;
-    static float phase = 0.f;
-    static MusicPalette from = kMusicFallback, target = kMusicFallback;
-    if (page != lastPage) {
-        lastPage = page;
-        ticket = 0;
-        lastFrame = blendStart = now;
-        phase = 0.f;
-        from = target = kMusicFallback;
-    }
-    const auto amount = static_cast<unsigned>(256 * musicEase((now - blendStart) / 700.f));
-    const MusicPalette palette{shadeMix(from.top, target.top, amount), shadeMix(from.bottom, target.bottom, amount)};
-    if ((cover && cover->ticket != ticket) || (!coversEnabled && ticket != 0)) {
-        from = palette;
-        target = cover ? musicPalette(*cover) : kMusicFallback;
-        ticket = cover ? cover->ticket : 0;
-        blendStart = now;
-    }
-    if (playing) {
-        phase += std::clamp<int64_t>(now - lastFrame, 0, 50) * 0.00062f;
-        if (phase >= 6.283185f) phase -= 6.283185f;
-    }
-    lastFrame = now;
+// Signed-distance helpers for razor-sharp, antialiased solid SF-Symbols-style music glyphs.
+enum MusicGlyphId {
+    MusicGlyphPlay = 0,
+    MusicGlyphPause,
+    MusicGlyphPrev,
+    MusicGlyphNext,
+    MusicGlyphNote,
+    MusicGlyphGlow,
+    MusicGlyphCount
+};
 
-    // A small Gouraud mesh lets the GE interpolate moving pools of colour in one draw.
-    constexpr int columns = 6, rows = 4, count = columns * rows * 6;
+float sdRoundedBox(float px, float py, float bx, float by, float r) {
+    const float qx = std::fabs(px) - bx + r;
+    const float qy = std::fabs(py) - by + r;
+    const float ox = std::max(qx, 0.f), oy = std::max(qy, 0.f);
+    return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.f) - r;
+}
+
+float sdTriangle(float px, float py, float x0, float y0, float x1, float y1, float x2, float y2) {
+    const float e0x = x1 - x0, e0y = y1 - y0;
+    const float e1x = x2 - x1, e1y = y2 - y1;
+    const float e2x = x0 - x2, e2y = y0 - y2;
+    const float v0x = px - x0, v0y = py - y0;
+    const float v1x = px - x1, v1y = py - y1;
+    const float v2x = px - x2, v2y = py - y2;
+    const auto proj = [](float vx, float vy, float ex, float ey) {
+        const float t = std::clamp((vx * ex + vy * ey) / (ex * ex + ey * ey), 0.f, 1.f);
+        const float dx = vx - ex * t, dy = vy - ey * t;
+        return dx * dx + dy * dy;
+    };
+    const float d2 = std::min({proj(v0x, v0y, e0x, e0y), proj(v1x, v1y, e1x, e1y), proj(v2x, v2y, e2x, e2y)});
+    const float s = (e0x * e2y - e0y * e2x) >= 0.f ? 1.f : -1.f;
+    const float inside = std::min({s * (v0x * e0y - v0y * e0x),
+                                   s * (v1x * e1y - v1y * e1x),
+                                   s * (v2x * e2y - v2y * e2x)});
+    return (inside > 0.f ? -1.f : 1.f) * std::sqrt(d2);
+}
+
+float sdSegment(float px, float py, float x1, float y1, float x2, float y2) {
+    const float dx = x2 - x1, dy = y2 - y1;
+    const float t = std::clamp(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy), 0.f, 1.f);
+    const float cx = x1 + dx * t - px, cy = y1 + dy * t - py;
+    return std::sqrt(cx * cx + cy * cy);
+}
+
+const SpriteRef* musicGlyphSprite(MusicGlyphId id) {
+    constexpr int kTex = 40;
+    const uint32_t key = (5u << 28) | (static_cast<uint32_t>(id) << 8) | kTex;
+    if (const SpriteRef* ref = maskSprite(key)) return ref;
+    std::vector<uint8_t> bmp(kTex * kTex, 0);
+    const float scale = 32.f / kTex;
+    for (int py = 0; py < kTex; ++py) for (int px = 0; px < kTex; ++px) {
+        const float gx = (px + 0.5f) * scale;
+        const float gy = (py + 0.5f) * scale;
+        float alpha = 0.f;
+        if (id == MusicGlyphGlow) {
+            const float dx = (gx - 16.f) / 15.f, dy = (gy - 16.f) / 15.f;
+            const float r = std::sqrt(dx * dx + dy * dy);
+            alpha = 1.f - musicEase(r);
+        } else {
+            float d = 1e9f;
+            switch (id) {
+                case MusicGlyphPlay:
+                    // Optically centered solid rounded triangle (SF play.fill).
+                    d = sdTriangle(gx, gy, 9.5f, 6.2f, 25.5f, 16.0f, 9.5f, 25.8f) - 1.6f;
+                    break;
+                case MusicGlyphPause:
+                    // Two solid rounded vertical bars (SF pause.fill).
+                    d = std::min(sdRoundedBox(gx - 10.6f, gy - 16.f, 3.3f, 10.2f, 1.6f),
+                                 sdRoundedBox(gx - 21.4f, gy - 16.f, 3.3f, 10.2f, 1.6f));
+                    break;
+                case MusicGlyphNext:
+                    // Double solid overlapping rounded triangles (SF forward.fill).
+                    d = std::min(sdTriangle(gx, gy, 5.2f, 8.6f, 16.8f, 16.0f, 5.2f, 23.4f) - 1.2f,
+                                 sdTriangle(gx, gy, 15.8f, 8.6f, 27.4f, 16.0f, 15.8f, 23.4f) - 1.2f);
+                    break;
+                case MusicGlyphPrev:
+                    // Mirror of Next (SF backward.fill).
+                    d = std::min(sdTriangle(gx, gy, 26.8f, 8.6f, 15.2f, 16.0f, 26.8f, 23.4f) - 1.2f,
+                                 sdTriangle(gx, gy, 16.2f, 8.6f, 4.6f, 16.0f, 16.2f, 23.4f) - 1.2f);
+                    break;
+                case MusicGlyphNote: {
+                    // Solid eighth-note pair for frosted fallback cover.
+                    const float stemL = sdSegment(gx, gy, 11.5f, 23.0f, 11.5f, 8.2f) - 1.3f;
+                    const float stemR = sdSegment(gx, gy, 23.5f, 20.5f, 23.5f, 6.2f) - 1.3f;
+                    const float beam = std::min(
+                        sdTriangle(gx, gy, 10.5f, 7.6f, 24.5f, 5.2f, 24.5f, 9.6f),
+                        sdTriangle(gx, gy, 10.5f, 7.6f, 24.5f, 9.6f, 10.5f, 12.0f)) - 0.5f;
+                    const auto head = [&](float cx, float cy) {
+                        const float dx = (gx - cx) * 0.92f + (gy - cy) * 0.30f;
+                        const float dy = -(gx - cx) * 0.30f + (gy - cy) * 0.92f;
+                        return std::sqrt((dx / 3.8f) * (dx / 3.8f) + (dy / 2.8f) * (dy / 2.8f)) * 3.2f - 3.2f;
+                    };
+                    d = std::min({stemL, stemR, beam, head(8.8f, 23.2f), head(20.8f, 20.7f)});
+                    break;
+                }
+                default: break;
+            }
+            alpha = std::clamp(0.5f - d / scale, 0.f, 1.f);
+        }
+        bmp[static_cast<size_t>(py) * kTex + px] = static_cast<uint8_t>(255.f * alpha + 0.5f);
+    }
+    return addMaskSprite(key, kTex, kTex, bmp.data());
+}
+
+void drawMusicGlyph(MusicGlyphId id, int cx, int cy, float size, uint32_t shade) {
+    if ((shade >> 24) == 0) return;
+    const SpriteRef* ref = musicGlyphSprite(id);
+    if (!ref) return;
+    const int s = std::max(1, static_cast<int>(size + 0.5f));
+    drawMaskScaled(*ref, cx - s / 2, cy - s / 2, s, s, shade);
+}
+
+struct MusicMotion {
+    uint64_t page = 0;
+    unsigned coverTicket = 0;
+    int64_t lastFrame = 0;
+    int64_t lastPosMs = -1;
+    size_t lastIndex = 0;
+    bool lastPaused = false;
+    bool initialized = false;
+
+    float phase = 0.f;
+    float meshSpeed = 1.f;
+    MusicPalette cur = kMusicFallback;
+    MusicPalette target = kMusicFallback;
+
+    MusicSpring coverScale;
+    MusicSpring coverX, coverY, coverSize;
+    MusicSpring lyricsMix, queueMix;
+    MusicSpring playScale, prevScale, nextScale;
+    MusicSpring barHeight;
+    float playFlash = 0.f, prevFlash = 0.f, nextFlash = 0.f;
+    float seekTimer = 0.f;
+};
+
+MusicMotion& updateMusicMotion(uint64_t page, const pspapp::MusicView& view, pspapp::MusicPanel panel,
+                               const CoverSlot* cover, bool coversEnabled, bool playing, int64_t now) {
+    static MusicMotion m;
+    const bool lyrics = panel == pspapp::MusicPanel::Lyrics;
+    const bool queue = panel == pspapp::MusicPanel::Queue;
+
+    if (!m.initialized || page != m.page) {
+        m.initialized = true;
+        m.page = page;
+        m.coverTicket = 0;
+        m.lastFrame = now;
+        m.lastPosMs = view.positionMs;
+        m.lastIndex = view.index;
+        m.lastPaused = view.paused;
+        m.phase = 0.f;
+        m.meshSpeed = playing ? 1.f : 0.08f;
+        m.cur = m.target = kMusicFallback;
+        m.coverScale.snap(playing ? 1.f : 0.90f);
+        m.coverX.snap(28.f);
+        m.coverY.snap(lyrics ? 16.f : 40.f);
+        m.coverSize.snap(lyrics ? 144.f : 176.f);
+        m.lyricsMix.snap(lyrics ? 1.f : 0.f);
+        m.queueMix.snap(queue ? 1.f : 0.f);
+        m.playScale.snap(1.f);
+        m.prevScale.snap(1.f);
+        m.nextScale.snap(1.f);
+        m.barHeight.snap(4.5f);
+        m.playFlash = m.prevFlash = m.nextFlash = m.seekTimer = 0.f;
+    }
+
+    const float dt = std::clamp((now - m.lastFrame) * 0.001f, 0.001f, 0.04f);
+    m.lastFrame = now;
+
+    // Detect state transitions for tactile spring impulses.
+    if (view.paused != m.lastPaused) {
+        m.lastPaused = view.paused;
+        m.playScale.v = 0.80f;
+        m.playScale.vel = 2.0f;
+        m.playFlash = 1.f;
+    }
+    if (view.index != m.lastIndex) {
+        if (view.index > m.lastIndex) {
+            m.nextScale.v = 0.80f;
+            m.nextScale.vel = 2.1f;
+            m.nextFlash = 1.f;
+        } else {
+            m.prevScale.v = 0.80f;
+            m.prevScale.vel = 2.1f;
+            m.prevFlash = 1.f;
+        }
+        m.coverScale.vel -= 0.55f;
+        m.lastIndex = view.index;
+        m.lastPosMs = view.positionMs;
+    } else if (m.lastPosMs >= 0 && std::llabs(view.positionMs - m.lastPosMs) > 1600) {
+        m.seekTimer = 0.45f;
+    }
+    m.lastPosMs = view.positionMs;
+
+    if ((cover && cover->ticket != m.coverTicket) || (!coversEnabled && m.coverTicket != 0)) {
+        m.target = cover ? musicPalette(*cover) : kMusicFallback;
+        m.coverTicket = cover ? cover->ticket : 0;
+    }
+
+    // Smooth exponential color morph (~1.2s velvety tail).
+    const float ck = 1.f - std::exp(-dt * 3.0f);
+    const auto blendC = [&](MusicColor& dst, const MusicColor& src) {
+        dst.r += (src.r - dst.r) * ck;
+        dst.g += (src.g - dst.g) * ck;
+        dst.b += (src.b - dst.b) * ck;
+    };
+    blendC(m.cur.a, m.target.a);
+    blendC(m.cur.b, m.target.b);
+    blendC(m.cur.c, m.target.c);
+
+    // Smooth mesh velocity inertia (coasts gently to 8% instead of freezing on pause).
+    const float targetSpeed = playing ? 1.f : 0.08f;
+    m.meshSpeed += (targetSpeed - m.meshSpeed) * (1.f - std::exp(-dt * 4.5f));
+    m.phase += dt * 0.62f * m.meshSpeed;
+    if (m.phase >= 6.283185f) m.phase -= 6.283185f;
+
+    // Cover breathing spring: underdamped on Play, calm critically-damped on Pause.
+    m.coverScale.target = playing ? 1.f : 0.90f;
+    if (playing) m.coverScale.step(dt, 210.f, 21.f);
+    else         m.coverScale.step(dt, 240.f, 29.f);
+
+    // Hero cover morph across Main / Queue / Lyrics panels.
+    m.coverX.target = 28.f;
+    m.coverY.target = lyrics ? 16.f : 40.f;
+    m.coverSize.target = lyrics ? 144.f : 176.f;
+    m.coverX.step(dt, 220.f, 28.f);
+    m.coverY.step(dt, 220.f, 28.f);
+    m.coverSize.step(dt, 220.f, 28.f);
+
+    m.lyricsMix.target = lyrics ? 1.f : 0.f;
+    m.queueMix.target = queue ? 1.f : 0.f;
+    m.lyricsMix.step(dt, 240.f, 30.f);
+    m.queueMix.step(dt, 240.f, 30.f);
+
+    // Tactile icon springs & halo flashes.
+    m.playScale.target = 1.f;
+    m.prevScale.target = 1.f;
+    m.nextScale.target = 1.f;
+    m.playScale.step(dt, 420.f, 26.f);
+    m.prevScale.step(dt, 420.f, 26.f);
+    m.nextScale.step(dt, 420.f, 26.f);
+    const float flashDecay = std::exp(-dt * 9.f);
+    m.playFlash *= flashDecay;
+    m.prevFlash *= flashDecay;
+    m.nextFlash *= flashDecay;
+
+    // Scrubber seek bloom.
+    if (m.seekTimer > 0.f) m.seekTimer = std::max(0.f, m.seekTimer - dt);
+    m.barHeight.target = m.seekTimer > 0.f ? 7.5f : 4.5f;
+    m.barHeight.step(dt, 320.f, 32.f);
+
+    return m;
+}
+
+void drawMusicBackground(const MusicMotion& m) {
+    // A 3-pool Gouraud mesh lets the GE interpolate moving pools of colour in one draw.
+    constexpr int columns = 7, rows = 5, count = columns * rows * 6;
     Vtx grid[rows + 1][columns + 1];
-    const float ax = 0.36f + 0.39f * std::sin(phase), ay = 0.24f + 0.21f * std::cos(phase);
-    const float bx = 0.58f - 0.41f * std::sin(phase), by = 0.78f + 0.30f * std::sin(phase + 0.8f);
+    const float p = m.phase;
+    const float ax = 0.30f + 0.24f * std::sin(p), ay = 0.30f + 0.18f * std::cos(p * 0.8f);
+    const float bx = 0.72f + 0.22f * std::cos(p * 0.7f), by = 0.70f + 0.18f * std::sin(p * 0.9f);
+    const float cx = 0.52f + 0.20f * std::sin(p * 0.5f + 2.1f), cy = 0.22f + 0.14f * std::cos(p * 0.6f + 1.0f);
     for (int y = 0; y <= rows; ++y) for (int x = 0; x <= columns; ++x) {
         const float u = x / static_cast<float>(columns), v = y / static_cast<float>(rows);
-        const float dx = u - ax, dy = v - ay, ex = u - bx, ey = v - by;
-        const float a = 148.f / (1.f + 15.f * dx * dx + 7.f * dy * dy);
-        const float b = 155.f / (1.f + 11.f * ex * ex + 9.f * ey * ey);
-        const float light = (1.f - 0.25f * u) * (1.f - 0.27f * v);
-        const uint32_t tint = shadeMix(palette.top, palette.bottom, static_cast<unsigned>(256.f * b / (a + b)));
-        const uint32_t shade = shadeMix(kMusicBg, tint, static_cast<unsigned>(std::min(182.f, (a + b) * light)));
-        grid[y][x] = {0, 0, shade, static_cast<int16_t>(x * kWidth / columns),
+        const float wa = 1.f / (1.f + 12.f * (u - ax) * (u - ax) + 7.f * (v - ay) * (v - ay));
+        const float wb = 1.f / (1.f + 10.f * (u - bx) * (u - bx) + 8.f * (v - by) * (v - by));
+        const float wc = 0.75f / (1.f + 14.f * (u - cx) * (u - cx) + 10.f * (v - cy) * (v - cy));
+        const float wsum = wa + wb + wc;
+        const float mixR = (m.cur.a.r * wa + m.cur.b.r * wb + m.cur.c.r * wc) / wsum;
+        const float mixG = (m.cur.a.g * wa + m.cur.b.g * wb + m.cur.c.g * wc) / wsum;
+        const float mixB = (m.cur.a.b * wa + m.cur.b.b * wb + m.cur.c.b * wc) / wsum;
+        // Soft legibility scrim: slightly deeper toward bottom-right where controls sit.
+        const float scrim = (0.86f - 0.18f * u) * (0.90f - 0.22f * v);
+        const float energy = std::min(1.f, (wa + wb + wc) * 0.62f) * scrim;
+        const auto r = static_cast<uint8_t>(std::clamp(14.f + (mixR - 14.f) * energy, 0.f, 255.f));
+        const auto g = static_cast<uint8_t>(std::clamp(13.f + (mixG - 13.f) * energy, 0.f, 255.f));
+        const auto b = static_cast<uint8_t>(std::clamp(16.f + (mixB - 16.f) * energy, 0.f, 255.f));
+        grid[y][x] = {0, 0, color(r, g, b), static_cast<int16_t>(x * kWidth / columns),
                       static_cast<int16_t>(y * kHeight / rows), 0, 0};
     }
     geEmit();
@@ -3673,25 +3949,31 @@ void drawMusicBackground(uint64_t page, const CoverSlot* cover, bool coversEnabl
 #endif
 }
 
-// Filled triangle pointing right inside the box, one column at a time.
-void fillPlayGlyph(int x, int y, int w, int h, uint32_t shade) {
-    for (int i = 0; i < w; ++i) {
-        const int half = std::max(1, h * (w - i) / (2 * w));
-        fillRect(x + i, y + h / 2 - half, 1, 2 * half, shade);
-    }
-}
-
-void drawMusicBar(int x, int y, int w, int64_t position, int64_t duration) {
-    fillRounded(x, y, w, 4, 2, kMusicTrack);
+void drawMusicBar(int x, int y, int w, int64_t position, int64_t duration, float heightPx, bool seeking, uint8_t alpha) {
+    if (alpha < 4) return;
+    const int h = std::max(3, static_cast<int>(heightPx + 0.5f));
+    const int r = h / 2;
+    const int top = y - h / 2;
+    const auto trackA = static_cast<uint8_t>(56 * alpha / 255);
+    const auto fillA = static_cast<uint8_t>((seeking ? 255 : 224) * alpha / 255);
+    fillRounded(x, top, w, h, r, color(255, 255, 255, trackA));
     const int filled = duration > 0 ? static_cast<int>(w * std::clamp<int64_t>(position, 0, duration) / duration) : 0;
-    if (filled > 0) fillRounded(x, y, std::max(filled, 2), 4, 2, kMusicText);
-    drawDisc(x + filled, y + 2, 4, kMusicText);
+    if (filled > 0) fillRounded(x, top, std::max(filled, h), h, r, color(255, 255, 255, fillA));
 }
 
-void drawMusicChip(int right, int y, const std::string& label) {
+int drawMusicPill(int x, int y, const std::string& label, bool active, uint8_t alpha) {
     const int w = bitmapMeasure(label, 12) + 18;
-    fillRounded(right - w, y, w, 20, 10, kMusicChip);
-    drawText(right - w + 9, y + 4, 0.5f, kMusicText, label, w - 12);
+    if (alpha < 4) return w;
+    const auto bgA = static_cast<uint8_t>((active ? 56 : 26) * alpha / 255);
+    const auto fgA = static_cast<uint8_t>((active ? 255 : 185) * alpha / 255);
+    fillRounded(x, y, w, 20, 10, color(255, 255, 255, bgA));
+    drawText(x + 9, y + 4, 0.5f, color(255, 255, 255, fgA), label, w - 12);
+    return w;
+}
+
+void drawMusicChip(int right, int y, const std::string& label, bool active = false, uint8_t alpha = 255) {
+    const int w = bitmapMeasure(label, 12) + 18;
+    drawMusicPill(right - w, y, label, active, alpha);
 }
 
 std::string musicRepeatText(const pspapp::App& app, pspapp::RepeatMode mode) {
@@ -3700,10 +3982,22 @@ std::string musicRepeatText(const pspapp::App& app, pspapp::RepeatMode mode) {
                                                          : pspapp::TextId::music_repeat_once);
 }
 
-void drawMusicCover(const CoverSlot* slot, int x, int y, int size) {
+void drawMusicCover(const CoverSlot* slot, float fx, float fy, float fsize, float lift) {
+    const int size = std::max(32, static_cast<int>(fsize + 0.5f));
+    const int x = static_cast<int>(fx + 0.5f);
+    const int y = static_cast<int>(fy + 0.5f);
+    // Soft layered ambient drop shadow that deepens as the cover lifts during playback.
+    const float k = std::clamp(lift, 0.f, 1.f);
+    const int spread = static_cast<int>(3.f + 5.f * k + 0.5f);
+    const int drop = static_cast<int>(2.f + 4.f * k + 0.5f);
+    fillRounded(x - spread, y + drop, size + spread * 2, size + spread, 12,
+                color(0, 0, 0, static_cast<uint8_t>(22 + 24 * k)));
+    fillRounded(x - spread / 2, y + drop / 2 + 1, size + spread, size + spread / 2 + 1, 10,
+                color(0, 0, 0, static_cast<uint8_t>(30 + 28 * k)));
+
     if (slot) {
-        // Draw the rounded silhouette in strips so the moving background shows at the corners.
-        constexpr int insets[] = {5, 3, 2, 1, 1};
+        // Draw the 8px rounded silhouette in strips so the flowing background shows at the corners.
+        constexpr int insets[] = {7, 5, 3, 2, 1, 1};
         constexpr int radius = sizeof(insets) / sizeof(insets[0]);
         const int side = std::min(slot->width, slot->height);
         const TexState tex{TexKind::Color5650, slot->texture.data, slot->texWidth, slot->texHeight, true};
@@ -3717,8 +4011,13 @@ void drawMusicCover(const CoverSlot* slot, int x, int y, int size) {
             strip(y + size - i - 1, y + size - i, insets[i]);
         }
     } else {
-        fillRounded(x, y, size, size, 6, color(68, 46, 54));
-        drawLineIcon(IconNote, x + size / 2 - 20, y + size / 2 - 20, 40, kMusicText);
+        // Frosted-glass fallback card with hairline sheen and solid antialiased note glyph.
+        fillRounded(x, y, size, size, 8, color(255, 255, 255, 22));
+        fillRect(x + 8, y, size - 16, 1, color(255, 255, 255, 42));
+        fillRect(x + 8, y + size - 1, size - 16, 1, color(255, 255, 255, 26));
+        fillRect(x, y + 8, 1, size - 16, color(255, 255, 255, 32));
+        fillRect(x + size - 1, y + 8, 1, size - 16, color(255, 255, 255, 32));
+        drawMusicGlyph(MusicGlyphNote, x + size / 2, y + size / 2, size * 0.34f, color(255, 255, 255, 118));
     }
 }
 
@@ -3755,9 +4054,9 @@ void drawLyricCue(std::string_view text, int centerY, float scale, float focus, 
     const float head = elapsedMs / characterMs;
     const int lineHeight = static_cast<int>(29.f * scale + 0.5f);
     const int firstY = centerY - count * lineHeight / 2;
-    const auto alpha = static_cast<uint8_t>(255.f * edge * (0.38f + 0.20f * focus));
-    const uint32_t base = color(230, 220, 224, alpha);
-    const uint32_t lit = color(255, 253, 250, static_cast<uint8_t>(255.f * focus * edge));
+    const auto alpha = static_cast<uint8_t>(255.f * edge * (0.34f + 0.22f * focus));
+    const uint32_t base = color(255, 255, 255, alpha);
+    const uint32_t lit = color(255, 255, 255, static_cast<uint8_t>(255.f * focus * edge));
     int character = 0;
     for (int i = 0; i < count; ++i) {
         const int y = firstY + i * lineHeight;
@@ -3804,16 +4103,20 @@ void drawLyricCue(std::string_view text, int centerY, float scale, float focus, 
     }
 }
 
-void drawMusicLyrics(const pspapp::App& app, const pspapp::MusicView& view, int64_t now) {
+void drawMusicLyrics(const pspapp::App& app, const pspapp::MusicView& view, int64_t now, float mix) {
+    if (mix < 0.02f) return;
+    const auto a = static_cast<uint8_t>(std::clamp(mix, 0.f, 1.f) * 255.f);
     constexpr int top = 43, bottom = 247, centerY = 129, pitch = 70;
     if (!view.lyrics || view.lyrics->empty()) {
-        drawText(kLyricX, 118, 0.7f, kMusicDim, uiText(app, pspapp::TextId::music_no_lyrics), kLyricWidth, true);
+        drawText(kLyricX, 118, 0.7f, color(255, 255, 255, static_cast<uint8_t>(160 * a / 255)),
+                 uiText(app, pspapp::TextId::music_no_lyrics), kLyricWidth, true);
         return;
     }
     const size_t track = std::min(view.lyricTrack, view.lyrics->size() - 1);
     const auto& list = (*view.lyrics)[track];
     const auto& cues = list.cues;
-    drawText(kLyricX, 22, 0.5f, kMusicDim, "CC · " + list.label + (view.lyrics->size() > 1
+    drawText(kLyricX, 22, 0.5f, color(255, 255, 255, static_cast<uint8_t>(160 * a / 255)),
+             "CC · " + list.label + (view.lyrics->size() > 1
                  ? " (" + std::to_string(track + 1) + "/" + std::to_string(view.lyrics->size()) + ")" : ""), 131);
 
     const int current = pspapp::lyricIndexAt(cues, view.positionMs);
@@ -3849,7 +4152,7 @@ void drawMusicLyrics(const pspapp::App& app, const pspapp::MusicView& view, int6
         const float glow = (i == previous ? 1.f - highlight : 0.f) + (i == current ? highlight : 0.f);
         const float scroll = previousFocus + (focus - previousFocus) * slide;
         const int y = centerY + static_cast<int>((i - scroll) * pitch);
-        const float edge = musicEase((y - top + 12) / 32.f) * musicEase((bottom - y + 12) / 32.f);
+        const float edge = musicEase((y - top + 12) / 32.f) * musicEase((bottom - y + 12) / 32.f) * mix;
         if (edge <= 0.f) continue;
         const auto& cue = cues[i];
         drawLyricCue(cue.text, y, 0.86f + 0.22f * glow, glow, edge,
@@ -3857,30 +4160,36 @@ void drawMusicLyrics(const pspapp::App& app, const pspapp::MusicView& view, int6
     }
 }
 
-void drawMusicQueue(const pspapp::App& app, const pspapp::MusicView& view) {
-    constexpr int rx = 232, rw = 220, top = 40, pitch = 32, rows = 5;
-    drawText(rx, 12, 0.9f, kMusicText, uiText(app, pspapp::TextId::music_queue_title), 120);
-    drawMusicChip(rx + rw, 12, BTN_TRIANGLE " " + musicRepeatText(app, view.repeat));
+void drawMusicQueue(const pspapp::App& app, const pspapp::MusicView& view, float mix) {
+    if (mix < 0.02f) return;
+    const auto alpha = static_cast<uint8_t>(std::clamp(mix, 0.f, 1.f) * 255.f);
+    const int yOff = static_cast<int>((1.f - std::clamp(mix, 0.f, 1.f)) * 10.f + 0.5f);
+    constexpr int rx = 228, rw = 224, top = 44, pitch = 34, rows = 5;
+    drawText(rx, 14 + yOff, 0.9f, color(255, 255, 255, alpha), uiText(app, pspapp::TextId::music_queue_title), 120);
+    drawMusicChip(rx + rw, 14 + yOff, BTN_TRIANGLE " " + musicRepeatText(app, view.repeat),
+                  view.repeat != pspapp::RepeatMode::Once, alpha);
     const auto& tracks = app.musicTracks();
     const size_t focus = std::min(app.musicQueueFocus(), tracks.empty() ? size_t{0} : tracks.size() - 1);
     const size_t first = tracks.size() <= static_cast<size_t>(rows) ? 0
         : std::min(focus >= 2 ? focus - 2 : 0, tracks.size() - rows);
     for (size_t row = 0; row < static_cast<size_t>(rows) && first + row < tracks.size(); ++row) {
         const size_t index = first + row;
-        const int y = top + static_cast<int>(row) * pitch;
+        const int y = top + yOff + static_cast<int>(row) * pitch;
         const bool playing = index == view.index;
-        if (index == focus) fillRounded(rx - 4, y, rw + 8, 28, 6, kMusicChip);
-        const uint32_t shade = playing ? kMusicAccent : kMusicText;
+        if (index == focus)
+            fillRounded(rx - 4, y, rw + 8, 28, 7, color(255, 255, 255, static_cast<uint8_t>(44 * alpha / 255)));
+        const uint32_t shade = color(255, 255, 255, static_cast<uint8_t>((playing ? 255 : 205) * alpha / 255));
+        const uint32_t dim = color(255, 255, 255, static_cast<uint8_t>(145 * alpha / 255));
         if (playing) {
             fillRect(rx + 3, y + 14, 3, 7, shade);
             fillRect(rx + 8, y + 8, 3, 13, shade);
             fillRect(rx + 13, y + 11, 3, 10, shade);
         } else {
-            drawText(rx + 3, y + 7, 0.5f, kMusicDim, std::to_string(index + 1), 20);
+            drawText(rx + 3, y + 7, 0.5f, dim, std::to_string(index + 1), 20);
         }
         const std::string duration = formatDuration(tracks[index].durationSec);
         const int durationWidth = bitmapMeasure(duration, 12);
-        drawText(rx + rw - durationWidth, y + 8, 0.5f, kMusicDim, duration, durationWidth + 4);
+        drawText(rx + rw - durationWidth, y + 8, 0.5f, dim, duration, durationWidth + 4);
         drawText(rx + 26, y + 6, 0.7f, shade, "P" + std::to_string(index + 1) + "  " + tracks[index].title,
                  rw - 34 - durationWidth);
     }
@@ -3900,48 +4209,72 @@ std::string musicStatus(const pspapp::App& app, const pspapp::MusicView& view) {
     return status;
 }
 
-void drawMusicProgress(int x, int y, int w, const pspapp::MusicView& view) {
-    drawMusicBar(x, y, w, view.positionMs, view.durationMs);
-    drawText(x, y + 9, 0.5f, kMusicDim, formatDuration(static_cast<int>(view.positionMs / 1000)), 60);
+void drawMusicProgress(int x, int y, int w, const pspapp::MusicView& view, float barH, bool seeking, uint8_t alpha) {
+    if (alpha < 4) return;
+    drawMusicBar(x, y, w, view.positionMs, view.durationMs, barH, seeking, alpha);
+    const uint32_t dim = color(255, 255, 255, static_cast<uint8_t>(145 * alpha / 255));
+    drawText(x, y + 9, 0.5f, dim, formatDuration(static_cast<int>(view.positionMs / 1000)), 60);
     const std::string remaining = "-" + formatDuration(static_cast<int>(
         std::max<int64_t>(0, view.durationMs - view.positionMs) / 1000));
-    drawText(x + w - bitmapMeasure(remaining, 12), y + 9, 0.5f, kMusicDim, remaining, 70);
+    drawText(x + w - bitmapMeasure(remaining, 12), y + 9, 0.5f, dim, remaining, 70);
 }
 
-void drawMusicPlay(const pspapp::MusicView& view, int x, int y, int radius) {
-    drawDisc(x, y, radius, kMusicText);
+void drawMusicTransportCluster(int cx, int cy, int gap, float playSize, float skipSize,
+                               const pspapp::MusicView& view, const MusicMotion& m, uint8_t alpha) {
+    if (alpha < 4) return;
     const bool showPlay = view.paused || view.state == pspapp::MusicState::Ended ||
                           view.state == pspapp::MusicState::Failed;
-    const int h = radius / 2 - 2;
-    if (showPlay) {
-        fillPlayGlyph(x - h / 2, y - h, h * 2 - 1, h * 2, kMusicBg);
-    } else {
-        fillRect(x - h, y - h, 3, h * 2, kMusicBg);
-        fillRect(x + h - 3, y - h, 3, h * 2, kMusicBg);
-    }
+    const uint32_t primary = color(255, 255, 255, alpha);
+    const uint32_t skipCol = color(255, 255, 255, static_cast<uint8_t>(235 * alpha / 255));
+    if (m.prevFlash > 0.02f)
+        drawMusicGlyph(MusicGlyphGlow, cx - gap, cy, skipSize * 1.9f,
+                       color(255, 255, 255, static_cast<uint8_t>(64 * m.prevFlash * alpha / 255)));
+    if (m.playFlash > 0.02f)
+        drawMusicGlyph(MusicGlyphGlow, cx, cy, playSize * 1.8f,
+                       color(255, 255, 255, static_cast<uint8_t>(68 * m.playFlash * alpha / 255)));
+    if (m.nextFlash > 0.02f)
+        drawMusicGlyph(MusicGlyphGlow, cx + gap, cy, skipSize * 1.9f,
+                       color(255, 255, 255, static_cast<uint8_t>(64 * m.nextFlash * alpha / 255)));
+    drawMusicGlyph(MusicGlyphPrev, cx - gap, cy, skipSize * m.prevScale.v, skipCol);
+    drawMusicGlyph(showPlay ? MusicGlyphPlay : MusicGlyphPause, cx, cy, playSize * m.playScale.v, primary);
+    drawMusicGlyph(MusicGlyphNext, cx + gap, cy, skipSize * m.nextScale.v, skipCol);
 }
 
-void drawMusicControls(const pspapp::App& app, const pspapp::MusicView& view, const std::string& title,
-                       const std::string& sub) {
-    constexpr int rx = 232, rw = 220;
-    drawWrapped(rx, 52, 0.9f, kMusicText, title, rw, 2, 20);
-    const std::string status = musicStatus(app, view);
-    drawText(rx, 96, 0.5f, status.empty() ? kMusicDim : kMusicAccent, status.empty() ? sub : status, rw);
-    drawMusicProgress(rx, 148, rw, view);
+void drawMusicControls(const pspapp::App& app, const pspapp::MusicView& view, const MusicMotion& m,
+                       const std::string& title, const std::string& sub, size_t index, size_t total, float mix) {
+    if (mix < 0.02f) return;
+    const auto alpha = static_cast<uint8_t>(std::clamp(mix, 0.f, 1.f) * 255.f);
+    const int yOff = static_cast<int>((1.f - std::clamp(mix, 0.f, 1.f)) * 10.f + 0.5f);
+    constexpr int rx = 228, rw = 224;
 
-    // Transport: repeat, previous, play/pause, next, queue. Each key sits under its icon.
-    constexpr int centerY = 196, step = 44;
-    const int cx[5] = {rx + 22, rx + 22 + step, rx + 22 + 2 * step, rx + 22 + 3 * step, rx + 22 + 4 * step};
-    const int repeatIcon = view.repeat == pspapp::RepeatMode::All ? IconRepeat
-                         : view.repeat == pspapp::RepeatMode::One ? IconRepeatOne : IconOnce;
-    drawLineIcon(repeatIcon, cx[0] - 13, centerY - 13, 26,
-                 view.repeat == pspapp::RepeatMode::Once ? kMusicDim : kMusicAccent);
-    drawLineIcon(IconPrev, cx[1] - 13, centerY - 13, 26, kMusicText);
-    drawMusicPlay(view, cx[2], centerY, 18);
-    drawLineIcon(IconNext, cx[3] - 13, centerY - 13, 26, kMusicText);
-    drawLineIcon(IconList, cx[4] - 13, centerY - 13, 26, app.musicTracks().size() > 1 ? kMusicText : kMusicTrack);
-    const std::string keys[5] = {BTN_TRIANGLE, BTN_L, app.preferences().confirmButton(), BTN_R, BTN_SQUARE};
-    for (int i = 0; i < 5; ++i) drawText(cx[i] - 14, 222, 0.5f, kMusicDim, keys[i], 28, true);
+    drawText(rx, 18 + yOff, 0.5f, color(255, 255, 255, static_cast<uint8_t>(148 * alpha / 255)),
+             uiText(app, pspapp::TextId::music_part,
+                    {{"n", std::to_string(index + 1)}, {"total", std::to_string(total)}}), 110);
+    drawWrapped(rx, 46 + yOff, 0.9f, color(255, 255, 255, alpha), title, rw, 2, 20);
+    const std::string status = musicStatus(app, view);
+    const uint32_t subCol = status.empty()
+        ? color(255, 255, 255, static_cast<uint8_t>(172 * alpha / 255))
+        : color(255, 200, 214, static_cast<uint8_t>(238 * alpha / 255));
+    drawText(rx, 92 + yOff, 0.5f, subCol, status.empty() ? sub : status, rw);
+    drawMusicProgress(rx, 126 + yOff, rw, view, m.barHeight.v, m.seekTimer > 0.f, alpha);
+
+    // Primary Apple Music solid transport cluster: Prev, Play/Pause, Next.
+    constexpr int centerY = 172, gap = 54;
+    const int tc = rx + rw / 2;
+    drawMusicTransportCluster(tc, centerY + yOff, gap, 28.f, 22.f, view, m, alpha);
+    const uint32_t keyCol = color(255, 255, 255, static_cast<uint8_t>(118 * alpha / 255));
+    drawText(tc - gap - 14, centerY + 19 + yOff, 0.46f, keyCol, BTN_L, 28, true);
+    drawText(tc - 14, centerY + 19 + yOff, 0.46f, keyCol, app.preferences().confirmButton(), 28, true);
+    drawText(tc + gap - 14, centerY + 19 + yOff, 0.46f, keyCol, BTN_R, 28, true);
+
+    // Secondary utility tier: frosted glass pills cleanly separated below transport.
+    const int pillY = 216 + yOff;
+    int px = rx;
+    px += drawMusicPill(px, pillY, BTN_TRIANGLE " " + musicRepeatText(app, view.repeat),
+                        view.repeat != pspapp::RepeatMode::Once, alpha) + 8;
+    if (total > 1) {
+        drawMusicPill(px, pillY, BTN_SQUARE " " + uiText(app, pspapp::TextId::music_queue_title), false, alpha);
+    }
 }
 
 void drawMusic(const pspapp::App& app, int64_t now) {
@@ -3953,41 +4286,54 @@ void drawMusic(const pspapp::App& app, int64_t now) {
     const auto& tracks = app.musicTracks();
     const size_t index = std::min(view.index, tracks.empty() ? size_t{0} : tracks.size() - 1);
     const auto* cover = showCovers ? coverSlot(app.detail().card.bvid) : nullptr;
-    drawMusicBackground(app.pageKey(), cover, showCovers,
-                        view.state == pspapp::MusicState::Playing && !view.paused, now);
+    const bool playing = view.state == pspapp::MusicState::Playing && !view.paused;
+    const auto panel = app.musicPanel();
+
+    const MusicMotion& m = updateMusicMotion(app.pageKey(), view, panel, cover, showCovers, playing, now);
+    drawMusicBackground(m);
 
     const std::string& title = !tracks.empty() && !tracks[index].title.empty() ? tracks[index].title
                                                                              : app.detail().card.title;
-    const auto panel = app.musicPanel();
-    constexpr int rx = 232, rw = 220;
-    if (panel == pspapp::MusicPanel::Lyrics) {
-        constexpr int x = 28, w = 144;
-        drawMusicCover(cover, x, 16, w);
-        drawText(x, 168, 0.9f, kMusicText, title, w);
-        const std::string status = musicStatus(app, view);
-        drawText(x, 186, 0.5f, status.empty() ? kMusicDim : kMusicAccent,
-                 status.empty() ? app.detail().card.author : status, w);
-        drawMusicProgress(x, 204, w, view);
-        drawLineIcon(IconPrev, x + 29, 224, 22, kMusicText);
-        drawMusicPlay(view, x + w / 2, 235, 12);
-        drawLineIcon(IconNext, x + w - 51, 224, 22, kMusicText);
-        drawMusicLyrics(app, view, now);
-    } else {
-        drawMusicCover(cover, 28, 40, 176);
-        if (panel == pspapp::MusicPanel::Queue) {
-            drawMusicQueue(app, view);
-            return;
-        }
-        drawText(rx, 16, 0.5f, kMusicDim, uiText(app, pspapp::TextId::music_part,
-                 {{"n", std::to_string(index + 1)}, {"total", std::to_string(tracks.size())}}), 110);
+
+    // Hero album artwork: smoothly morphs size/position across panels and breathes on play/pause.
+    const float breath = 1.f - (1.f - m.coverScale.v) * (1.f - 0.55f * m.lyricsMix.v);
+    const float drawSize = m.coverSize.v * breath;
+    const float drawX = m.coverX.v + (m.coverSize.v - drawSize) * 0.5f;
+    const float drawY = m.coverY.v + (m.coverSize.v - drawSize) * 0.5f;
+    const float lift = (breath - 0.88f) / 0.12f;
+    drawMusicCover(cover, drawX, drawY, drawSize, lift);
+
+    // Cross-faded panels (Main / Queue / Lyrics).
+    const float mainMix = std::clamp(1.f - m.lyricsMix.v - m.queueMix.v, 0.f, 1.f);
+    if (mainMix > 0.02f) {
         std::string sub = app.detail().card.author;
         if (app.detail().card.title != title && !app.detail().card.title.empty())
             sub = app.detail().card.title + (sub.empty() ? "" : " · " + sub);
-        drawMusicControls(app, view, title, sub);
+        drawMusicControls(app, view, m, title, sub, index, tracks.size(), mainMix);
     }
-    if (panel == pspapp::MusicPanel::Lyrics || (view.lyrics && !view.lyrics->empty()))
+    if (m.queueMix.v > 0.02f) {
+        drawMusicQueue(app, view, m.queueMix.v);
+    }
+    if (m.lyricsMix.v > 0.02f) {
+        const auto a = static_cast<uint8_t>(std::clamp(m.lyricsMix.v, 0.f, 1.f) * 255.f);
+        const int yOff = static_cast<int>((1.f - std::clamp(m.lyricsMix.v, 0.f, 1.f)) * 10.f + 0.5f);
+        constexpr int x = 28, w = 144;
+        drawText(x, 168 + yOff, 0.9f, color(255, 255, 255, a), title, w);
+        const std::string status = musicStatus(app, view);
+        const uint32_t subCol = status.empty()
+            ? color(255, 255, 255, static_cast<uint8_t>(168 * a / 255))
+            : color(255, 200, 214, static_cast<uint8_t>(238 * a / 255));
+        drawText(x, 187 + yOff, 0.5f, subCol, status.empty() ? app.detail().card.author : status, w);
+        drawMusicProgress(x, 205 + yOff, w, view, std::min(m.barHeight.v, 6.f), m.seekTimer > 0.f, a);
+        drawMusicTransportCluster(x + w / 2, 232 + yOff, 36, 20.f, 16.f, view, m, a);
+        drawMusicLyrics(app, view, now, m.lyricsMix.v);
+    }
+
+    constexpr int rx = 228, rw = 224;
+    if (panel == pspapp::MusicPanel::Lyrics || (view.lyrics && !view.lyrics->empty() && panel != pspapp::MusicPanel::Queue))
         drawMusicChip(rx + rw, 16, std::string(BTN_SELECT " ") + uiText(app, panel == pspapp::MusicPanel::Lyrics
-                      ? pspapp::TextId::music_controls : pspapp::TextId::music_lyrics));
+                      ? pspapp::TextId::music_controls : pspapp::TextId::music_lyrics),
+                      panel == pspapp::MusicPanel::Lyrics);
 }
 
 void drawDetail(const pspapp::App& app) {
