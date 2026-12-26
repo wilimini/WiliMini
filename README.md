@@ -27,11 +27,7 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.mp4"><img src="docs/screenshots/avc-english.webp" width="360" alt="Download The Forgotten AVC Decoder — English video about hardware motion compensation on PSP"/></a><br/>
-  <b>PlayStation Portable — The Forgotten AVC Decoder</b><br/>
-  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.mp4">下载英文视频 · Download video</a> (MP4, 2:57, 15 MB)
-  &nbsp;·&nbsp;
-  <a href="https://raw.githubusercontent.com/wilimini/WiliMini/media/PSP-AVC-English.srt">English subtitles (SRT)</a>
+  <a href="https://wilimini.github.io/WiliMini/PSP-AVC-English.mp4?v=6b71677"><img src="docs/screenshots/avc-english.webp" width="480" alt="播放英文视频 · PlayStation Portable — The Forgotten AVC Decoder"/></a>
 </p>
 
 项目以接近 [wiliwili](https://github.com/xfangfang/wiliwili) 的浏览体验为目标，并针对 PSP 的内存、带宽和 Media Engine 进行适配。
