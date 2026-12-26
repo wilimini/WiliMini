@@ -1607,6 +1607,44 @@ CoverSlot* coverSlot(const std::string& bvid, int width = kCoverWidth, int heigh
     return nullptr;
 }
 
+void drawChargingBadge(int x, int y, int width, int height, int clipTop = 0, int clipBottom = kHeight,
+                       bool topLeft = false) {
+    if (width < 40 || height < 24) return;
+    const uint32_t white = color(255, 255, 255);
+    const bool wide = width >= 130;
+    const bool compact = !wide && width >= 80;
+    const char* label = wide ? "充电专属" : compact ? "充电" : nullptr;
+    const int padX = 4;
+    const int boltW = 7;
+    const int textW = label ? bitmapMeasure(label, 12) : 0;
+    const int pillW = label ? (padX + boltW + 2 + textW + padX) : 14;
+    const int pillH = wide ? 15 : 13;
+    const int bx = topLeft ? (x + 4) : (x + width - pillW - 4);
+    const int by = y + 4;
+    if (by + pillH <= clipTop || by >= clipBottom) return;
+
+    fillRoundedClipped(bx, by, pillW, pillH, 3, kPink, clipTop, clipBottom);
+    auto fillPx = [&](int px, int py, int pw, int ph) {
+        geSprite(TexState{}, px, py, pw, ph, 0, 0, white | 0xff000000u, 0, clipTop, kWidth, clipBottom);
+    };
+    // Crisp 7x9 pixel lightning bolt icon on the left side of the pink pill.
+    const int lx = bx + (label ? padX : 3);
+    const int ly = by + (pillH - 9) / 2;
+    fillPx(lx + 3, ly + 0, 3, 1);
+    fillPx(lx + 2, ly + 1, 3, 1);
+    fillPx(lx + 1, ly + 2, 3, 1);
+    fillPx(lx + 0, ly + 3, 6, 2);
+    fillPx(lx + 3, ly + 5, 3, 1);
+    fillPx(lx + 2, ly + 6, 3, 1);
+    fillPx(lx + 1, ly + 7, 3, 1);
+    fillPx(lx + 1, ly + 8, 2, 1);
+
+    if (label) {
+        drawText(lx + boltW + 2, by + (pillH - 12) / 2, 0.5f, white, label, textW + 2,
+                 false, clipTop, clipBottom);
+    }
+}
+
 void drawCover(const std::string& bvid, int x, int y, int width, int height, bool detailed = false,
                int clipTop = 0, int clipBottom = kHeight, uint32_t placeholder = 0, bool label = true) {
     CoverSlot* slot = showCovers ? coverSlot(bvid, width, height) : nullptr;
@@ -2480,6 +2518,7 @@ struct TileItem {
     const std::string* title;
     std::string meta;
     int duration;
+    bool charging = false;
 };
 
 // Spring-damped vertical scroll toward `target` pixels.
@@ -2627,6 +2666,7 @@ void drawRow(int y, const TileItem& item, size_t index) {
     const int top = std::max(y, listBounds.top), bottom = std::min(y + kRowHeight, kListBottom);
     if (bottom <= top) return;
     drawCover(*item.bvid, 12, y + 2, 54, 30, false, top, bottom, kTilePalette[index % 8], false);
+    if (item.charging) drawChargingBadge(12, y + 2, 54, 30, top, bottom);
     drawText(74, y + 2, 0.7f, kText, *item.title, 388, false, top, bottom);
     drawText(74, y + 19, 0.42f, kTextDim, item.meta, 388, false, top, bottom);
 }
@@ -2648,7 +2688,7 @@ void drawVideoGrid(const pspapp::App& app) {
         std::string meta = card.author;
         if (card.views > 0) meta += "  ·  " + formatCount(card.views);
         if (card.duration > 0) meta += "  ·  " + formatDuration(card.duration);
-        items.push_back({&card.bvid, &card.title, std::move(meta), card.duration});
+        items.push_back({&card.bvid, &card.title, std::move(meta), card.duration, card.chargingExclusive});
     }
     syncFixedWindow(app, 1, kRowPitch);
     const int selected = static_cast<int>(app.selection());
@@ -2731,6 +2771,7 @@ void drawVideoTile(int x, int y, const TileItem& item, size_t index) {
     const uint32_t white = color(255, 255, 255);
     // The 16:9 cover is drawn taller than the tile and cropped by the clip rows.
     drawCover(*item.bvid, x, y - 10, kTileW, 118, false, top, bottom, kTilePalette[index % 8], false);
+    if (item.charging) drawChargingBadge(x, y, kTileW, kTileH, top, bottom, true);
     if (item.duration > 0 && y + 4 >= kGridTop) {
         const std::string duration = formatDuration(item.duration);
         const int badge = static_cast<int>(duration.size()) * 6 + 8;
@@ -2766,7 +2807,7 @@ void drawVideoGridTiles(const pspapp::App& app) {
     for (const auto& card : cards) {
         std::string meta = card.author;
         if (card.views > 0) meta += "  ·  " + formatCount(card.views);
-        items.push_back({&card.bvid, &card.title, std::move(meta), card.duration});
+        items.push_back({&card.bvid, &card.title, std::move(meta), card.duration, card.chargingExclusive});
     }
     syncFixedWindow(app, 2, kPitchY);
     const bool focus = app.focusArea() == pspapp::FocusArea::Content;
@@ -2916,6 +2957,7 @@ void drawBrowseVideosClassic(const pspapp::App& app) {
 
         const auto& item = page.items[index];
         drawCover(item.bvid, 12, y, 100, 56);
+        if (item.chargingExclusive) drawChargingBadge(12, y, 100, 56);
         drawWrapped(120, y, 0.7f, selected ? kPink : kText, item.title, 348, 2, 18);
         drawText(120, y + 40, 0.5f, kTextDim, browseVideoMeta(item), 348);
     }
@@ -2937,6 +2979,7 @@ void drawBrowseVideosMaterial(const pspapp::App& app) {
                              materialLift(static_cast<int>(index), static_cast<int>(app.browseSelection())));
         const auto& item = page.items[index];
         drawCover(item.bvid, 18, y + 4, 100, 56);
+        if (item.chargingExclusive) drawChargingBadge(18, y + 4, 100, 56);
         drawWrapped(126, y + 5, 0.7f, selected ? kPink : kText, item.title, 334, 2, 18);
         drawText(126, y + 44, 0.5f, kTextDim, browseVideoMeta(item), 334);
     }
@@ -2945,7 +2988,7 @@ void drawBrowseVideosMaterial(const pspapp::App& app) {
 std::vector<TileItem> browseTileItems(const pspapp::BrowsePage& page) {
     std::vector<TileItem> items;
     items.reserve(page.items.size());
-    for (const auto& item : page.items) items.push_back({&item.bvid, &item.title, browseVideoMeta(item), item.duration});
+    for (const auto& item : page.items) items.push_back({&item.bvid, &item.title, browseVideoMeta(item), item.duration, item.chargingExclusive});
     return items;
 }
 
@@ -3520,6 +3563,8 @@ void drawCardGrid(const pspapp::App& app) {
             const bool selected = static_cast<int>(index) == focused;
             drawMaterialCardLift(x, y, 202, 150, 4, materialLift(static_cast<int>(index), focused), clipTop, clipBottom);
             drawCover(cards[index].bvid, x + 4, y + 4, 194, 104, false, clipTop, clipBottom);
+            if (cards[index].chargingExclusive)
+                drawChargingBadge(x + 4, y + 4, 194, 104, clipTop, clipBottom);
             if (cards[index].duration > 0 && y + 90 >= clipTop && y + 104 <= clipBottom) {
                 const std::string duration = formatDuration(cards[index].duration);
                 const int badgeWidth = static_cast<int>(duration.size()) * 6 + 8;
@@ -3546,6 +3591,8 @@ void drawCardGrid(const pspapp::App& app) {
         if (y >= clipBottom || y + 118 <= clipTop) continue;
         const bool selected = index == app.selection() && app.focusArea() == pspapp::FocusArea::Content;
         drawCover(cards[index].bvid, x, y, 210, 118, false, clipTop, clipBottom);
+        if (cards[index].chargingExclusive)
+            drawChargingBadge(x, y, 210, 118, clipTop, clipBottom);
         if (selected) {
             const int markerTop = std::max(clipTop, y);
             const int markerBottom = std::min(clipBottom, y + 118);
@@ -4350,11 +4397,13 @@ void drawSearch(const pspapp::App& app) {
         if (mat) {
             drawMaterialCard(left, y, span, 62, 4, active);
             drawCover(card.bvid, left + 6, y + 3, 100, 56);
+            if (card.chargingExclusive) drawChargingBadge(left + 6, y + 3, 100, 56);
             drawWrapped(left + 114, y + 4, 0.7f, active ? kPink : kText, card.title, span - 122, 2, 18);
             drawText(left + 114, y + 43, 0.5f, kTextDim, meta, span - 122);
         } else {
             const uint32_t shade = mark(i, y, 54);
             drawCover(card.bvid, 39, y, 100, 56);
+            if (card.chargingExclusive) drawChargingBadge(39, y, 100, 56);
             drawWrapped(147, y, 0.7f, shade, card.title, 320, 2, 18);
             drawText(147, y + 40, 0.5f, kTextDim, meta, 320);
         }

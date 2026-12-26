@@ -81,6 +81,16 @@ void fillMediaUrl(BiliMediaUrl& target, const bilibili::DashMedia& source) {
     target.backup_count = static_cast<int>(count);
 }
 
+void fillDurlMediaUrl(BiliMediaUrl& target, const bilibili::VideoDUrl& source) {
+    target = BiliMediaUrl{};
+    target.url = source.url.c_str();
+    const size_t count = source.backup_url.size() < (BILI_MEDIA_URLS - 1)
+                             ? source.backup_url.size()
+                             : (BILI_MEDIA_URLS - 1);
+    for (size_t i = 0; i < count; ++i) target.backups[i] = source.backup_url[i].c_str();
+    target.backup_count = static_cast<int>(count);
+}
+
 }  // namespace
 
 int preparePlayback(const BiliVideo& video, BiliPlayback& playback, std::string& error, int quality, AppError* typedError) {
@@ -132,6 +142,25 @@ int preparePlayback(const BiliVideo& video, BiliPlayback& playback, std::string&
                 return -1;
             }
         }
+        // Fallback to single-file MP4 (durl) when DASH is unavailable (e.g. free preview streams).
+        if (!transfer_cancel && !result.durl.empty() && !result.durl[0].url.empty()) {
+            BiliMediaUrl durlMedia{};
+            fillDurlMediaUrl(durlMedia, result.durl[0]);
+            const int rangeResult = bili_prepare_range_playback(&video, &durlMedia, nullptr, &playback);
+            liveLog("durl range result=%d", rangeResult);
+            if (rangeResult == 0) {
+                if (!transfer_cancel) {
+                    const int q = (result.quality == 16 || result.quality == 32) ? result.quality : quality;
+                    playback.quality = q;
+                    playback.quality_count = 1;
+                    playback.qualities[0] = q;
+                    return 0;
+                }
+                bili_finish_playback(&playback);
+                error = "Cancelled";
+                return -1;
+            }
+        }
     }
 
     if (transfer_cancel) {
@@ -139,7 +168,7 @@ int preparePlayback(const BiliVideo& video, BiliPlayback& playback, std::string&
         return -1;
     }
     if (network_error[0]) error = "视频源请求失败";
-    else error = "没有可播放的 H.264 / AAC DASH 视频流";
+    else error = "暂无可播放的视频流";
     if (typedError) *typedError = {ErrorDomain::Playback, ErrorKind::Unknown,
                                    ErrorOperation::PreparePlayback, -1, 0,
                                    network_error[0] ? network_error : "dash_unavailable"};

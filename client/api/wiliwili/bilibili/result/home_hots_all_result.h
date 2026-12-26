@@ -22,16 +22,29 @@ public:
     UserSimpleResult owner;
     VideoSimpleStateResult stat;
     RecommendReasonResult rcmd_reason;
+    bool charging_exclusive = false;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HotsAllVideoResult, aid, bvid, cid, pic, title, duration, pubdate, owner, stat);
+inline void from_json(const nlohmann::json& nlohmann_json_j, HotsAllVideoResult& nlohmann_json_t) {
+    if (auto it = nlohmann_json_j.find("is_upower_exclusive"); it != nlohmann_json_j.end() && it->is_boolean())
+        nlohmann_json_t.charging_exclusive |= it->get<bool>();
+    if (auto it = nlohmann_json_j.find("is_charging_arc"); it != nlohmann_json_j.end() && it->is_boolean())
+        nlohmann_json_t.charging_exclusive |= it->get<bool>();
+    if (auto it = nlohmann_json_j.find("rcmd_reason"); it != nlohmann_json_j.end() && it->is_object()) {
+        if (auto c = it->find("content"); c != it->end() && c->is_string() && c->get<std::string>() == "充电专属")
+            nlohmann_json_t.charging_exclusive = true;
+    }
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, aid, bvid, cid, pic, title, duration, pubdate, owner, stat));
+}
 
 typedef std::vector<HotsAllVideoResult> HotsAllVideoListResult;
 
 class HotsAllVideoListResultWrapper {
 public:
     HotsAllVideoListResult list;
-    bool no_more;
+    bool no_more = false;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HotsAllVideoListResultWrapper, list, no_more);
+inline void from_json(const nlohmann::json& nlohmann_json_j, HotsAllVideoListResultWrapper& nlohmann_json_t) {
+    NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, list, no_more));
+}
 
 };  // namespace bilibili

@@ -50,6 +50,19 @@ BrowseItem link(BrowseKind kind, const std::string &title,
   item.next = {kind, id, aux, {}, title};
   return item;
 }
+bool jsonChargingExclusive(const Json &j) {
+  if (auto it = j.find("is_upower_exclusive"); it != j.end() && it->is_boolean() && it->get<bool>())
+    return true;
+  if (auto it = j.find("is_charging_arc"); it != j.end() && it->is_boolean() && it->get<bool>())
+    return true;
+  if (auto it = j.find("is_charge_video"); it != j.end() && it->is_number_integer() && it->get<int>() != 0)
+    return true;
+  if (auto it = j.find("badge"); it != j.end()) {
+    if (it->is_string() && it->get<std::string>() == "充电专属") return true;
+    if (it->is_object() && str(*it, "text") == "充电专属") return true;
+  }
+  return false;
+}
 BrowseItem video(const Json &j) {
   auto item = link(BrowseKind::Video, str(j, "title"), str(j, "bvid"));
   item.bvid = str(j, "bvid");
@@ -59,6 +72,7 @@ BrowseItem video(const Json &j) {
   item.subtitle = str(obj(j, "owner"), "name", str(j, "author"));
   item.duration = number(j, "duration");
   item.picture = str(j, "pic", str(j, "cover"));
+  item.chargingExclusive = jsonChargingExclusive(j);
   return item;
 }
 BrowseItem season(const Json &j) {
