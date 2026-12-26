@@ -32,7 +32,9 @@ typedef struct __attribute__((aligned(64))) {
     uint32_t c_base_16b;
     uint32_t c_step_16b;
     int      last_out_slot;   /* EDRAM output slot for fused per-MB readback / write-through */
-    uint32_t _pad[12];        /* keep 64-byte cache-line multiple */
+    uint32_t _pad0;
+    uint64_t row_cached_mask; /* bit mb_y = 1 if any MB in row mb_y needs cached cur_y/cb/cr */
+    uint32_t _pad[9];         /* keep 64-byte cache-line multiple */
 
     /* Cached reference frame Y pointers mapped to EDRAM DPB slot index */
     const uint8_t *slot_y[8];
