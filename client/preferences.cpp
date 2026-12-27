@@ -59,6 +59,10 @@ T cycleOption(const T (&options)[N], T current, int direction) {
 }
 } // namespace
 
+bool validCpuClockMhz(int mhz) {
+    return mhz == 133 || mhz == 222 || mhz == 266 || mhz == 300 || mhz == 333;
+}
+
 bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction) {
     switch (item) {
         case SettingItem::DarkTheme: preferences.darkTheme = !preferences.darkTheme; return true;
@@ -93,6 +97,11 @@ bool stepSettingPreference(Preferences& preferences, SettingItem item, int direc
             preferences.meBackend = preferences.meBackend == MeBackend::Mist
                                       ? MeBackend::CustomCore : MeBackend::Mist;
             return true;
+        case SettingItem::CpuClock: {
+            static constexpr int kClocks[] = {133, 222, 266, 300, 333};
+            preferences.cpuClockMhz = cycleOption(kClocks, preferences.cpuClockMhz, direction);
+            return true;
+        }
         case SettingItem::InputMethod:
             preferences.inputMethod = preferences.inputMethod == InputMethod::Pinyin
                                         ? InputMethod::System : InputMethod::Pinyin;
@@ -153,6 +162,12 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         if (meBackend == "mist") loaded.meBackend = MeBackend::Mist;
         else if (meBackend == "custom-core") loaded.meBackend = MeBackend::CustomCore;
         else return false;
+        const auto cpuClock = root.find("cpu_clock_mhz");
+        if (cpuClock != root.end()) {
+            if (!cpuClock->is_number_integer()) return false;
+            loaded.cpuClockMhz = cpuClock->get<int>();
+            if (!validCpuClockMhz(loaded.cpuClockMhz)) return false;
+        }
         if (!root.contains("confirm_button")) {
             loaded.confirmWithCircle = root.value("confirm_with_circle", false);
         } else {
@@ -228,6 +243,7 @@ bool savePreferences(const char* path, const Preferences& preferences) {
     if (preferences.bodySize != 14 && preferences.bodySize != 16) return false;
     if (preferences.playbackBufferFrames != 2 && preferences.playbackBufferFrames != 4 &&
         preferences.playbackBufferFrames != 8 && preferences.playbackBufferFrames != 16) return false;
+    if (!validCpuClockMhz(preferences.cpuClockMhz)) return false;
     if (preferences.locale != Locale::ZhHans && preferences.locale != Locale::EnUs) return false;
     if (!validLogChannels(preferences.logChannels)) return false;
     const std::string text = nlohmann::json({{"version", 1},
@@ -237,6 +253,7 @@ bool savePreferences(const char* path, const Preferences& preferences) {
         {"playback_buffer_frames", preferences.playbackBufferFrames},
         {"skip_nonref_frames", preferences.skipNonRefFrames},
         {"me_backend", meBackendCode(preferences.meBackend)},
+        {"cpu_clock_mhz", preferences.cpuClockMhz},
         {"confirm_with_circle", preferences.confirmWithCircle},
         {"confirm_button", preferences.confirmWithCircle ? "circle" : "cross"},
         {"locale", localeCode(preferences.locale)},

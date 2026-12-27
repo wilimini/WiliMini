@@ -432,6 +432,7 @@ int App::workerEntry(SceSize, void*) {
 void App::init() {
     const bool preferencesLoaded = loadPreferences("settings.json", preferences_);
     applyLogPreferences(preferences_);
+    applyCpuClockPreference(preferences_);
     hubOpen_ = preferences_.tileHome();
     std::remove("history.json.part");
     if (const SceUID dir = sceIoDopen("cache"); dir >= 0) {

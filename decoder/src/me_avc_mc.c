@@ -64,10 +64,13 @@ void me_avc_mc_init(MeAvcMcState *st, int legacy_dpb)
     ME_HW(0xbc000038) = 0u;
     ME_HW(0xbc000040) = 0u;
     ME_HW(0xbc000044) = st->oldbc44 & ~0x3fu;
+    /* Re-initialize AVC transfer bus control (wiped when AVC is power-cycled
+     * between resident Custom Core playback sessions). */
+    ME_HW(0xbcc00000) = 0x01612223u;
     ME_HW(0xbcc00010) = 1u;
     for (volatile int i = 0; i < 10000 && (ME_HW(0xbcc00010) & 1u); ++i)
         __asm__ volatile("nop");
-    ME_HW(0xbcc00020) = 0x1388u;
+    /* Leave 0xbcc00020 at its boot value (0x007fffff), matching Sony me_wrapper. */
     ME_HW(0xbcc00070) = 1u;
     ME_HW(0xbcc00030) = 8u;
     ME_HW(0xbcc00040) = 2u;
@@ -906,6 +909,7 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
     AVC_WR(0x041a, out_c_even + st->c_step_16b);
     AVC_WR(0x0430, 0); AVC_WR(0x0431, 0); AVC_WR(0x0432, 0); AVC_WR(0x0433, 0);
     AVC_WR(0x0434, 0); AVC_WR(0x0436, 0); AVC_WR(0x0437, 0); AVC_WR(0x0438, 0);
+    { uint32_t st4 = 0; for (int n = 0; n < 8192; ++n) { AVC_RD(0x0400, st4); if (st4 & 1u) break; } }
     AVC_WR(0x0400, ((uint32_t)s->mb_height << 8) | (uint32_t)s->mb_width);
     uint32_t reg401 = 0u;
     if (frame_wmode == 1u) {
@@ -932,6 +936,7 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
     AVC_WR(0x0480, 5);
     AVC_WR(0x0432, 0); AVC_WR(0x0434, 0);
     AVC_WR(0x0436, 0); AVC_WR(0x0437, 0);
+    { uint32_t st4 = 0; for (int n = 0; n < 8192; ++n) { AVC_RD(0x0400, st4); if (st4 & 1u) break; } }
     AVC_WR(0x043f, (frame_wmode != 0u) ? 7u : 3u);
     const uint32_t init_w = (frame_wmode == 2u) ? 0x00200020u : 0x0101u;
     AVC_WR(0x044a, init_w); AVC_WR(0x044b, init_w); AVC_WR(0x044c, init_w);

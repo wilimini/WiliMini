@@ -8,6 +8,7 @@
 #include <me-core-mapper/me-core-mapper.h>
 
 #include "me_bridge.h"
+#include "me_clock_rpc.h"
 #include "mefp_shared.h"
 #include "me_avc_mc.h"
 #include "me_qpel_exact.h"
@@ -1197,6 +1198,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
     __asm__ volatile("sync" ::: "memory");
 
     while (!q->stop || done != q->requested) {
+        if (q->poll_clock_rpc) me_hw_poll_sony_rpc();
         if (done == q->requested) {
             __asm__ volatile(
                 "nop; nop; nop; nop; nop; nop; nop; nop;"

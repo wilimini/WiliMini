@@ -286,6 +286,7 @@ int main(int argc, char** argv) {
             options.start_ms = app.playbackStartMs();
             options.buffer_frames = app.preferences().playbackBufferFrames;
             options.skip_nonref_frames = app.preferences().skipNonRefFrames ? 1 : 0;
+            options.cpu_mhz = app.preferences().cpuClockMhz;
             options.cancel_button = app.preferences().confirmWithCircle
                 ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
             options.backend = BILI_PPSSPP_SCE_MPEG &&

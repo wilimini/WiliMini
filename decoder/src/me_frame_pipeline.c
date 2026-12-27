@@ -1171,10 +1171,12 @@ int mefp_start(void)
          * <= 0x004FFFFF, which is exactly model 0 (PSP-1000). */
         mefp_ring.avc_legacy_dpb = (kuKernelGetModel() == 0) ? 1u : 0u;
         mefp_ring.avc_hw_enable  = (psp_runtime_detect() != PSP_RUNTIME_PPSSPP) ? 1u : 0u;
+        mefp_ring.poll_clock_rpc = mefp_ring.avc_hw_enable;
         WLOG_I(WLC_MEM, "avc_mc register model=%s hw=%u",
                mefp_ring.avc_legacy_dpb ? "psp1000" : "slim", mefp_ring.avc_hw_enable);
     } else {
         entry = (unsigned)me_mist_entry;
+        mefp_ring.poll_clock_rpc = 0u;
         mefp_scratch = memalign(64, MEFP_EMU_BUF_BYTES + MEFP_BIPRED_BUF_BYTES);
         if (!mefp_scratch) goto oom;
         mefp_ring.emu_buf = mefp_scratch;
@@ -1243,9 +1245,11 @@ int mefp_stop(void)
         ret = meLabWait();
     }
     int shutdown = meLabShutdown();
-    if (ret >= 0) ret = shutdown;
-    /* A bridge failure means the worker may still own these allocations. */
-    if (ret < 0) return ret;
+    /* A bridge shutdown failure means the worker may still own these allocations.
+     * When meLabShutdown() returns 0 (including after Custom Core hard-reset
+     * recovery), ME is guaranteed stopped/detached and safe to clean up. */
+    if (shutdown < 0) return shutdown;
+    (void)ret;
 
     mefp_running = 0;
     free(mefp_scratch);
