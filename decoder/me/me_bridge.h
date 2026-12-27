@@ -25,4 +25,8 @@ int meLabInit(uint32_t entry);
 int meLabSubmit(MeJob *job);
 int meLabWait(void);
 int meLabShutdown(void);
+/* Set ME private CPU (0xbc200000) and Bus (0xbc200004) dividers to match the
+ * requested SC clock ratio (num/den). Stored and applied immediately if Custom
+ * Core is resident and idle, and re-applied on every meLabInit(). */
+int meLabSetMeClock(unsigned cpu_num, unsigned cpu_den, unsigned bus_num, unsigned bus_den);
 #endif

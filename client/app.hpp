@@ -24,6 +24,8 @@ namespace pspapp {
 
 // Applies the saved log level and per-channel overrides to the process-wide logger.
 void applyLogPreferences(const Preferences& preferences);
+// Applies the saved PSP CPU/bus clock frequency immediately.
+void applyCpuClockPreference(const Preferences& preferences);
 
 
 struct LocalVideo {

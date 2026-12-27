@@ -210,6 +210,26 @@ int main(int argc, char** argv) {
            !value.skipNonRefFrames);
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"skip_nonref_frames":"yes"})";
     assert(!pspapp::loadPreferences(path, nonRefRestored));
+    // CPU clock defaults to 333 MHz, steps bidirectionally across safe PSP speeds, and persists.
+    value = pspapp::Preferences{};
+    assert(value.cpuClockMhz == 333);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::CpuClock, 1) &&
+           value.cpuClockMhz == 133);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::CpuClock, 1) &&
+           value.cpuClockMhz == 222);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::CpuClock, 1) &&
+           value.cpuClockMhz == 266);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::CpuClock, 1) &&
+           value.cpuClockMhz == 300);
+    assert(pspapp::stepSettingPreference(value, pspapp::SettingItem::CpuClock, -1) &&
+           value.cpuClockMhz == 266);
+    assert(pspapp::savePreferences(path, value));
+    pspapp::Preferences clockRestored;
+    assert(pspapp::loadPreferences(path, clockRestored) && clockRestored.cpuClockMhz == 266);
+    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"cpu_clock_mhz":999})";
+    assert(!pspapp::loadPreferences(path, clockRestored));
+    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"cpu_clock_mhz":"333"})";
+    assert(!pspapp::loadPreferences(path, clockRestored));
     std::remove(path);
     std::puts("Preference migration, round trips, invalid buffers and log settings: passed");
 }
