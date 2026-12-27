@@ -4,6 +4,10 @@
 #ifndef BILI_CLIENT_HEAP_KB
 #define BILI_CLIENT_HEAP_KB (12 * 1024)
 #endif
+// When BILI_CLIENT_HEAP_KB < 0, PSPSDK allocates (max_free - threshold) for the heap.
+#ifndef BILI_CLIENT_HEAP_THRESHOLD_KB
+#define BILI_CLIENT_HEAP_THRESHOLD_KB 0
+#endif
 // Decoded frames queued for presentation unless Settings choose otherwise.
 #ifndef BILI_DEFAULT_BUFFER_FRAMES
 #define BILI_DEFAULT_BUFFER_FRAMES 2
