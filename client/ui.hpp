@@ -14,6 +14,8 @@ void ui_poll_tv_out();
 void ui_sync_tv_out();
 int ui_tv_out_mode();
 bool ui_tv_aspect_43();
+void ui_set_tv_scale(int scaleX, int scaleY);
+void ui_calibrate_tv_screen(pspapp::App& app);
 void ui_dialog_frame();
 void ui_dialog_present();
 void ui_render(const pspapp::App& app);

@@ -50,7 +50,27 @@ int main() {
         assert(r169.x == 0 && r169.y == 60 && r169.w == 720 && r169.h == 360);
     }
 
-    // 4. Host fallback behavior of wili_sys TV helpers
+    // 4. Calibrated TV safe area preserves even dimensions and independent axes.
+    {
+        using pspapp::computeTvSafeRect;
+        const auto full = computeTvSafeRect(100, 100);
+        assert(full.x == 0 && full.y == 0 && full.w == 720 && full.h == 480);
+
+        const auto independent = computeTvSafeRect(91, 98);
+        assert(independent.x == 33 && independent.y == 5 &&
+               independent.w == 654 && independent.h == 470);
+
+        const auto widthOnly = computeTvSafeRect(80, 100);
+        assert(widthOnly.x == 72 && widthOnly.y == 0 &&
+               widthOnly.w == 576 && widthOnly.h == 480);
+
+        const auto safe = computeTvSafeRect(90, 90);
+        const auto video = computeYuvViewportRect(640, 360, safe.w, safe.h, safe.h, 4, 3);
+        assert(safe.x + video.x == 36 && safe.y + video.y == 78 &&
+               video.w == 648 && video.h == 324);
+    }
+
+    // 5. Host fallback behavior of wili_sys TV helpers
     int muted = 1;
     assert(wiliSysGetVolume(&muted) == -1 && muted == 0);
     assert(wiliSysCheckTvCable() == WILI_TV_CABLE_NONE);

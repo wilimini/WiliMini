@@ -21,6 +21,7 @@ enum class SettingItem : std::size_t {
     LogLevel,
     LogFiles,
     Wifi,
+    TvScreenSize,
     Update,
     About,
     Count
@@ -91,6 +92,9 @@ struct Preferences {
     // Optional per-channel overrides such as "net=debug,player=warn". Edited by hand in
     // settings.json and preserved on save; see wili_log_configure().
     std::string logChannels;
+    // TV-out display area horizontal/vertical scale percentages (80..100, default 100 = full 720x480).
+    int tvScaleX = 100;
+    int tvScaleY = 100;
 
     const char* confirmButton() const {
         return buttonGlyph(confirmWithCircle ? ControllerButton::Circle : ControllerButton::Cross);

@@ -46,16 +46,19 @@ void GeYuvRenderer::fill(int x, int y, int w, int h, unsigned color) {
 void GeYuvRenderer::draw(const PspVideoYuvFrame& frame,
                          int viewW, int viewH,
                          int contentH,
-                         int dispAspectW, int dispAspectH) const {
+                         int dispAspectW, int dispAspectH,
+                         int tvScaleX, int tvScaleY) const {
     if (!frame.planes[0] || !frame.planes[1] || !frame.planes[2] ||
         frame.width <= 1 || frame.height <= 1) return;
 
-    const auto rect = computeYuvViewportRect(
-        frame.width, frame.height, viewW, viewH, contentH, dispAspectW, dispAspectH);
-    const int dstX0 = rect.x;
-    const int dstY0 = rect.y;
-    const int dstW = rect.w;
-    const int dstH = rect.h;
+    const auto safe = computeTvSafeRect(tvScaleX, tvScaleY, viewW, viewH);
+    const int scaledContentH = (tvScaleX >= 100 && tvScaleY >= 100) ? contentH : safe.h;
+    const auto inner = computeYuvViewportRect(
+        frame.width, frame.height, safe.w, safe.h, scaledContentH, dispAspectW, dispAspectH);
+    const int dstX0 = safe.x + inner.x;
+    const int dstY0 = safe.y + inner.y;
+    const int dstW = inner.w;
+    const int dstH = inner.h;
 
     sceGuDisable(GU_BLEND);
     if (dstY0 > 0) {
