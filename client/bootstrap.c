@@ -84,8 +84,8 @@ int main(int argc,char **argv){
     const PspDeviceInfo device=psp_device_query();
     const int extended=psp_device_use_extended_client(device);
     snprintf(path,sizeof(path),"%s/%s",root,extended?"wili_mini.prx":"wili_mini_1000.prx");
-    WLOG_I(WLC_LOADER,"model=%d max_free=%u profile=%s root=%s",
-           device.model,device.max_free_memory,extended?"extended":"psp1000",root);
+    WLOG_I(WLC_LOADER,"model=%d total_free=%u max_free=%u profile=%s root=%s",
+           device.model,device.total_free_memory,device.max_free_memory,extended?"extended":"psp1000",root);
     r=start(path);if(r<0)goto failed;
     sceKernelExitDeleteThread(0);return 0;
 failed:
