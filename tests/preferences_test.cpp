@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
     assert(!pspapp::loadPreferences(path, clockRestored));
     std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"cpu_clock_mhz":"333"})";
     assert(!pspapp::loadPreferences(path, clockRestored));
-    // TV screen scale X/Y default to 100%, persist in [80, 100], accept legacy tv_scale, and reject invalid values.
+    // TV screen scale X/Y default to 100%, persist in [80, 100], and reject invalid values.
     assert(!pspapp::stepSettingPreference(value, pspapp::SettingItem::TvScreenSize, 1));
     value = pspapp::Preferences{};
     assert(value.tvScaleX == 100 && value.tvScaleY == 100);
@@ -239,8 +239,6 @@ int main(int argc, char** argv) {
     assert(pspapp::savePreferences(path, value));
     pspapp::Preferences tvRestored;
     assert(pspapp::loadPreferences(path, tvRestored) && tvRestored.tvScaleX == 91 && tvRestored.tvScaleY == 98);
-    std::ofstream(path) << R"({"version":1,"dark_theme":false,"body_size":14,"show_covers":true,"slow_repeat":false,"tv_scale":90})";
-    assert(pspapp::loadPreferences(path, tvRestored) && tvRestored.tvScaleX == 90 && tvRestored.tvScaleY == 90);
     value.tvScaleX = 79;
     assert(!pspapp::savePreferences(path, value));
     value.tvScaleX = 91;

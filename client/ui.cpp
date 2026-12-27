@@ -377,102 +377,163 @@ void configureUiDisplay() {
     hasSwapped = false;
 }
 
+#if BILI_EXTENDED_FEATURES
+constexpr uint32_t kTvCalibrationBg = 0xff282524u;
+constexpr uint32_t kTvCalibrationAccent = 0xff9972fbu;
+
+void fillTvRect(int x, int y, int w, int h, uint32_t shade) {
+    if (w <= 0 || h <= 0) return;
+    struct V { short x, y, z; };
+    auto* v = static_cast<V*>(sceGuGetMemory(2 * sizeof(V)));
+    v[0] = {static_cast<short>(x), static_cast<short>(y), 0};
+    v[1] = {static_cast<short>(x + w), static_cast<short>(y + h), 0};
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuColor(shade);
+    sceGuDrawArray(GU_SPRITES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
+}
+
+void drawTvCalibrationArrows(const pspapp::YuvViewportRect& safe) {
+    // Four Switch-style outward corner arrows drawn directly at 720x480 in WiliMini pink.
+    // Compensate horizontal lengths for non-square TV pixels (4:3 PAR 8/9 -> x9/8;
+    // 16:9 PAR 32/27 -> x27/32) so the arrows appear physically 45-degree equal-armed.
+    const int armX = uiTvAspect43 ? 47 : 35;
+    constexpr int armY = 42;
+    const int thickX = uiTvAspect43 ? 8 : 6;
+    constexpr int thickY = 7;
+    const int shaftX = uiTvAspect43 ? 61 : 46;
+    constexpr int shaftY = 54;
+    const int halfPx = uiTvAspect43 ? 4 : 3;
+    constexpr int halfPy = 3;
+    auto drawCornerArrow = [&](int cx, int cy, int dx, int dy) {
+        // Horizontal and vertical L-head arms
+        fillTvRect(dx > 0 ? cx : cx - armX, dy > 0 ? cy : cy - thickY, armX, thickY, kTvCalibrationAccent);
+        fillTvRect(dx > 0 ? cx : cx - thickX, dy > 0 ? cy : cy - armY, thickX, armY, kTvCalibrationAccent);
+        // Physical 45-degree diagonal shaft pointing into the corner (two triangles)
+        struct TriV { short x, y, z; };
+        auto* tv = static_cast<TriV*>(sceGuGetMemory(6 * sizeof(TriV)));
+        const short sx = static_cast<short>(cx + dx * halfPx);
+        const short sy = static_cast<short>(cy + dy * halfPy);
+        const short ex = static_cast<short>(cx + dx * shaftX);
+        const short ey = static_cast<short>(cy + dy * shaftY);
+        const short px1 = static_cast<short>(-dy * halfPx);
+        const short py1 = static_cast<short>(dx * halfPy);
+        tv[0] = {static_cast<short>(sx + px1), static_cast<short>(sy + py1), 0};
+        tv[1] = {static_cast<short>(sx - px1), static_cast<short>(sy - py1), 0};
+        tv[2] = {static_cast<short>(ex + px1), static_cast<short>(ey + py1), 0};
+        tv[3] = {static_cast<short>(ex + px1), static_cast<short>(ey + py1), 0};
+        tv[4] = {static_cast<short>(sx - px1), static_cast<short>(sy - py1), 0};
+        tv[5] = {static_cast<short>(ex - px1), static_cast<short>(ey - py1), 0};
+        sceGuDisable(GU_TEXTURE_2D);
+        sceGuColor(kTvCalibrationAccent);
+        sceGuDrawArray(GU_TRIANGLES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 6, nullptr, tv);
+    };
+    const int insetX = uiTvAspect43 ? 7 : 5;
+    constexpr int insetY = 6;
+    drawCornerArrow(safe.x + insetX, safe.y + insetY, 1, 1);
+    drawCornerArrow(safe.x + safe.w - insetX, safe.y + insetY, -1, 1);
+    drawCornerArrow(safe.x + insetX, safe.y + safe.h - insetY, 1, -1);
+    drawCornerArrow(safe.x + safe.w - insetX, safe.y + safe.h - insetY, -1, -1);
+}
+
+void presentTvSurface(int scaleX, int scaleY, bool calibration = false) {
+    const bool interlaced = isUiTvInterlaced(uiTvMode);
+    if (!interlaced && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
+        sceDisplayWaitVblankStart();
+    const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
+    // Scale the 16:9 (480x272) UI surface into the calibrated TV safe area
+    // using the same aspect-ratio rule as video playback.
+    const auto safe = pspapp::computeTvSafeRect(scaleX, scaleY, 720, 480);
+    const auto inner = pspapp::computeYuvViewportRect(
+        16, 9, safe.w, safe.h, safe.h, uiTvAspect43 ? 4 : 16, uiTvAspect43 ? 3 : 9);
+    const pspapp::YuvViewportRect rect{safe.x + inner.x, safe.y + inner.y, inner.w, inner.h};
+
+    sceGuStart(GU_DIRECT, commands);
+    sceGuTexSync();
+    sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(tvDrawRel), 768);
+    sceGuOffset(2048 - 360, 2048 - 240);
+    sceGuViewport(2048, 2048, 720, 480);
+    sceGuScissor(0, 0, 720, 480);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_CULL_FACE);
+
+    if (calibration) {
+        fillTvRect(0, 0, 720, 480, 0xff000000u);
+        fillTvRect(safe.x, safe.y, safe.w, safe.h, kTvCalibrationBg);
+    } else {
+        if (rect.y > 0) fillTvRect(0, 0, 720, rect.y, 0xff000000u);
+        if (rect.y + rect.h < 480) fillTvRect(0, rect.y + rect.h, 720, 480 - (rect.y + rect.h), 0xff000000u);
+        if (rect.x > 0) fillTvRect(0, rect.y, rect.x, rect.h, 0xff000000u);
+        if (rect.x + rect.w < 720) fillTvRect(rect.x + rect.w, rect.y, 720 - (rect.x + rect.w), rect.h, 0xff000000u);
+    }
+
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuTexImage(0, 512, 512, 512, uiVram(kUiOffscreenRel));
+    sceGuTexFlush();
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+
+    struct BlitVtx { float u, v; float x, y, z; };
+    constexpr int kStrips = 12;
+    auto* verts = static_cast<BlitVtx*>(sceGuGetMemory(2 * kStrips * sizeof(BlitVtx)));
+    for (int s = 0; s < kStrips; ++s) {
+        const float u0 = 0.5f + (479.0f * s) / kStrips;
+        const float u1 = 0.5f + (479.0f * (s + 1)) / kStrips;
+        const float x0 = static_cast<float>(rect.x + (rect.w * s) / kStrips);
+        const float x1 = static_cast<float>(rect.x + (rect.w * (s + 1)) / kStrips);
+        verts[2 * s]     = {u0, 0.5f,   x0, static_cast<float>(rect.y),          0.0f};
+        verts[2 * s + 1] = {u1, 271.5f, x1, static_cast<float>(rect.y + rect.h), 0.0f};
+    }
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   2 * kStrips, nullptr, verts);
+
+    if (calibration) drawTvCalibrationArrows(safe);
+
+    // Restore the 480x272 offscreen target and UI GE state before finishing.
+    sceGuTexSync();
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuColor(0xffffffffu);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuFinish();
+    sceGuSync(0, 0);
+
+    if (interlaced) {
+        sceDisplayWaitVblankStart();
+        sceGuStart(GU_DIRECT, commands);
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
+        sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
+                       uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
+        sceGuTexSync();
+        sceGuFinish();
+        sceGuSync(0, 0);
+        if (!hasSwapped) {
+            sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
+                                  PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        }
+    } else {
+        sceDisplaySetFrameBuf(uiVram(uiTvPage * kTvFrameBytes), 768,
+                              PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        uiTvPage ^= 1;
+    }
+    lastSwapVcount = sceDisplayGetVcount();
+    hasSwapped = true;
+}
+#endif
+
 void presentUiSurface() {
 #if BILI_EXTENDED_FEATURES
     if (uiTvMode != WILI_TV_OUT_OFF) {
-        const bool interlaced = isUiTvInterlaced(uiTvMode);
-        if (!interlaced && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
-            sceDisplayWaitVblankStart();
-        const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
-        // Scale the 16:9 (480x272) UI surface into the calibrated TV safe area
-        // using the same aspect-ratio rule as video playback.
-        const auto safe = pspapp::computeTvSafeRect(uiTvScaleX, uiTvScaleY, 720, 480);
-        const auto inner = pspapp::computeYuvViewportRect(
-            16, 9, safe.w, safe.h, safe.h, uiTvAspect43 ? 4 : 16, uiTvAspect43 ? 3 : 9);
-        const pspapp::YuvViewportRect rect{safe.x + inner.x, safe.y + inner.y, inner.w, inner.h};
-
-        sceGuStart(GU_DIRECT, commands);
-        sceGuTexSync();
-        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(tvDrawRel), 768);
-        sceGuOffset(2048 - 360, 2048 - 240);
-        sceGuViewport(2048, 2048, 720, 480);
-        sceGuScissor(0, 0, 720, 480);
-        sceGuEnable(GU_SCISSOR_TEST);
-        sceGuDisable(GU_DEPTH_TEST);
-        sceGuDisable(GU_BLEND);
-        sceGuDisable(GU_ALPHA_TEST);
-        sceGuDisable(GU_CULL_FACE);
-
-        auto fillTvBar = [](int x, int y, int w, int h) {
-            struct BarVtx { short x, y, z; };
-            auto* bv = static_cast<BarVtx*>(sceGuGetMemory(2 * sizeof(BarVtx)));
-            bv[0] = {static_cast<short>(x), static_cast<short>(y), 0};
-            bv[1] = {static_cast<short>(x + w), static_cast<short>(y + h), 0};
-            sceGuDisable(GU_TEXTURE_2D);
-            sceGuColor(0xff000000u);
-            sceGuDrawArray(GU_SPRITES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, bv);
-        };
-        if (rect.y > 0) fillTvBar(0, 0, 720, rect.y);
-        if (rect.y + rect.h < 480) fillTvBar(0, rect.y + rect.h, 720, 480 - (rect.y + rect.h));
-        if (rect.x > 0) fillTvBar(0, rect.y, rect.x, rect.h);
-        if (rect.x + rect.w < 720) fillTvBar(rect.x + rect.w, rect.y, 720 - (rect.x + rect.w), rect.h);
-
-        sceGuEnable(GU_TEXTURE_2D);
-        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-        sceGuTexImage(0, 512, 512, 512, uiVram(kUiOffscreenRel));
-        sceGuTexFlush();
-        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-        sceGuTexFilter(GU_LINEAR, GU_LINEAR);
-        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-
-        struct BlitVtx { float u, v; float x, y, z; };
-        constexpr int kStrips = 12;
-        auto* verts = static_cast<BlitVtx*>(sceGuGetMemory(2 * kStrips * sizeof(BlitVtx)));
-        for (int s = 0; s < kStrips; ++s) {
-            const float u0 = 0.5f + (479.0f * s) / kStrips;
-            const float u1 = 0.5f + (479.0f * (s + 1)) / kStrips;
-            const float x0 = static_cast<float>(rect.x + (rect.w * s) / kStrips);
-            const float x1 = static_cast<float>(rect.x + (rect.w * (s + 1)) / kStrips);
-            verts[2 * s]     = {u0, 0.5f,   x0, static_cast<float>(rect.y),          0.0f};
-            verts[2 * s + 1] = {u1, 271.5f, x1, static_cast<float>(rect.y + rect.h), 0.0f};
-        }
-        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                       2 * kStrips, nullptr, verts);
-
-        // Restore the 480x272 offscreen target and UI GE state before finishing.
-        sceGuTexSync();
-        sceGuDisable(GU_TEXTURE_2D);
-        sceGuColor(0xffffffffu);
-        sceGuEnable(GU_BLEND);
-        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
-        sceGuOffset(2048 - 240, 2048 - 136);
-        sceGuViewport(2048, 2048, 480, 272);
-        sceGuScissor(0, 0, 480, 272);
-        sceGuFinish();
-        sceGuSync(0, 0);
-
-        if (interlaced) {
-            sceDisplayWaitVblankStart();
-            sceGuStart(GU_DIRECT, commands);
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
-            sceGuTexSync();
-            sceGuFinish();
-            sceGuSync(0, 0);
-            if (!hasSwapped) {
-                sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
-                                      PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-            }
-        } else {
-            sceDisplaySetFrameBuf(uiVram(uiTvPage * kTvFrameBytes), 768,
-                                  PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-            uiTvPage ^= 1;
-        }
-        lastSwapVcount = sceDisplayGetVcount();
-        hasSwapped = true;
+        presentTvSurface(uiTvScaleX, uiTvScaleY);
         return;
     }
 #endif
@@ -5891,14 +5952,12 @@ void ui_calibrate_tv_screen(pspapp::App& app) {
 
     auto renderCalibration = [&](int sx, int sy) {
         // Stage 1: render crisp text & existing PSP button icons into the 480x272 offscreen surface.
-        constexpr uint32_t kBg = 0xff282524u;     // #242528 in ABGR
         constexpr uint32_t kFg = 0xfff5f3f2u;     // #f2f3f5
         constexpr uint32_t kMuted = 0xff998f8bu;  // #8b8f99
-        constexpr uint32_t kAccent = 0xff9972fbu; // #fb7299 WiliMini pink
         constexpr uint32_t kAct = 0xffdbd5d1u;    // #d1d5db
 
         beginFrame();
-        fillRect(0, 0, kWidth, kHeight, kBg);
+        fillRect(0, 0, kWidth, kHeight, kTvCalibrationBg);
         drawText(20, 32, 0.8f, kFg, instr, kWidth - 40, true);
         drawText(20, 56, 0.5f, kMuted, hint, kWidth - 40, true);
 
@@ -5911,7 +5970,7 @@ void ui_calibrate_tv_screen(pspapp::App& app) {
         int px = (kWidth - pctW) / 2;
         for (size_t pos = 0; pos < pctText.size();) {
             if (const auto* cell = bodyCell(bitmapNext(pctText, pos), 16)) {
-                drawGlyphCell(bodyAtlas.tex(), *cell, px, 96, 2, kAccent, 0, 0, kWidth, kHeight);
+                drawGlyphCell(bodyAtlas.tex(), *cell, px, 96, 2, kTvCalibrationAccent, 0, 0, kWidth, kHeight);
                 px += cell->advance * 2;
             }
         }
@@ -5922,134 +5981,7 @@ void ui_calibrate_tv_screen(pspapp::App& app) {
         geEndList();
         sceGuSync(0, 0);
 
-        // Stage 2: composite full 720x480 TV output directly so 4:3 CRT edges calibrate accurately.
-        const bool interlaced = isUiTvInterlaced(uiTvMode);
-        if (!interlaced && hasSwapped && sceDisplayGetVcount() == lastSwapVcount)
-            sceDisplayWaitVblankStart();
-        const unsigned tvDrawRel = interlaced ? 0u : uiTvPage * kTvFrameBytes;
-        const auto safe = pspapp::computeTvSafeRect(sx, sy, 720, 480);
-        const auto inner = pspapp::computeYuvViewportRect(
-            16, 9, safe.w, safe.h, safe.h, uiTvAspect43 ? 4 : 16, uiTvAspect43 ? 3 : 9);
-        const pspapp::YuvViewportRect dst{safe.x + inner.x, safe.y + inner.y, inner.w, inner.h};
-
-        sceGuStart(GU_DIRECT, commands);
-        sceGuTexSync();
-        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(tvDrawRel), 768);
-        sceGuOffset(2048 - 360, 2048 - 240);
-        sceGuViewport(2048, 2048, 720, 480);
-        sceGuScissor(0, 0, 720, 480);
-        sceGuEnable(GU_SCISSOR_TEST);
-        sceGuDisable(GU_DEPTH_TEST);
-        sceGuDisable(GU_BLEND);
-        sceGuDisable(GU_ALPHA_TEST);
-        sceGuDisable(GU_CULL_FACE);
-
-        auto fillTvRect = [](int x, int y, int w, int h, uint32_t col) {
-            if (w <= 0 || h <= 0) return;
-            struct V { short x, y, z; };
-            auto* v = static_cast<V*>(sceGuGetMemory(2 * sizeof(V)));
-            v[0] = {static_cast<short>(x), static_cast<short>(y), 0};
-            v[1] = {static_cast<short>(x + w), static_cast<short>(y + h), 0};
-            sceGuDisable(GU_TEXTURE_2D);
-            sceGuColor(col);
-            sceGuDrawArray(GU_SPRITES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
-        };
-
-        // Pure black outside safe area, Switch charcoal inside safe area.
-        fillTvRect(0, 0, 720, 480, 0xff000000u);
-        fillTvRect(safe.x, safe.y, safe.w, safe.h, kBg);
-
-        // Blit centered 480x272 text/icon panel into `dst`.
-        sceGuEnable(GU_TEXTURE_2D);
-        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-        sceGuTexImage(0, 512, 512, 512, uiVram(kUiOffscreenRel));
-        sceGuTexFlush();
-        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
-        sceGuTexFilter(GU_LINEAR, GU_LINEAR);
-        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-        struct BlitVtx { float u, v; float x, y, z; };
-        constexpr int kStrips = 12;
-        auto* verts = static_cast<BlitVtx*>(sceGuGetMemory(2 * kStrips * sizeof(BlitVtx)));
-        for (int st = 0; st < kStrips; ++st) {
-            const float u0 = 0.5f + (479.0f * st) / kStrips;
-            const float u1 = 0.5f + (479.0f * (st + 1)) / kStrips;
-            const float x0 = static_cast<float>(dst.x + (dst.w * st) / kStrips);
-            const float x1 = static_cast<float>(dst.x + (dst.w * (st + 1)) / kStrips);
-            verts[2 * st]     = {u0, 0.5f,   x0, static_cast<float>(dst.y),          0.0f};
-            verts[2 * st + 1] = {u1, 271.5f, x1, static_cast<float>(dst.y + dst.h), 0.0f};
-        }
-        sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                       2 * kStrips, nullptr, verts);
-
-        // Four Switch-style outward corner arrows drawn directly at 720x480 in WiliMini pink.
-        // Compensate horizontal lengths for non-square TV pixels (4:3 PAR 8/9 -> x9/8;
-        // 16:9 PAR 32/27 -> x27/32) so the arrows appear physically 45-degree equal-armed.
-        const int armX = uiTvAspect43 ? 47 : 35;
-        constexpr int armY = 42;
-        const int thickX = uiTvAspect43 ? 8 : 6;
-        constexpr int thickY = 7;
-        const int shaftX = uiTvAspect43 ? 61 : 46;
-        constexpr int shaftY = 54;
-        const int halfPx = uiTvAspect43 ? 4 : 3;
-        constexpr int halfPy = 3;
-        auto drawCornerArrow = [&](int cx, int cy, int dx, int dy) {
-            // Horizontal and vertical L-head arms
-            fillTvRect(dx > 0 ? cx : cx - armX, dy > 0 ? cy : cy - thickY, armX, thickY, kAccent);
-            fillTvRect(dx > 0 ? cx : cx - thickX, dy > 0 ? cy : cy - armY, thickX, armY, kAccent);
-            // Physical 45-degree diagonal shaft pointing into the corner (two triangles)
-            struct TriV { short x, y, z; };
-            auto* tv = static_cast<TriV*>(sceGuGetMemory(6 * sizeof(TriV)));
-            const short sx = static_cast<short>(cx + dx * halfPx);
-            const short sy = static_cast<short>(cy + dy * halfPy);
-            const short ex = static_cast<short>(cx + dx * shaftX);
-            const short ey = static_cast<short>(cy + dy * shaftY);
-            const short px1 = static_cast<short>(-dy * halfPx);
-            const short py1 = static_cast<short>(dx * halfPy);
-            tv[0] = {static_cast<short>(sx + px1), static_cast<short>(sy + py1), 0};
-            tv[1] = {static_cast<short>(sx - px1), static_cast<short>(sy - py1), 0};
-            tv[2] = {static_cast<short>(ex + px1), static_cast<short>(ey + py1), 0};
-            tv[3] = {static_cast<short>(ex + px1), static_cast<short>(ey + py1), 0};
-            tv[4] = {static_cast<short>(sx - px1), static_cast<short>(sy - py1), 0};
-            tv[5] = {static_cast<short>(ex - px1), static_cast<short>(ey - py1), 0};
-            sceGuDisable(GU_TEXTURE_2D);
-            sceGuColor(kAccent);
-            sceGuDrawArray(GU_TRIANGLES, GU_VERTEX_16BIT | GU_TRANSFORM_2D, 6, nullptr, tv);
-        };
-        const int insetX = uiTvAspect43 ? 7 : 5;
-        constexpr int insetY = 6;
-        drawCornerArrow(safe.x + insetX, safe.y + insetY, 1, 1);
-        drawCornerArrow(safe.x + safe.w - insetX, safe.y + insetY, -1, 1);
-        drawCornerArrow(safe.x + insetX, safe.y + safe.h - insetY, 1, -1);
-        drawCornerArrow(safe.x + safe.w - insetX, safe.y + safe.h - insetY, -1, -1);
-
-        // Restore offscreen 480x272 target before finishing.
-        sceGuDrawBuffer(GU_PSM_8888, reinterpret_cast<void*>(kUiOffscreenRel), 512);
-        sceGuOffset(2048 - 240, 2048 - 136);
-        sceGuViewport(2048, 2048, 480, 272);
-        sceGuScissor(0, 0, 480, 272);
-        sceGuFinish();
-        sceGuSync(0, 0);
-
-        if (interlaced) {
-            sceDisplayWaitVblankStart();
-            sceGuStart(GU_DIRECT, commands);
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(768 * 4), 0, 0, 768, uiVram(kTvFrameBytes));
-            sceGuCopyImage(GU_PSM_8888, 0, 0, 720, 240, 768 * 2,
-                           uiVram(0), 0, 0, 768, uiVram(kTvFrameBytes + 768 * 262 * 4));
-            sceGuFinish();
-            sceGuSync(0, 0);
-            if (!hasSwapped) {
-                sceDisplaySetFrameBuf(uiVram(kTvFrameBytes), 768,
-                                      PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-            }
-        } else {
-            sceDisplaySetFrameBuf(uiVram(uiTvPage * kTvFrameBytes), 768,
-                                  PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
-            uiTvPage ^= 1;
-        }
-        lastSwapVcount = sceDisplayGetVcount();
-        hasSwapped = true;
+        presentTvSurface(sx, sy, true);
     };
 
     for (;;) {

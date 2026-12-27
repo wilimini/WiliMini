@@ -372,7 +372,7 @@ void PlaybackOsd::drawSubtitles(const PspVideoStatus& status) {
     const int barY = safe.y + safe.h - marginBottom - 52;
     const int y = (status.controls_visible || status.seeking || status.menu_open)
         ? (barY - 54) : (safe.y + safe.h - marginBottom - 54);
-    const int baseX = narrow ? (tv ? safe.x + (safe.w - 480) / 2 : 0) : (safe.x + (safe.w - 480) / 2);
+    const int baseX = (screenW_ - 480) / 2;
     sceGuEnable(GU_TEXTURE_2D);
     sceGuClutMode(GU_PSM_8888, 0, 15, 0);
     sceGuClutLoad(2, commentPalette_);

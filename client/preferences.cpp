@@ -227,13 +227,6 @@ bool loadPreferences(const char* path, Preferences& preferences) {
         }
         loaded.logChannels = root.value("log_channels", std::string());
         if (!validLogChannels(loaded.logChannels)) return false;
-        const auto tvScale = root.find("tv_scale");
-        if (tvScale != root.end()) {
-            if (!tvScale->is_number_integer()) return false;
-            const int v = tvScale->get<int>();
-            if (v < 80 || v > 100) return false;
-            loaded.tvScaleX = loaded.tvScaleY = v;
-        }
         const auto tvScaleX = root.find("tv_scale_x");
         if (tvScaleX != root.end()) {
             if (!tvScaleX->is_number_integer()) return false;
