@@ -4769,7 +4769,8 @@ void drawUtility(const pspapp::App& app) {
             pspapp::TextId::settings_covers, pspapp::TextId::settings_repeat,
             pspapp::TextId::settings_playback_buffer,
             pspapp::TextId::settings_skip_nonref,
-            pspapp::TextId::settings_me_backend, pspapp::TextId::settings_confirm_button,
+            pspapp::TextId::settings_me_backend, pspapp::TextId::settings_cpu_clock,
+            pspapp::TextId::settings_confirm_button,
             pspapp::TextId::settings_language, pspapp::TextId::settings_input_method,
             pspapp::TextId::settings_log_level,
             pspapp::TextId::settings_log_files, pspapp::TextId::settings_wifi,
@@ -4801,6 +4802,8 @@ void drawUtility(const pspapp::App& app) {
                                                         : pspapp::TextId::value_off, locale),
             meRestart ? pspapp::formatText(pspapp::TextId::value_me_restart, locale, {{"backend", meBackend}})
                       : meBackend,
+            pspapp::formatText(pspapp::TextId::value_cpu_clock, locale,
+                {{"mhz", std::to_string(preferences.cpuClockMhz)}}),
             pspapp::formatText(pspapp::TextId::value_confirm, locale,
                 {{"button", preferences.confirmButton()}}),
             pspapp::text(locale == pspapp::Locale::ZhHans ? pspapp::TextId::value_language_zh

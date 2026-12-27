@@ -51,6 +51,12 @@ int meLabGetDiagnostics(MeDiagnostics *out, unsigned size)
 
 int meLabBackend(void) { return ME_BACKEND_MIST; }
 
+int meLabSetMeClock(unsigned cpu_num, unsigned cpu_den, unsigned bus_num, unsigned bus_den)
+{
+    (void)cpu_num; (void)cpu_den; (void)bus_num; (void)bus_den;
+    return 0;
+}
+
 /* MIST user-mode entry points are unused in this kernel-only bridge. */
 int meMistCall(FPCall f, void *p) { return f(p); }
 int kCall_2(FCall f, unsigned int seg) { return ((FCall)((uintptr_t)f | seg))(); }

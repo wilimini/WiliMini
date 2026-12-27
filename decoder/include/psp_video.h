@@ -81,6 +81,8 @@ typedef struct {
     /* 0 (default) decodes all frames (AVDISCARD_DEFAULT) for full frame rate;
      * nonzero skips non-reference frames (AVDISCARD_NONREF) to save CPU. */
     int skip_nonref_frames;
+    /* Desired CPU clock in MHz (133..333); 0 keeps the default 333/166 MHz. */
+    int cpu_mhz;
     PspVideoBackend backend;
     PspVideoCancelButton cancel_button; /* 0 keeps Circle as the default. */
     int diagnostic_profile; /* Nonzero enables sampled H.264 timings; adds overhead. */
@@ -118,4 +120,6 @@ void psp_video_stop(void);
 /* ME_BACKEND_* of the bridge PRX loaded by the bootstrap, or -1 when native
  * ME is not in use. Call only after the bootstrap's bridge load succeeded. */
 int psp_video_me_backend(void);
+/* Set PSP SC CPU/bus clock and matching ME CPU/bus clock (133..333 MHz). */
+int psp_video_set_cpu_clock(int cpu_mhz);
 #endif

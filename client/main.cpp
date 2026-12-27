@@ -21,6 +21,7 @@
 #include "playback_osd.hpp"
 #include "playback_power.hpp"
 #include "storage_paths.h"
+#include <psp_device.h>
 #include <psp_runtime.h>
 #include <wili_log.h>
 #include <wili_sys.h>
@@ -33,6 +34,9 @@ PSP_MODULE_INFO("Wiliwili PSP", PSP_MODULE_USER, 0, 1);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 // The loader selects the profile before libc initializes this heap.
 PSP_HEAP_SIZE_KB(BILI_CLIENT_HEAP_KB);
+#if BILI_CLIENT_HEAP_THRESHOLD_KB > 0
+PSP_HEAP_THRESHOLD_SIZE_KB(BILI_CLIENT_HEAP_THRESHOLD_KB);
+#endif
 
 const char *client_storage_device = "ms0:";
 
@@ -152,9 +156,15 @@ int main(int argc, char** argv) {
     }
     const char* root = storage_root;
     client_storage_device = storage_device;
+    const PspDeviceInfo device = psp_device_query();
     WLOG_I(WLC_CLIENT, "root=%s", root);
-    WLOG_I(WLC_CLIENT, "heap_kib=%d default_buffer_frames=%d",
-           BILI_CLIENT_HEAP_KB, pspapp::defaultPlaybackBufferFrames());
+    WLOG_I(WLC_CLIENT,
+           "profile=%s model=%d devkit=%08x heap_kib=%d heap_reserve_kib=%d default_buffer_frames=%d system_free=%u system_max=%u",
+           BILI_EXTENDED_FEATURES ? "extended" : "psp1000",
+           device.model, sceKernelDevkitVersion(),
+           BILI_CLIENT_HEAP_KB, BILI_CLIENT_HEAP_THRESHOLD_KB,
+           pspapp::defaultPlaybackBufferFrames(),
+           device.total_free_memory, device.max_free_memory);
 #if BILI_EXTENDED_FEATURES
     bili_set_video_range_cache(2048u * 1024u);
 #else
@@ -277,6 +287,7 @@ int main(int argc, char** argv) {
             options.start_ms = app.playbackStartMs();
             options.buffer_frames = app.preferences().playbackBufferFrames;
             options.skip_nonref_frames = app.preferences().skipNonRefFrames ? 1 : 0;
+            options.cpu_mhz = app.preferences().cpuClockMhz;
             options.cancel_button = app.preferences().confirmWithCircle
                 ? PSP_VIDEO_CANCEL_CROSS : PSP_VIDEO_CANCEL_CIRCLE;
             options.backend = BILI_PPSSPP_SCE_MPEG &&

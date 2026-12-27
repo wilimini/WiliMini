@@ -14,6 +14,7 @@ enum class SettingItem : std::size_t {
     PlaybackBufferFrames,
     SkipNonRefFrames,
     MeBackend,
+    CpuClock,
     ConfirmWithCircle,
     Language,
     InputMethod,
@@ -67,6 +68,8 @@ struct Preferences {
     // Turning on skips non-reference frames (AVDISCARD_NONREF) to save CPU on heavy videos.
     bool skipNonRefFrames = false;
     MeBackend meBackend = MeBackend::CustomCore;
+    // PSP CPU frequency in MHz (133, 222, 266, 300, 333); bus runs at cpu/2.
+    int cpuClockMhz = 333;
     bool confirmWithCircle = false;
     // Release source for Settings > Check for updates: 0 GitHub, 1 Codeberg (no automatic fallback).
     int updateChannel = 1;
@@ -101,6 +104,8 @@ struct Preferences {
     }
 };
 
+// Returns true if `mhz` is one of the supported PSP CPU frequency steps.
+bool validCpuClockMhz(int mhz);
 // Steps a toggle/cycle setting in `direction` (-1 left/previous, +1 right/next).
 // Returns false if the item does not cycle (e.g. action rows or locked 2-frame buffer).
 bool stepSettingPreference(Preferences& preferences, SettingItem item, int direction = 1);

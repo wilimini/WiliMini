@@ -26,6 +26,10 @@
   <img src="docs/screenshots/hero-psp.webp" width="900" alt="PSP-1000 三维渲染，屏幕显示 WiliMini 实际首页截图"/>
 </p>
 
+<p align="center">
+  <a href="https://wilimini.github.io/WiliMini/PSP-AVC-English.mp4?v=6b71677"><img src="docs/screenshots/avc-english.webp" width="480" alt="播放英文视频 · PlayStation Portable — The Forgotten AVC Decoder"/></a>
+</p>
+
 项目以接近 [wiliwili](https://github.com/xfangfang/wiliwili) 的浏览体验为目标，并针对 PSP 的内存、带宽和 Media Engine 进行适配。
 
 > 如果喜欢本项目，可以点个免费的 Star 🌟
@@ -35,6 +39,7 @@
 # 新闻
 
 - 2026 年
+  - [12/27] v4.5 发布，新增 CPU 频率调节，更新音乐播放器界面，提升高配机型可用内存，并优化解码性能与电视输出。
   - [12/25] v4.4 发布，优化网络线程调度，调整网络缓冲区大小；新增视频点赞与投币功能，并移除 720p 画质选项。
   - [12/24] v4.3 发布，优化 480p 硬件解码和网络线程。
   - [12/23] v4.2 发布，优化 ME eDRAM 布局，实现全机型 480p 硬件运动补偿。

@@ -130,7 +130,8 @@ typedef struct __attribute__((aligned(64))) {
     unsigned          avc_legacy_dpb; /* 1 = PSP-1000 AVC register model (me_avc_mc.h) */
     unsigned          avc_hw_enable;  /* 1 = real PSP with Bank 0x04xx AVC ASIC */
     volatile unsigned sc_fallback_seq; /* incremented by SC on fallback frames to invalidate EDRAM refs */
-    unsigned          producer_pad[9];
+    unsigned          poll_clock_rpc; /* 1 = service Sony power/clock ME IPC RPCs on Custom Core */
+    unsigned          producer_pad[8];
     /* Cache line 1: written by ME only */
     volatile unsigned completed;
     volatile unsigned ready;

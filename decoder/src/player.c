@@ -20,6 +20,7 @@
 #include <string.h>
 #include <wili_log.h>
 #include <wili_results.h>
+#include <psp_runtime.h>
 #include "playback_diagnostics.h"
 #define WARMUP_FRAMES 30
 static volatile int quit_requested;
@@ -1041,7 +1042,7 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
     results_enabled = wili_log_files() || profile_requested;
     run_log_mark = wili_log_mark();
     av_log_set_level(AV_LOG_ERROR);
-    scePowerSetClockFrequency(333, 333, 166);
+    psp_video_set_cpu_clock(options->cpu_mhz);
     SceUID control = sceKernelCreateThread("video_cancel", video_cancel_thread,
                                           0x12, 0x2000, PSP_THREAD_ATTR_USER, NULL);
     poll_controller = 1;
@@ -1115,5 +1116,22 @@ int psp_video_me_backend(void) {
 #else
     return -1;
 #endif
+}
+int psp_video_set_cpu_clock(int cpu_mhz) {
+    int cpu = cpu_mhz > 0 ? cpu_mhz : 333;
+    if (cpu < 133) cpu = 133;
+    if (cpu > 333) cpu = 333;
+    int bus = cpu / 2;
+    if (bus > 166) bus = 166;
+    /* Keep the shared PLL >= 266 MHz so the AVC hardware MC ASIC stays on the
+     * 1.2V / >=133 MHz rail (PLL=222 stalls AVC cop2 reads/writes on 03g),
+     * while scaling both SC CPU and ME CPU to the exact requested MHz. */
+    int pll = (cpu >= 300) ? 333 : 266;
+    int ret = scePowerSetClockFrequency(pll, cpu, bus);
+#if PSP_ME_PIPELINE
+    if (psp_runtime_detect() != PSP_RUNTIME_PPSSPP)
+        meLabSetMeClock((unsigned)cpu, (unsigned)pll, (unsigned)pll, (unsigned)pll);
+#endif
+    return ret;
 }
 #include "audio_only.h"

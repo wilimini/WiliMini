@@ -46,6 +46,14 @@ void applyLogPreferences(const Preferences& preferences) {
            preferences.saveLogFiles ? "on" : "off");
 }
 
+void applyCpuClockPreference(const Preferences& preferences) {
+    const int cpu = validCpuClockMhz(preferences.cpuClockMhz) ? preferences.cpuClockMhz : 333;
+    const int bus = cpu / 2;
+    const int ret = psp_video_set_cpu_clock(cpu);
+    WLOG_I(WLC_CLIENT, "cpu_clock req=%d/%d ret=%d actual=%d/%d",
+           cpu, bus, ret, scePowerGetCpuClockFrequency(), scePowerGetBusClockFrequency());
+}
+
 void App::openSettings() {
     if (busy()) return;
     navigation_.push<SettingsRoute>();
@@ -71,10 +79,12 @@ void App::changeSetting(int direction) {
         hubSelection_ = 0;
     }
     if (item == SettingItem::LogLevel || item == SettingItem::LogFiles) applyLogPreferences(preferences_);
+    if (item == SettingItem::CpuClock) applyCpuClockPreference(preferences_);
     status_ = item == SettingItem::PlaybackBufferFrames ? text(TextId::settings_saved_buffer, preferences_.locale)
             : item == SettingItem::SkipNonRefFrames ? text(TextId::settings_saved_skip_nonref, preferences_.locale)
             : item == SettingItem::MeBackend && activeMeBackend_ != static_cast<int>(preferences_.meBackend)
                 ? text(TextId::settings_saved_me_backend, preferences_.locale)
+            : item == SettingItem::CpuClock ? text(TextId::settings_saved_cpu_clock, preferences_.locale)
             : text(TextId::settings_saved, preferences_.locale);
 }
 
