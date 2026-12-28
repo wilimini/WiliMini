@@ -50,6 +50,7 @@ sources = [
     root / "patches/curl-psp-select-pending.patch",
     root / "build/curl-source/lib/select.c",
     *root.glob("decoder/src/*.[ch]"),
+    *root.glob("decoder/vme/*.vmeg.c"),
     *root.glob("decoder/include/*.h"),
     *root.glob("decoder/me/*"),
     *root.glob("tests/*.hpp"),

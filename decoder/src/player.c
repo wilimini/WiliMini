@@ -543,6 +543,7 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
                 "  \"mefp_fallback_frames\": %u,\n"
                 "  \"mefp_intra_mbs\": %u,\n"
                 "  \"mefp_inter_mbs\": %u,\n"
+                "  \"mefp_vme_inter_mbs\": %u,\n"
                 "  \"mefp_wait_us\": %u,\n"
                 "  \"mefp_capture_us\": %llu,\n"
                 "  \"mefp_me_busy_ticks\": %llu,\n"
@@ -552,6 +553,7 @@ static void save_results(const char *path, const RunStats *s, int full, int erro
                 mefp_final_stats.fallback_frames,
                 mefp_final_stats.intra_mbs,
                 mefp_final_stats.inter_mbs,
+                mefp_final_stats.vme_inter_mbs,
                 mefp_final_stats.wait_us,
                 (unsigned long long)mefp_final_stats.capture_us,
                 (unsigned long long)mefp_final_stats.me_busy_ticks,

@@ -33,6 +33,7 @@ set(BILI_SKIP_FRAME "8" CACHE STRING "H.264 skip_frame AVDiscard value (8=NONREF
 # deblocked frames back to SC reconstruction.
 set(BILI_SKIP_LOOP_FILTER "48" CACHE STRING "H.264 skip_loop_filter AVDiscard value (48=ALL, 0=DEFAULT)")
 option(BILI_PACKED_CHROMA "Use exact packed H.264 chroma kernels" ON)
+option(BILI_VME_INTER_RECON "Use VME2-accelerated batched H.264 Inter reconstruction on Custom Core ME" ON)
 option(BILI_BENCHMARK_INTEGER_UNALIGNED "Diagnostic integer unaligned 16x16 copy" OFF)
 option(BILI_BENCHMARK_UNROLLED_AVG "Diagnostic unrolled 16x16 rounded average" OFF)
 if((BILI_BENCHMARK_INTEGER_UNALIGNED OR BILI_BENCHMARK_UNROLLED_AVG) AND NOT BILI_DEVICE_PLAYBACK_TEST)
@@ -60,6 +61,8 @@ set(ROOT "${CMAKE_SOURCE_DIR}")
 set(PSPSDK "${PSPDEV}/psp/sdk")
 set(ME_MIST_ROOT "${ROOT}/third_party/psp-media-engine-mist")
 set(ME_CORE_ROOT "${ROOT}/third_party/psp-media-engine-custom-core")
+set(VME2_ROOT "${ROOT}/third_party/vme2-next-level")
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
 # Both execution backends are built into every package as separate bridge PRXs.
 # The bootstrap loads one according to settings.json; the default is Custom Core.
 set(BILI_ME_BACKENDS mist custom-core)
@@ -117,7 +120,8 @@ set(DECODER_DEFINITIONS
     PSP_UNROLLED_AVG=$<BOOL:${BILI_BENCHMARK_UNROLLED_AVG}>
     PSP_SKIP_FRAME=${BILI_SKIP_FRAME}
     PSP_SKIP_LOOP_FILTER=${BILI_SKIP_LOOP_FILTER}
-    PSP_PACKED_CHROMA=$<BOOL:${BILI_PACKED_CHROMA}>)
+    PSP_PACKED_CHROMA=$<BOOL:${BILI_PACKED_CHROMA}>
+    PSP_VME_INTER_RECON=$<BOOL:${BILI_VME_INTER_RECON}>)
 if(BILI_DEVICE_PLAYBACK_CPU_RENDER)
     if(NOT BILI_DEVICE_PLAYBACK_TEST)
         message(FATAL_ERROR "SC-only diagnostic decoding requires BILI_DEVICE_PLAYBACK_TEST")
@@ -139,6 +143,28 @@ if(NOT BILI_DEVICE_PLAYBACK_CPU_RENDER)
         PROPERTIES COMPILE_OPTIONS "-O3")
     set_source_files_properties(decoder/src/me_avc_mc.c
         PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns;-fno-builtin")
+    if(BILI_VME_INTER_RECON)
+        set(H264_VME_KERNELS_VMEG "${ROOT}/decoder/vme/h264_vme_kernels.vmeg.c")
+        set(H264_VME_KERNELS_C "${CMAKE_BINARY_DIR}/generated/h264_vme_kernels.c")
+        add_custom_command(
+            OUTPUT "${H264_VME_KERNELS_C}"
+            COMMAND "${Python3_EXECUTABLE}" "${VME2_ROOT}/vmegc.py"
+                --compat fat --no-cache
+                "${H264_VME_KERNELS_VMEG}"
+                -o "${H264_VME_KERNELS_C}"
+            DEPENDS
+                "${H264_VME_KERNELS_VMEG}"
+                "${VME2_ROOT}/vmegc.py"
+            VERBATIM
+            COMMENT "Transpiling H.264 VME2 kernels with vmegc (--compat fat)")
+        target_sources(pspvideo_common PRIVATE
+            decoder/src/me_vme_recon.c
+            "${H264_VME_KERNELS_C}")
+        set_source_files_properties(
+            decoder/src/me_vme_recon.c
+            "${H264_VME_KERNELS_C}"
+            PROPERTIES COMPILE_OPTIONS "-O3;-fno-tree-loop-distribute-patterns;-fno-builtin")
+    endif()
 endif()
 set(PSPVIDEO_INCLUDE_DIRS
     "${CMAKE_BINARY_DIR}/generated"
@@ -265,7 +291,6 @@ add_library(wili_client_objects OBJECT
     client/psp_select.c
     client/psp_dns.c
     client/dns_packet.c)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(LOCALIZATION_OUTPUTS
     "${CMAKE_BINARY_DIR}/generated/localization.generated.hpp"
     "${CMAKE_BINARY_DIR}/generated/localization.generated.cpp")
@@ -490,6 +515,7 @@ add_custom_target(package
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${BILI_FFMPEG_SOURCE_DIR}/COPYING.LGPLv2.1" "${PACKAGE_DIR}/licenses/ffmpeg.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/decoder/me/LICENSE.MIST.txt" "${PACKAGE_DIR}/licenses/me-mist.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ME_CORE_ROOT}/LICENSE.md" "${PACKAGE_DIR}/licenses/me-custom-core.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${VME2_ROOT}/LICENSE.md" "${PACKAGE_DIR}/licenses/vme2-next-level.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/client/api/wiliwili/LICENSE" "${PACKAGE_DIR}/licenses/wiliwili.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/client/third_party/qrcodegen/LICENSE.txt" "${PACKAGE_DIR}/licenses/qrcodegen.txt"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/client/third_party/pspsdk/LICENSE" "${PACKAGE_DIR}/licenses/pspsdk.txt"

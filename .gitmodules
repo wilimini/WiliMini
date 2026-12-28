@@ -7,3 +7,6 @@
 [submodule "third_party/psplinkusb"]
 	path = third_party/psplinkusb
 	url = https://github.com/pspdev/psplinkusb.git
+[submodule "third_party/vme2-next-level"]
+	path = third_party/vme2-next-level
+	url = https://github.com/Th6uD1nk/vme2-next-level.git

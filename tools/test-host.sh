@@ -93,4 +93,7 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Iclient -Idecoder/include -Iplatform/include \
     tests/tv_out_viewport_test.cpp platform/src/wili_sys_kernel.c -o "$out/tv-out-viewport-test"
 "$out/tv-out-viewport-test"
+if [ -f third_party/vme2-next-level/vmegc.py ]; then
+    python3 tests/test_vme_recon.py
+fi
 echo "All host checks passed"
