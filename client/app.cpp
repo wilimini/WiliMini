@@ -184,6 +184,7 @@ VideoCard fromRecommend(const bilibili::RecommendVideoResult& item) {
     card.picture = normalizePicture(item.pic, true);
     card.duration = item.duration;
     card.views = static_cast<uint64_t>(item.stat.view);
+    card.chargingExclusive = item.charging_exclusive;
     return card;
 }
 
@@ -197,6 +198,7 @@ VideoCard fromHots(const bilibili::HotsAllVideoResult& item) {
     card.picture = normalizePicture(item.pic, true);
     card.duration = item.duration;
     card.views = static_cast<uint64_t>(item.stat.view);
+    card.chargingExclusive = item.charging_exclusive;
     return card;
 }
 
@@ -228,6 +230,7 @@ VideoCard fromSearch(const bilibili::VideoItemSearchResult& item) {
     card.bvid = item.bvid;
     card.aid = item.aid;
     card.author = item.subtitle;
+    card.chargingExclusive = item.charging_exclusive;
     card.duration = parseDurationText(item.rightBottomBadge);
     card.views = item.play;
     return card;

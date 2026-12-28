@@ -33,6 +33,7 @@ struct VideoCard {
     uint64_t views = 0;
     int duration = 0;
     int64_t startMs = 0;
+    bool chargingExclusive = false;
 };
 
 struct VideoPart {

@@ -116,6 +116,7 @@ public:
     int is_followed{};
     RecommendReasonResult rcmd_reason;
     BusinessInfo business_info; // 广告
+    bool charging_exclusive = false;
 };
 inline void from_json(const nlohmann::json& nlohmann_json_j, RecommendVideoResult& nlohmann_json_t) {
     if (nlohmann_json_j.contains("rcmd_reason") && !nlohmann_json_j.at("rcmd_reason").is_null()) {
@@ -124,6 +125,12 @@ inline void from_json(const nlohmann::json& nlohmann_json_j, RecommendVideoResul
     if (nlohmann_json_j.contains("business_info") && !nlohmann_json_j.at("business_info").is_null()) {
         nlohmann_json_j.at("business_info").get_to(nlohmann_json_t.business_info);
     }
+    if (auto it = nlohmann_json_j.find("is_upower_exclusive"); it != nlohmann_json_j.end() && it->is_boolean())
+        nlohmann_json_t.charging_exclusive |= it->get<bool>();
+    if (auto it = nlohmann_json_j.find("is_charging_arc"); it != nlohmann_json_j.end() && it->is_boolean())
+        nlohmann_json_t.charging_exclusive |= it->get<bool>();
+    if (nlohmann_json_t.rcmd_reason.content == "充电专属")
+        nlohmann_json_t.charging_exclusive = true;
     NLOHMANN_JSON_EXPAND(NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, id, bvid, cid, pic, title, duration, pubdate, owner,
                                              stat, is_followed));
 }

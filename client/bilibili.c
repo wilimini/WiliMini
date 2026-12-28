@@ -1774,9 +1774,9 @@ int bili_prepare_playback(const BiliVideo *v,BiliPlayback *out) {
 
 int bili_prepare_range_playback(const BiliVideo *v, const BiliMediaUrl *video_url,
                                 const BiliMediaUrl *audio_url, BiliPlayback *out) {
-    if (!v || !video_url || !audio_url || !out) return -1;
+    if (!v || !video_url || !out) return -1;
     memset(out, 0, sizeof(*out));
-    snprintf(out->path, sizeof(out->path), "dash");
+    snprintf(out->path, sizeof(out->path), audio_url ? "dash" : "mp4");
     if (network_connect() < 0) return -1;
     network_phase = NET_VIDEO_SOURCE;
     char error[160] = {0};
@@ -1789,14 +1789,14 @@ int bili_prepare_range_playback(const BiliVideo *v, const BiliMediaUrl *video_ur
         snprintf(network_error, sizeof(network_error), "%s", error);
         return -1;
     }
-    if (range_start(audio_url, "audio", &audio, error, sizeof(error)) < 0) {
+    if (audio_url && range_start(audio_url, "audio", &audio, error, sizeof(error)) < 0) {
         range_destroy(video);
         snprintf(network_error, sizeof(network_error), "%s", error);
         return -1;
     }
     const int64_t deadline = (int64_t)sceKernelGetSystemTimeWide() + 30000000;
     if (range_wait(video, deadline, &video_size, error, sizeof(error)) < 0 ||
-        range_wait(audio, deadline, &audio_size, error, sizeof(error)) < 0) {
+        (audio && range_wait(audio, deadline, &audio_size, error, sizeof(error)) < 0)) {
         range_destroy(audio);
         range_destroy(video);
         snprintf(network_error, sizeof(network_error), "%s", error);

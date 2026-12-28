@@ -64,6 +64,7 @@ public:
 
     VideoSearchBadgeResult badge;
 
+    bool charging_exclusive = false;
     bool notSupported{};
 };
 
@@ -83,6 +84,12 @@ inline void from_json(const nlohmann::json &nlohmann_json_j, VideoItemSearchResu
         if (pystring::startswith(nlohmann_json_t.cover, "//")) {
             nlohmann_json_t.cover = "http:" + nlohmann_json_t.cover;
         }
+        if (auto it = nlohmann_json_j.find("is_charge_video"); it != nlohmann_json_j.end() && it->is_number_integer())
+            nlohmann_json_t.charging_exclusive |= (it->get<int>() != 0);
+        if (auto it = nlohmann_json_j.find("is_upower_exclusive"); it != nlohmann_json_j.end() && it->is_boolean())
+            nlohmann_json_t.charging_exclusive |= it->get<bool>();
+        if (auto it = nlohmann_json_j.find("is_charging_arc"); it != nlohmann_json_j.end() && it->is_boolean())
+            nlohmann_json_t.charging_exclusive |= it->get<bool>();
     } else if (video_type == "ketang") {
         // 移除课堂内容，暂不支持播放，可能造成解析错误
         // TODO: 更新到新的搜索接口可以自动过滤掉非video类型的结果
