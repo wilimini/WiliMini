@@ -5,7 +5,7 @@
  *
  * Pipeline stages for a frame with HW Bank 0x04xx AVC MC output in ME eDRAM:
  *   1. Direct AVC eDRAM -> VME SPAD -> DDR prediction untile (Y even/odd via
- *      0x64 + 0x7d) and chroma de-interleave (ce/co via 0x64 + chroma_unpack
+ *      0x75 + 0x7d) and chroma de-interleave (ce/co via 0x75 + chroma_unpack
  *      + 0x7d) in batches of up to 30 MBs.
  *   2. Batched residual reconstruction across all HW-MC Inter MBs:
  *      - Full 4x4 IDCT + Add + Clip + Pack (luma + chroma, batches up to 120)
@@ -156,8 +156,8 @@ static int vme_flush_untile_batch(MeVmeReconState *st, const MeAvcMcState *avc_m
     const uint32_t ls   = (uint32_t)s->linesize;
     const uint32_t uvls = (uint32_t)s->uvlinesize;
 
-    /* 1a. Gather AVC eDRAM ye -> BASE_0, yo -> BASE_1 (0x75, 60 descs <= 64)
-     *     and ce -> TOP_2, co -> TOP_3 (0x75, 60 descs <= 64), matching Sony's
+    /* 1a. Gather AVC eDRAM ye -> BASE_0, yo -> BASE_1 (0x75, <= 60 descs <= 120)
+     *     and ce -> TOP_2, co -> TOP_3 (0x75, <= 60 descs <= 120), matching Sony's
      *     0x75 pixel-in / 0x7d pixel-out convention (0x64 reserved for s16 DCT). */
     uint32_t nd = 0;
     for (uint32_t m = 0; m < n_mb; ++m) {
@@ -224,7 +224,7 @@ static int vme_flush_untile_batch(MeVmeReconState *st, const MeAvcMcState *avc_m
 }
 
 /* Stage 2a: Flush a batch of <= 120 4x4 H.264 residual blocks through VME:
- *   0x64 Coeff IN -> 6-ctx IDCT4 chain -> 0x64 Pred IN -> 7-ctx Add+Clip+Pack -> 0x7d OUT. */
+ *   0x64 Coeff IN -> 6-ctx IDCT4 chain -> 0x75 Pred IN -> 7-ctx Add+Clip+Pack -> 0x7d OUT. */
 static int vme_flush_idct4_batch(MeVmeReconState *st, uint32_t n4)
 {
     if (!n4)
@@ -323,7 +323,7 @@ static int vme_flush_idct8_batch(MeVmeReconState *st, uint32_t n8)
         st->cached_idct8_n = (int)n8;
     }
 
-    /* 3. Execute 30-stage IDCT8 chain (automatically chunked at <= 14 contexts/kick). */
+    /* 3. Execute 30-stage IDCT8 chain (automatically chunked at <= 9 contexts/kick). */
     for (unsigned k = 0; k < H264_VME_IDCT8_CHAIN_LEN; ++k)
         st->ctx_list[k] = me_vme_phys_ptr(st->ctx_idct8[k]);
     if (me_vme_kick_chain(&st->hw, st->ctx_list, H264_VME_IDCT8_CHAIN_LEN) < 0)

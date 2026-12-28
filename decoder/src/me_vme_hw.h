@@ -18,15 +18,20 @@
 #define ME_VME_CLK_50_DMAC    0x00000020u /* 0xbc100050 bit 5: DMACPrimMux */
 #define ME_VME_CLK_54_VME     0x00000001u /* 0xbc100054 bit 0: VMECtrl */
 
-#define ME_VME_STAT_DMA_BUSY  0x00000200u /* bit 9:  DMAC transfer active */
-#define ME_VME_STAT_VME_BUSY  0x00000800u /* bit 11: VME compute active */
-#define ME_VME_CFG_BASE       0x0001031bu /* Sony >83 MHz bus config */
-#define ME_VME_CFG_LIST_MODE  0x00008000u /* bit 15: descriptor / ctx list mode */
+#define ME_VME_STAT_DMA_BUSY   0x00000200u /* bit 9:  DMAC transfer active */
+#define ME_VME_STAT_VME_BUSY   0x00000800u /* bit 11: VME compute active */
+#define ME_VME_CFG_BASE_FAST   0x0001031bu /* Sony me_t2img 0x88300570: ME/bus > 166 MHz */
+#define ME_VME_CFG_BASE_SLOW   0x0000031bu /* Sony me_t2img 0x88300570: ME/bus <= 166 MHz */
+#define ME_VME_CFG_LIST_MODE   0x00008000u /* bit 15: descriptor / ctx list mode */
 
-/* Conservative hardware chunk caps matching Sony's silicon-proven ranges
- * (MPEG-4 uses <= 60 DMA descriptors; JPEG chains <= 14 contexts). */
-#define ME_VME_MAX_DMA_DESC_PER_KICK  64u
-#define ME_VME_MAX_CTX_PER_KICK       14u
+/* Chunk caps strictly within Sony 6.61 me_t2img silicon-proven single-kick counts:
+ *   - MPEG-4 inter8 pred/out (0x75/0x7d) kicks up to 0x3c << 1 = 120 descriptors
+ *     (count-1 = 0x77 in 0x440ff008[15:8]; chunking prevents 8-bit 256 overflow).
+ *   - MPEG-4 vme_kick_mode_a (0x1f, pointer table) chains up to 9 contexts
+ *     (JPEG's 14 contexts use 0x1d contiguous 0x1a4-stride mode, not 0x1f).
+ * Both can be raised after direct PSP-3000 boundary probing. */
+#define ME_VME_MAX_DMA_DESC_PER_KICK  120u
+#define ME_VME_MAX_CTX_PER_KICK       9u
 #define ME_VME_POLL_TIMEOUT           4000000u
 
 /* 3-word VME DMAC scatter-gather descriptor (0x64 / 0x75 / 0x78 / 0x7d). */
@@ -157,6 +162,27 @@ static inline void me_vme_clear_spad(MeVmeHwState *hw, uint32_t dst_woff, uint32
     (void)me_vme_wait_dma(hw);
 }
 
+static inline uint32_t me_vme_calc_cfg_base(void)
+{
+    uint32_t div = ME_VME_SYSREG(0xbc200004u);
+    uint32_t num = (div >> 16) & 0x1ffu;
+    uint32_t den = div & 0x1ffu;
+    uint32_t pll = ME_VME_SYSREG(0xbfc00710u);
+    if (num == 0u || den == 0u || pll == 0u)
+        return ME_VME_CFG_BASE_FAST;
+    return (pll * num > 166u * den) ? ME_VME_CFG_BASE_FAST : ME_VME_CFG_BASE_SLOW;
+}
+
+static inline void me_vme_restore_clocks(const MeVmeHwState *hw)
+{
+    /* Restore ONLY VME clock bits so AVC clocks are untouched regardless of order. */
+    uint32_t cur54 = ME_VME_SYSREG(0xbc100054u);
+    ME_VME_SYSREG(0xbc100054u) = (cur54 & ~ME_VME_CLK_54_VME) | (hw->saved_54 & ME_VME_CLK_54_VME);
+    uint32_t cur50 = ME_VME_SYSREG(0xbc100050u);
+    ME_VME_SYSREG(0xbc100050u) = (cur50 & ~ME_VME_CLK_50_DMAC) | (hw->saved_50 & ME_VME_CLK_50_DMAC);
+    me_vme_sync();
+}
+
 static inline int me_vme_hw_init(MeVmeHwState *hw)
 {
     hw->active = 0;
@@ -173,7 +199,7 @@ static inline int me_vme_hw_init(MeVmeHwState *hw)
         __asm__ volatile("nop");
 
     ME_VME_REG(0x00u) = 0x9bu;
-    ME_VME_REG(0x04u) = ME_VME_CFG_BASE;
+    ME_VME_REG(0x04u) = me_vme_calc_cfg_base();
     me_vme_sync();
 
     /* Clean-room VME datapath wipe & priming (matches Custom Core vmeLibWipe). */
@@ -183,8 +209,10 @@ static inline int me_vme_hw_init(MeVmeHwState *hw)
     for (unsigned i = 0; i < 106u; ++i)
         dp[i] = 0u;
     ME_VME_REG(0x08u) = 0x18u;
-    if (me_vme_wait_compute(hw) < 0)
+    if (me_vme_wait_compute(hw) < 0) {
+        me_vme_restore_clocks(hw);
         return -1;
+    }
 
     ME_VME_REG(0x08u) = 0x03u;
     me_vme_sync();
@@ -197,16 +225,20 @@ static inline int me_vme_hw_init(MeVmeHwState *hw)
     for (unsigned i = 0; i < 8u; ++i)
         dp[i] = 0x00004000u;
     ME_VME_REG(0x08u) = 0x18u;
-    if (me_vme_wait_compute(hw) < 0)
+    if (me_vme_wait_compute(hw) < 0) {
+        me_vme_restore_clocks(hw);
         return -1;
+    }
 
     ME_VME_REG(0x08u) = 0x03u;
     me_vme_sync();
     for (unsigned i = 0; i < 106u; ++i)
         dp[i] = 0u;
     ME_VME_REG(0x08u) = 0x18u;
-    if (me_vme_wait_compute(hw) < 0)
+    if (me_vme_wait_compute(hw) < 0) {
+        me_vme_restore_clocks(hw);
         return -1;
+    }
 
     static const uint32_t banks[8] = {
         0x0000u, 0x0800u, 0x1000u, 0x1800u,
@@ -214,8 +246,10 @@ static inline int me_vme_hw_init(MeVmeHwState *hw)
     };
     for (unsigned i = 0; i < 8u; ++i) {
         me_vme_clear_spad(hw, banks[i], 0x800u);
-        if (hw->faulted)
+        if (hw->faulted) {
+            me_vme_restore_clocks(hw);
             return -1;
+        }
     }
 
     ME_VME_REG(0x1cu) = 0u;
@@ -241,12 +275,7 @@ static inline void me_vme_hw_shutdown(MeVmeHwState *hw)
         (void)me_vme_wait_mask(hw, ME_VME_STAT_DMA_BUSY | ME_VME_STAT_VME_BUSY);
         ME_VME_REG(0x04u) &= ~ME_VME_CFG_LIST_MODE;
     }
-    /* Restore ONLY VME clock bits so AVC clocks are untouched regardless of order. */
-    uint32_t cur54 = ME_VME_SYSREG(0xbc100054u);
-    ME_VME_SYSREG(0xbc100054u) = (cur54 & ~ME_VME_CLK_54_VME) | (hw->saved_54 & ME_VME_CLK_54_VME);
-    uint32_t cur50 = ME_VME_SYSREG(0xbc100050u);
-    ME_VME_SYSREG(0xbc100050u) = (cur50 & ~ME_VME_CLK_50_DMAC) | (hw->saved_50 & ME_VME_CLK_50_DMAC);
-    me_vme_sync();
+    me_vme_restore_clocks(hw);
     hw->active = 0;
 }
 
