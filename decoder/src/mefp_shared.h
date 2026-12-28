@@ -142,7 +142,8 @@ typedef struct __attribute__((aligned(64))) {
     volatile unsigned me_busy_ticks_lo;
     volatile unsigned me_busy_ticks_hi;
     volatile unsigned me_max_frame_ticks;
-    unsigned          consumer_pad[7];
+    volatile unsigned me_vme_inter_mbs;
+    unsigned          consumer_pad[6];
     /* Cache line 2+: command ring */
     MefpCmd           cmds[MEFP_RING_DEPTH];
 } MefpRing;

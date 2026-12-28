@@ -12,6 +12,9 @@
 #include "mefp_shared.h"
 #include "me_avc_mc.h"
 #include "me_qpel_exact.h"
+#if PSP_VME_INTER_RECON
+#include "me_vme_recon.h"
+#endif
 
 extern void __real_ff_h264qpel_init(H264QpelContext *, int);
 extern void __real_ff_h264chroma_init(H264ChromaContext *, int);
@@ -899,6 +902,22 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
         (avc_mc && avc_mc->active && avc_mc->last_out_slot >= 0 &&
          !s->is_nonref && s->mb_count == (unsigned)(s->mb_width * s->mb_height));
 
+    /* Pass 1 (VME2): Reconstruct all HW-MC Inter MBs in batches directly from
+     * AVC eDRAM -> VME -> DDR (and reference eDRAM write-through). Inter MBs
+     * never depend on same-frame Intra MBs, so running them first guarantees
+     * every Pass 2 Intra MB observes final reconstructed neighbors. */
+    unsigned vme_inter_cnt = 0;
+#if PSP_VME_INTER_RECON
+    uint32_t vme_done_bits[(MEFP_MAX_MBS + 31) / 32];
+    int vme_ran = 0;
+    if (hw_mc_ran && me_vme_recon_is_active()) {
+        if (me_vme_recon_inter_frame(avc_mc, s, write_through,
+                                     vme_done_bits, &vme_inter_cnt) > 0u) {
+            vme_ran = 1;
+        }
+    }
+#endif
+
     /* Compute per-row uncached-streaming bitmask from me_avc_mc_frame's
      * row_cached_mask (zero extra pass over s->mbs). A row is safe to stream
      * via uncached 0xA0000000 32-bit `sw` iff no MB in the row uses cached
@@ -931,6 +950,12 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
     unsigned intra_cnt = 0, inter_cnt = 0;
 
     for (unsigned idx = 0; idx < s->mb_count; ++idx) {
+#if PSP_VME_INTER_RECON
+        if (vme_ran && ((vme_done_bits[idx >> 5] >> (idx & 31u)) & 1u)) {
+            ++inter_cnt;
+            continue;
+        }
+#endif
         const MefpMbCmd *mb = &s->mbs[idx];
         uint8_t *dest_y  = cur_y  + (mb->mb_y * 16) * linesize   + mb->mb_x * 16;
         uint8_t *dest_cb = cur_cb + (mb->mb_y * 8)  * uvlinesize + mb->mb_x * 8;
@@ -1140,6 +1165,7 @@ static void me_reconstruct_frame(const MefpDsp *dsp, MefpFrameSlot *s, volatile 
 
     q->me_intra_mbs += intra_cnt;
     q->me_inter_mbs += inter_cnt;
+    q->me_vme_inter_mbs += vme_inter_cnt;
 }
 
 
@@ -1190,8 +1216,12 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
     const int use_hw_mc = (q->emu_buf == (uint8_t *)MEFP_EDRAM_EMU_BUF) && q->avc_hw_enable;
 
     meCoreDcacheWritebackInvalidateAll();
-    if (use_hw_mc)
+    if (use_hw_mc) {
         me_avc_mc_init(avc_mc, (int)q->avc_legacy_dpb);
+#if PSP_VME_INTER_RECON
+        (void)me_vme_recon_init();
+#endif
+    }
 
     unsigned done = 0;
     q->ready = 1;
@@ -1225,8 +1255,12 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
         q->completed = ++done;
     }
 
-    if (use_hw_mc)
+    if (use_hw_mc) {
+#if PSP_VME_INTER_RECON
+        me_vme_recon_shutdown();
+#endif
         me_avc_mc_shutdown(avc_mc);
+    }
     meCoreDcacheWritebackInvalidateAll();
     q->exited = 1;
     j->value = 0x4d450001u;

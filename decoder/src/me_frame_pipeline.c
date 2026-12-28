@@ -1267,6 +1267,7 @@ void mefp_get_stats(MefpStats *out)
     out->fallback_frames = mefp_stat_fallback_frames;
     out->intra_mbs       = ctrl->me_intra_mbs;
     out->inter_mbs       = ctrl->me_inter_mbs;
+    out->vme_inter_mbs   = ctrl->me_vme_inter_mbs;
     out->wait_us         = mefp_stat_wait_us;
     out->capture_us      = mefp_stat_capture_us;
     out->me_busy_ticks   = ((uint64_t)ctrl->me_busy_ticks_hi << 32) | ctrl->me_busy_ticks_lo;

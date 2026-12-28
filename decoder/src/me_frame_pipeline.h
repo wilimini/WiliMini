@@ -12,6 +12,7 @@ typedef struct {
     unsigned fallback_frames; /* frames FFmpeg reconstructed on SC */
     unsigned intra_mbs;
     unsigned inter_mbs;
+    unsigned vme_inter_mbs;
     unsigned wait_us;         /* SC time spent waiting for ME */
     uint64_t capture_us;      /* SC time spent capturing macroblocks */
     uint64_t me_busy_ticks;   /* ME CP0 $9 cycles spent reconstructing frames */
