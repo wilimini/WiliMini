@@ -1066,7 +1066,11 @@ static int range_download_thread(SceSize args, void *argp) {
         int moved = 0;
         int successful = 0;
         int consecutive_failures = 0;
-        while (consecutive_failures < stream->url_count && !successful && !moved &&
+        /* Allow at least 4 attempts (or 2 full passes over all CDN URLs) with
+         * progressive backoff so a transient Wi-Fi/CDN drop does not abort a
+         * single-URL or 2-URL stream after one hiccup. */
+        const int max_failures = (stream->url_count * 2 > 4) ? (stream->url_count * 2) : 4;
+        while (consecutive_failures < max_failures && !successful && !moved &&
                !transfer_cancel && !stream->cancelled &&
                !network_interrupted(stream->power_generation)) {
             const char *url = stream->urls[url_index];
@@ -1104,7 +1108,9 @@ static int range_download_thread(SceSize args, void *argp) {
                          ((range_ok && (code == CURLE_OK || status == 416)) || reached_eof);
             if (!successful && !moved && !transfer_cancel && !stream->cancelled &&
                 (code != CURLE_WRITE_ERROR || !range_ok)) {
-                if (status > 0) stream->last_http_status = (int)status;
+                /* Only surface HTTP error statuses (>= 400); a mid-body drop after
+                 * HTTP 200/206 is a transport I/O error, not an HTTP status error. */
+                if (status >= 400) stream->last_http_status = (int)status;
                 snprintf(stream->error, sizeof(stream->error),
                          "range_download media=%s source=%d/%d curl=%d http=%ld offset=%u",
                          stream->label, url_index + 1, stream->url_count, (int)code, status, start);
@@ -1116,7 +1122,10 @@ static int range_download_thread(SceSize args, void *argp) {
                 if (progressed) consecutive_failures = 0;
                 else ++consecutive_failures;
                 url_index = (url_index + 1) % stream->url_count;
-                sceKernelDelayThreadCB(200000);
+                const SceUInt delay_us = consecutive_failures <= 1 ? 200000u
+                                       : consecutive_failures == 2 ? 500000u
+                                                                   : 1000000u;
+                sceKernelDelayThreadCB(delay_us);
             }
         }
         sceKernelWaitSema(stream->lock, 1, NULL);
