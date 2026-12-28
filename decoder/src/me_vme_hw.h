@@ -20,18 +20,18 @@
 
 #define ME_VME_STAT_DMA_BUSY   0x00000200u /* bit 9:  DMAC transfer active */
 #define ME_VME_STAT_VME_BUSY   0x00000800u /* bit 11: VME compute active */
+#define ME_VME_STAT_LIST_BUSY  0x00001000u /* bit 12: DMAC/ctx list engine active */
 #define ME_VME_CFG_BASE_FAST   0x0001031bu /* Sony me_t2img 0x88300570: ME/bus > 166 MHz */
 #define ME_VME_CFG_BASE_SLOW   0x0000031bu /* Sony me_t2img 0x88300570: ME/bus <= 166 MHz */
 #define ME_VME_CFG_LIST_MODE   0x00008000u /* bit 15: descriptor / ctx list mode */
 
-/* Chunk caps strictly within Sony 6.61 me_t2img silicon-proven single-kick counts:
- *   - MPEG-4 inter8 pred/out (0x75/0x7d) kicks up to 0x3c << 1 = 120 descriptors
- *     (count-1 = 0x77 in 0x440ff008[15:8]; chunking prevents 8-bit 256 overflow).
- *   - MPEG-4 vme_kick_mode_a (0x1f, pointer table) chains up to 9 contexts
- *     (JPEG's 14 contexts use 0x1d contiguous 0x1a4-stride mode, not 0x1f).
- * Both can be raised after direct PSP-3000 boundary probing. */
-#define ME_VME_MAX_DMA_DESC_PER_KICK  120u
-#define ME_VME_MAX_CTX_PER_KICK       9u
+/* Single-kick hardware caps verified on PSP-3000 (333 MHz, Custom Core):
+ *   - 0x440ff008[15:8] is an exact 8-bit (count - 1) field: N=256 hits 256/256
+ *     on 0x64/0x75/0x7d, while N=257 wraps to 1/257. Hard limit = 256.
+ *   - 0x1f pointer-table context chaining verified bit-exact (0/3840) at
+ *     cap = 9, 14, and 30 contexts in a single kick. */
+#define ME_VME_MAX_DMA_DESC_PER_KICK  256u
+#define ME_VME_MAX_CTX_PER_KICK       30u
 #define ME_VME_POLL_TIMEOUT           4000000u
 
 /* 3-word VME DMAC scatter-gather descriptor (0x64 / 0x75 / 0x78 / 0x7d). */
@@ -113,33 +113,49 @@ static inline void me_vme_sync(void)
     __asm__ volatile("sync" ::: "memory");
 }
 
+/* PSP Allegrex D-cache opcodes (differ from standard MIPS32):
+ *   0x19 = Hit Invalidate (discards dirty lines!)
+ *   0x1a = Hit Writeback
+ *   0x1b = Hit Writeback Invalidate */
 static inline void me_vme_dcache_wb_range(const void *ptr, size_t len)
 {
     uintptr_t a = (uintptr_t)ptr & ~(uintptr_t)63u;
     uintptr_t end = (uintptr_t)ptr + len;
+    me_vme_sync();
+    for (; a < end; a += 64u)
+        __asm__ volatile("cache 0x1a, 0(%0)" :: "r"(a) : "memory");
+    me_vme_sync();
+}
+
+static inline void me_vme_dcache_inv_range(const void *ptr, size_t len)
+{
+    uintptr_t a = (uintptr_t)ptr & ~(uintptr_t)63u;
+    uintptr_t end = (uintptr_t)ptr + len;
+    me_vme_sync();
     for (; a < end; a += 64u)
         __asm__ volatile("cache 0x19, 0(%0)" :: "r"(a) : "memory");
     me_vme_sync();
 }
 
-static inline int me_vme_wait_mask(MeVmeHwState *hw, uint32_t mask)
+static inline int me_vme_wait_mask(MeVmeHwState *hw, uint32_t busy_mask, uint32_t ack_mask)
 {
     me_vme_sync();
     uint32_t spins = ME_VME_POLL_TIMEOUT;
-    while ((ME_VME_REG(0x00u) & mask) != 0u) {
+    while ((ME_VME_REG(0x00u) & busy_mask) != 0u) {
         if (--spins == 0u) {
             hw->faulted = 1;
             return -1;
         }
     }
-    ME_VME_REG(0x00u) = (mask >> 8) | 0x80u;
+    ME_VME_REG(0x00u) = (ack_mask >> 8) | 0x80u;
     me_vme_sync();
     return 0;
 }
 
 static inline int me_vme_wait_dma(MeVmeHwState *hw)
 {
-    int ret = me_vme_wait_mask(hw, ME_VME_STAT_DMA_BUSY);
+    int ret = me_vme_wait_mask(hw, ME_VME_STAT_DMA_BUSY | ME_VME_STAT_LIST_BUSY,
+                               ME_VME_STAT_DMA_BUSY);
     ME_VME_REG(0x04u) &= ~ME_VME_CFG_LIST_MODE;
     me_vme_sync();
     return ret;
@@ -147,7 +163,8 @@ static inline int me_vme_wait_dma(MeVmeHwState *hw)
 
 static inline int me_vme_wait_compute(MeVmeHwState *hw)
 {
-    int ret = me_vme_wait_mask(hw, ME_VME_STAT_VME_BUSY);
+    int ret = me_vme_wait_mask(hw, ME_VME_STAT_VME_BUSY | ME_VME_STAT_LIST_BUSY,
+                               ME_VME_STAT_VME_BUSY | ME_VME_STAT_DMA_BUSY);
     ME_VME_REG(0x04u) &= ~ME_VME_CFG_LIST_MODE;
     me_vme_sync();
     return ret;
@@ -164,13 +181,10 @@ static inline void me_vme_clear_spad(MeVmeHwState *hw, uint32_t dst_woff, uint32
 
 static inline uint32_t me_vme_calc_cfg_base(void)
 {
-    uint32_t div = ME_VME_SYSREG(0xbc200004u);
-    uint32_t num = (div >> 16) & 0x1ffu;
-    uint32_t den = div & 0x1ffu;
-    uint32_t pll = ME_VME_SYSREG(0xbfc00710u);
-    if (num == 0u || den == 0u || pll == 0u)
-        return ME_VME_CFG_BASE_FAST;
-    return (pll * num > 166u * den) ? ME_VME_CFG_BASE_FAST : ME_VME_CFG_BASE_SLOW;
+    /* 0x0001031b (Sony fast-bus waitstate setting for > 166 MHz) is safe at all
+     * frequencies; do NOT read 0xbfc00710 under Custom Core because that SRAM
+     * word is only populated by Sony's me_t2img boot code (reads stale 24 on CC). */
+    return ME_VME_CFG_BASE_FAST;
 }
 
 static inline void me_vme_restore_clocks(const MeVmeHwState *hw)
@@ -272,7 +286,9 @@ static inline void me_vme_hw_shutdown(MeVmeHwState *hw)
     if (!hw->active)
         return;
     if (!hw->faulted) {
-        (void)me_vme_wait_mask(hw, ME_VME_STAT_DMA_BUSY | ME_VME_STAT_VME_BUSY);
+        (void)me_vme_wait_mask(hw,
+            ME_VME_STAT_DMA_BUSY | ME_VME_STAT_VME_BUSY | ME_VME_STAT_LIST_BUSY,
+            ME_VME_STAT_DMA_BUSY | ME_VME_STAT_VME_BUSY);
         ME_VME_REG(0x04u) &= ~ME_VME_CFG_LIST_MODE;
     }
     me_vme_restore_clocks(hw);

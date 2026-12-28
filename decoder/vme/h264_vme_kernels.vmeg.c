@@ -43,8 +43,9 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
 {
     uintptr_t a = (uintptr_t)p & ~(uintptr_t)63u;
     uintptr_t end = (uintptr_t)p + n;
+    __asm__ volatile("sync" ::: "memory");
     for (; a < end; a += 64u)
-        __asm__ volatile("cache 0x19, 0(%0)" :: "r"(a) : "memory");
+        __asm__ volatile("cache 0x1a, 0(%0)" :: "r"(a) : "memory");
     __asm__ volatile("sync" ::: "memory");
 }
 #undef meCoreMemset
@@ -80,11 +81,12 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
  *   TOP_0 = Cb_even, TOP_1 = Cr_even, TOP_2 = Cb_odd, TOP_3 = Cr_odd.
  * Pass lo writes even-x halfwords at step=2 offset 0 (BASE_0 = ce, BASE_2 = co).
  * Pass hi writes odd-x halfwords at step=2 offset 1 (two passes: even rows, odd rows).
- * Caller must pass an EVEN cnt (odd element count) for step=2 AGUs. */
+ * Real PSP-3000 VME2 silicon rule (mode 4): AGU terminates on pos == count, so
+ * step=1 uses cnt_t = N - 1 while step=2 MUST use cnt_w = (N - 1) * 2. */
 .kernel h264_chroma_repack_lo memory {
-  .params { int cnt; }
-  Agu t = { count: cnt };
-  Agu w = { count: cnt, offset: 0, step: 2, cyc: auto };
+  .params { int cnt_t; int cnt_w; }
+  Agu t = { count: cnt_t };
+  Agu w = { count: cnt_w, offset: 0, step: 2, cyc: auto };
   Staging cb0e, cr0e, cb0o, cr0o;
 
   .pe0 { .top = t; cb0e = top0 & 0xff; }
@@ -97,9 +99,9 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
 }
 
 .kernel h264_chroma_repack_hi_e memory {
-  .params { int cnt; }
-  Agu t = { count: cnt };
-  Agu w = { count: cnt, offset: 1, step: 2, cyc: auto };
+  .params { int cnt_t; int cnt_w; }
+  Agu t = { count: cnt_t };
+  Agu w = { count: cnt_w, offset: 1, step: 2, cyc: auto };
   Staging s0, cb1, p1, cr1;
 
   .pe0 { .top = t; s0 = shrcst(top0, 8); cb1 = s0 & 0xff; }
@@ -108,9 +110,9 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
 }
 
 .kernel h264_chroma_repack_hi_o memory {
-  .params { int cnt; }
-  Agu t = { count: cnt };
-  Agu w = { count: cnt, offset: 1, step: 2, cyc: auto };
+  .params { int cnt_t; int cnt_w; }
+  Agu t = { count: cnt_t };
+  Agu w = { count: cnt_w, offset: 1, step: 2, cyc: auto };
   Staging s2, cb1, p3, cr1;
 
   .pe0 { .top = t; s2 = shrcst(top2, 8); cb1 = s2 & 0xff; }
@@ -228,11 +230,11 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
 /* Fused Shift-Right-6 + Add + Clip [0, 255] for banks 0 & 2
  * (pred in banks 1 & 3 at pred_off, res*64+32 in banks 0 & 2 at res_off).
  * Uses OP_ADD_SHF (0x040) + OP_CLP (0x07c): 2 FUs, 100% --compat fat portable.
- * Caller must pass EVEN cnt2 (odd element count) for step=2 AGUs. */
+ * Real PSP-3000 silicon: step=1 uses cnt1 = N - 1, step=2 uses cnt2 = (N - 1) * 2. */
 .kernel h264_add_clip_02 memory {
-  .params { int cnt2; int res_off; int pred_off; int dst_off; }
+  .params { int cnt1; int cnt2; int res_off; int pred_off; int dst_off; }
   Agu br = { count: cnt2, offset: res_off, step: 2 };
-  Agu bp = { count: cnt2, offset: pred_off, step: 1 };
+  Agu bp = { count: cnt1, offset: pred_off, step: 1 };
   Agu w  = { count: cnt2, offset: dst_off, step: 2, cyc: auto };
   Staging s0, s2;
 
@@ -243,11 +245,10 @@ static inline void h264_vme_ctx_wb(void *p, u32 n)
 }
 
 /* Fused Shift-Right-6 + Add + Clip [0, 255] for banks 1 & 3
- * (pred in banks 2 & 0 at pred_off, res*64+32 in banks 1 & 3 at res_off).
- * Caller must pass EVEN cnt2 (odd element count) for step=2 AGUs. */
+ * (pred in banks 2 & 0 at pred_off, res*64+32 in banks 1 & 3 at res_off). */
 .kernel h264_add_clip_13 memory {
-  .params { int cnt2; int res_off; int pred_off; int dst_off; }
-  Agu bp = { count: cnt2, offset: pred_off, step: 1 };
+  .params { int cnt1; int cnt2; int res_off; int pred_off; int dst_off; }
+  Agu bp = { count: cnt1, offset: pred_off, step: 1 };
   Agu br = { count: cnt2, offset: res_off, step: 2 };
   Agu w  = { count: cnt2, offset: dst_off, step: 2, cyc: auto };
   Staging s1, s3;
@@ -524,26 +525,28 @@ void h264_vme_build_chroma_unpack(uint32_t *ctx, int cnt)
   }
 }
 
-void h264_vme_build_chroma_repack(uint32_t *ctx_lo, uint32_t *ctx_hi_e, uint32_t *ctx_hi_o, int cnt_even)
+void h264_vme_build_chroma_repack(uint32_t *ctx_lo, uint32_t *ctx_hi_e, uint32_t *ctx_hi_o, int n_pairs)
 {
+  const int cnt_t = n_pairs - 1;
+  const int cnt_w = (n_pairs - 1) * 2;
   @kernel h264_chroma_repack_lo build {
     .memory = ctx_lo;
-    .params = { cnt: cnt_even };
+    .params = { cnt_t: cnt_t, cnt_w: cnt_w };
   }
   @kernel h264_chroma_repack_hi_e build {
     .memory = ctx_hi_e;
-    .params = { cnt: cnt_even };
+    .params = { cnt_t: cnt_t, cnt_w: cnt_w };
   }
   @kernel h264_chroma_repack_hi_o build {
     .memory = ctx_hi_o;
-    .params = { cnt: cnt_even };
+    .params = { cnt_t: cnt_t, cnt_w: cnt_w };
   }
 }
 
 void h264_vme_build_idct4_chain(uint32_t ctxs[6][VME_CONTEXT_WORD_COUNT], int n_blocks)
 {
   const int cnt4  = n_blocks * 4 - 1;
-  const int cnt_t = (n_blocks | 1) - 1;
+  const int cnt_t = (n_blocks - 1) * 4;
 
   @kernel h264_idct4_p1 build {
     .memory = ctxs[0];
@@ -577,42 +580,45 @@ void h264_vme_build_add_clip_chain(uint32_t ctxs[7][VME_CONTEXT_WORD_COUNT],
 {
   const int n_pairs  = n_pixels_per_row >> 1;
   const int cnt_px   = n_pixels_per_row - 1;
-  const int cnt2     = (n_pairs | 1) - 1;
+  const int cnt1     = n_pairs - 1;
+  const int cnt2     = (n_pairs - 1) * 2;
 
   @kernel h264_u8_unpack_lo build {
     .memory = ctxs[0];
-    .params = { cnt2: cnt2, top_off: top_off, dst_off: tmp_pred };
+    .params = { cnt2: cnt1, top_off: top_off, dst_off: tmp_pred };
   }
   @kernel h264_add_clip_02 build {
     .memory = ctxs[1];
-    .params = { cnt2: cnt2, res_off: res_base, pred_off: tmp_pred, dst_off: tmp_out };
+    .params = { cnt1: cnt1, cnt2: cnt2, res_off: res_base, pred_off: tmp_pred, dst_off: tmp_out };
   }
   @kernel h264_add_clip_13 build {
     .memory = ctxs[2];
-    .params = { cnt2: cnt2, res_off: res_base, pred_off: tmp_pred, dst_off: tmp_out };
+    .params = { cnt1: cnt1, cnt2: cnt2, res_off: res_base, pred_off: tmp_pred, dst_off: tmp_out };
   }
   @kernel h264_u8_unpack_hi build {
     .memory = ctxs[3];
-    .params = { cnt2: cnt2, top_off: top_off, dst_off: tmp_pred };
+    .params = { cnt2: cnt1, top_off: top_off, dst_off: tmp_pred };
   }
   @kernel h264_add_clip_02 build {
     .memory = ctxs[4];
-    .params = { cnt2: cnt2, res_off: res_base + 1, pred_off: tmp_pred, dst_off: tmp_out + 1 };
+    .params = { cnt1: cnt1, cnt2: cnt2, res_off: res_base + 1, pred_off: tmp_pred, dst_off: tmp_out + 1 };
   }
   @kernel h264_add_clip_13 build {
     .memory = ctxs[5];
-    .params = { cnt2: cnt2, res_off: res_base + 1, pred_off: tmp_pred, dst_off: tmp_out + 1 };
+    .params = { cnt1: cnt1, cnt2: cnt2, res_off: res_base + 1, pred_off: tmp_pred, dst_off: tmp_out + 1 };
   }
+  /* Real PSP-3000 silicon: XPCR write-pack shifts the full write address
+   * (offset + i) >> 1, so dst_off must be pack_dst * 2. */
   @kernel h264_pack_u8 build {
     .memory = ctxs[6];
-    .params = { cnt: cnt_px, src_off: tmp_out, dst_off: pack_dst };
+    .params = { cnt: cnt_px, src_off: tmp_out, dst_off: pack_dst * 2 };
   }
 }
 
 void h264_vme_build_idct8_chain(uint32_t ctxs[H264_VME_IDCT8_CHAIN_LEN][VME_CONTEXT_WORD_COUNT], int n_blocks)
 {
   const int cnt8   = n_blocks * 8 - 1;
-  const int cnt_t8 = (n_blocks | 1) - 1;
+  const int cnt_t8 = (n_blocks - 1) * 8;
 
   /* Stage 0..5: 1D vertical 8-point H.264 IDCT */
   @kernel h264_idct8_p1_even build {

@@ -24,9 +24,74 @@ VMEG_SRC = os.path.join(REPO_ROOT, "decoder", "vme", "h264_vme_kernels.vmeg.c")
 
 sys.path.insert(0, VME2_ROOT)
 
+import vmee.agu as _vmee_agu
+import vmee.registers as _vmee_regs
 from vmee.machine import Emulator
 from vmee.memory import BASE_OFFSET, BUFFER_WORDS, TOP_OFFSET
-from vmee.registers import CONTEXT_WORDS
+from vmee.registers import CONTEXT_WORDS, XPCR_REGISTER, decode_xpcr
+
+
+def _patch_vmee_psp3000_silicon():
+    """Apply two PSP-3000 silicon-verified VME2 behaviors missing in upstream vmee:
+    1. AGU mode 4 (step > 1): hardware increments pos += step and terminates on
+       exact equality pos == count, so elements = count // step + 1 and count % step
+       must be 0 (non-multiple stalls real hardware at reg00=0x00000810).
+    2. XPCR write-pack (0x0000000f): hardware shifts the full bank-local write
+       address (offset + i) >> 1 rather than offset + (i >> 1).
+    """
+    def _silicon_decode_count(value):
+        step = value >> 16
+        count = value & 0xffff
+        if step > 1:
+            return step, (count // step) + 1
+        return step, count + 1
+
+    _vmee_regs.decode_count = _silicon_decode_count
+
+    def _silicon_mode4_offsets(view):
+        step = view["step"] & (BUFFER_WORDS - 1)
+        count = view["parent_count"]
+        if step > 1 and count % step != 0:
+            raise AssertionError(
+                f"PSP-3000 silicon stall: mode 4 count={count} not a multiple of step={step}"
+            )
+        return [view["offset"] + i * step for i in range(view["elements"])]
+
+    _vmee_agu.mode4_offsets = _silicon_mode4_offsets
+
+    def _silicon_pack_writes_xpcr(self, writes, routes):
+        xpcr = decode_xpcr(self.active[XPCR_REGISTER])
+        grouped = {}
+        for (_, view, offsets) in routes:
+            pe = view["source_pe"]
+            if xpcr["write_pack"][pe]:
+                grouped.setdefault(pe, [addr for _, addr in offsets])
+        if not grouped:
+            return writes
+        per_pe = {pe: [] for pe in grouped}
+        addr_owner = {addr: pe for pe, addrs in grouped.items() for addr in addrs}
+        out = []
+        for addr, val in writes:
+            pe = addr_owner.get(addr)
+            if pe is None:
+                out.append((addr, val))
+            else:
+                per_pe[pe].append(val)
+        bank_mask = BUFFER_WORDS - 1
+        for pe, vals in per_pe.items():
+            addrs = grouped[pe]
+            for k in range(len(vals) // 2):
+                packed = ((vals[2 * k + 1] & 0xff) << 8) | (vals[2 * k] & 0xff)
+                raw_addr = addrs[2 * k]
+                bank_base = raw_addr & ~bank_mask
+                local_off = (raw_addr & bank_mask) >> 1
+                out.append((bank_base + local_off, packed))
+        return out
+
+    Emulator.pack_writes_xpcr = _silicon_pack_writes_xpcr
+
+
+_patch_vmee_psp3000_silicon()
 
 
 def s16(x):
