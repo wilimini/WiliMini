@@ -17,6 +17,7 @@ PSP_MODULE_INFO("WiliMini Custom Core", 0x1006, 1, 0);
 PSP_NO_CREATE_MAIN_THREAD();
 
 extern int sceSysconCtrlAvcPower(int power);
+extern int sceKernelGetModel(void);
 
 static int resident, ready, poisoned, timed_out, avc_powered;
 static int ready_table;
@@ -211,15 +212,17 @@ int meLabInit(uint32_t entry)
 
     int ret = 0;
     if (!resident) {
+        /* Custom Core boots ME directly from our own 284-byte stub and never
+         * calls Sony's 0x88300000 firmware table. Record the witness word for
+         * diagnostics, but if Sony's image is absent/unrecognized (e.g. after a
+         * PSPLink soft-reset or on an unrecognized firmware), take over ME
+         * directly instead of aborting with -99. */
         int table = meCoreGetTableIdFromWitnessWord();
         const unsigned witness = hw(ME_BRIDGE_WITNESS_ADDR);
-        diagnostics.table = table;
         if (table != ME_CORE_IMG_TABLE && table != ME_CORE_T2_IMG_TABLE) {
-            /* Same codes as the MIST bridge: -99 unknown image, -100/-101 bl/sd image. */
-            ret = -100 - table;
-            me_diagnostic(ME_DIAG_PROFILE, ret, table, 0, witness);
-            pspSdkSetK1(k1); return ret;
+            table = (sceKernelGetModel() == 0) ? ME_CORE_IMG_TABLE : ME_CORE_T2_IMG_TABLE;
         }
+        diagnostics.table = table;
         me_diagnostic(ME_DIAG_PROFILE, 0, table, 0, witness);
         avc_power_on();
         CustomCoreBoot boot;

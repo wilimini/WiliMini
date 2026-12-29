@@ -29,6 +29,16 @@ static void avc_zero(void *p, size_t n)
 } while (0)
 
 #define EDRAM_CACHED            0x80000000u
+static inline void me_avc_dcache_wbinval_all(void)
+{
+    __asm__ volatile("sync" ::: "memory");
+    for (int i = 0; i < 8192; i += 64) {
+        __asm__ volatile("cache 0x14, 0(%0)" :: "r"(i) : "memory");
+        __asm__ volatile("cache 0x14, 0(%0)" :: "r"(i) : "memory");
+    }
+    __asm__ volatile("sync" ::: "memory");
+}
+
 static void avc_delay(unsigned n)
 {
     for (volatile unsigned i = 0; i < n; ++i)
@@ -867,7 +877,7 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
             st->last_out_slot = out_slot;
         return 0;
     }
-    if (up_cnt) meCoreDcacheWritebackInvalidateAll();
+    if (up_cnt) me_avc_dcache_wbinval_all();
 
     /* Configure Bank 0x04xx for this frame (0x0402 = 1 disables deblocking) */
     AVC_WR(0x0000, 1); avc_delay(100); AVC_WR(0x0000, 0); avc_delay(150);
@@ -986,7 +996,7 @@ int me_avc_mc_frame(MeAvcMcState *st, MefpFrameSlot *s, uint32_t sc_fallback_seq
     /* Invalidate ME D-cache so cached EDRAM reads see fresh AVC ASIC output.
      * Actual readback is fused per-MB in me_reconstruct_frame() right before
      * IDCT residual addition so dest_y/cb/cr stay hot in ME's 16 KB D-cache. */
-    meCoreDcacheWritebackInvalidateAll();
+    me_avc_dcache_wbinval_all();
     st->last_out_slot = out_slot;
     return 1;
 }

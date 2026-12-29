@@ -1170,6 +1170,16 @@ void mefp_dsp_init(MefpDsp *dsp)
 
 static MeAvcMcState g_avc_mc __attribute__((aligned(64)));
 
+static inline void mefp_dcache_wbinval_all(void)
+{
+    __asm__ volatile("sync" ::: "memory");
+    for (int i = 0; i < 8192; i += 64) {
+        __asm__ volatile("cache 0x14, 0(%0)" :: "r"(i) : "memory");
+        __asm__ volatile("cache 0x14, 0(%0)" :: "r"(i) : "memory");
+    }
+    __asm__ volatile("sync" ::: "memory");
+}
+
 /* Persistent ME worker. One MeJob starts it; it then consumes the command
  * ring until SC sets `stop` and every requested command has completed. */
 int __attribute__((noinline)) mefp_me_worker(int index, void *param)
@@ -1189,7 +1199,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
     MeAvcMcState *avc_mc = (MeAvcMcState *)((uintptr_t)&g_avc_mc | 0x80000000u);
     const int use_hw_mc = (q->emu_buf == (uint8_t *)MEFP_EDRAM_EMU_BUF) && q->avc_hw_enable;
 
-    meCoreDcacheWritebackInvalidateAll();
+    mefp_dcache_wbinval_all();
     if (use_hw_mc)
         me_avc_mc_init(avc_mc, (int)q->avc_legacy_dpb);
 
@@ -1218,7 +1228,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
             me_reconstruct_frame(dsp, slot, q, use_hw_mc ? avc_mc : NULL);
             /* Publish the reconstructed planes before `completed` advances:
              * the GE presenter and SC may read them right after. */
-            meCoreDcacheWritebackInvalidateAll();
+            mefp_dcache_wbinval_all();
             q->me_max_frame_ticks = 1002u;
         }
         __asm__ volatile("sync" ::: "memory");
@@ -1227,7 +1237,7 @@ int __attribute__((noinline)) mefp_me_worker(int index, void *param)
 
     if (use_hw_mc)
         me_avc_mc_shutdown(avc_mc);
-    meCoreDcacheWritebackInvalidateAll();
+    mefp_dcache_wbinval_all();
     q->exited = 1;
     j->value = 0x4d450001u;
     j->done = 1;
