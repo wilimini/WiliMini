@@ -1,0 +1,19 @@
+{
+  "upstream": "https://github.com/xfangfang/wiliwili",
+  "commit": "88e5876bea9502d06f46a8656e3530684d3aaf7d",
+  "license": "GPL-3.0; see client/assets/wiliwili/WILIWILI-LICENSE.txt",
+  "sources": [
+    {
+      "path": "resources/svg/bpx-svg-sprite-liked.svg",
+      "sha256": "e5bd67e09e4e0de44481d3b705a58bdbca7c2cc74756aa5e8bdfb31df146d33e"
+    },
+    {
+      "path": "resources/svg/bpx-svg-sprite-coin.svg",
+      "sha256": "05603401297c21a485f8c1e3b63915c0924039e93fa078211e2487f54908e9eb"
+    },
+    {
+      "path": "resources/svg/bpx-svg-sprite-collection.svg",
+      "sha256": "0ee9c7975bd35607be4db664f98a7e862f59bf14c84b85603c4a597107064c5b"
+    }
+  ]
+}

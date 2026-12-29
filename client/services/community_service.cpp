@@ -446,6 +446,11 @@ Result<BrowsePage> CommunityService::load(const BrowseRequest &r,
     if (out.videoLiked)
       likeItem.subtitle = "已点赞";
     out.items.push_back(std::move(likeItem));
+    {
+      auto tripleItem = link(BrowseKind::Text, "一键三连", "video-triple");
+      tripleItem.subtitle = "点赞 + 投 2 币 + 收藏";
+      out.items.push_back(std::move(tripleItem));
+    }
     if (out.videoCoins >= 2) {
       auto coinDone = link(BrowseKind::Text, "已投 2 币", "video-coin-done");
       coinDone.subtitle = "已达投币上限";
@@ -1143,6 +1148,10 @@ Result<ApiResponse> CommunityService::write(const CommunityWrite &w,
     p.insert(p.end(), {{"aid", w.id},
                        {"multiply", w.multiply == 2 ? "2" : "1"},
                        {"select_like", "0"}});
+    break;
+  case CommunityAction::TripleVideo:
+    endpoint = Api::TripleWeb;
+    p.emplace_back("aid", w.id);
     break;
   case CommunityAction::LikeDynamic:
     endpoint = Api::DynamicLike;

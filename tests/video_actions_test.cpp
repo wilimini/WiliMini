@@ -77,15 +77,16 @@ static void testVideoActionsLoggedOut() {
     assert(calls.empty());
     assert(!res.value.videoLiked);
     assert(res.value.videoCoins == 0);
-    assert(res.value.items.size() == 7);
+    assert(res.value.items.size() == 8);
     assert(res.value.items[0].next.id == "video-like");
     assert(res.value.items[0].title == "点赞");
-    assert(res.value.items[1].next.id == "video-coin-1");
-    assert(res.value.items[2].next.id == "video-coin-2");
-    assert(res.value.items[3].next.kind == BrowseKind::ChooseCollection);
-    assert(res.value.items[4].next.id == "local-later");
-    assert(res.value.items[5].next.id == "cloud-later");
-    assert(res.value.items[6].next.id == "restart");
+    assert(res.value.items[1].next.id == "video-triple");
+    assert(res.value.items[2].next.id == "video-coin-1");
+    assert(res.value.items[3].next.id == "video-coin-2");
+    assert(res.value.items[4].next.kind == BrowseKind::ChooseCollection);
+    assert(res.value.items[5].next.id == "local-later");
+    assert(res.value.items[6].next.id == "cloud-later");
+    assert(res.value.items[7].next.id == "restart");
 }
 
 static void testVideoActionsLikedAndOneCoin() {
@@ -105,12 +106,13 @@ static void testVideoActionsLikedAndOneCoin() {
     assert(res.value.followed);
     assert(res.value.videoLiked);
     assert(res.value.videoCoins == 1);
-    assert(res.value.items.size() == 6);
+    assert(res.value.items.size() == 7);
     assert(res.value.items[0].title == "取消点赞");
     assert(res.value.items[0].subtitle == "已点赞");
-    assert(res.value.items[1].next.id == "video-coin-1");
-    assert(res.value.items[1].title == "再投 1 币");
-    assert(res.value.items[1].subtitle == "已投 1 币");
+    assert(res.value.items[1].next.id == "video-triple");
+    assert(res.value.items[2].next.id == "video-coin-1");
+    assert(res.value.items[2].title == "再投 1 币");
+    assert(res.value.items[2].subtitle == "已投 1 币");
 }
 
 static void testVideoActionsMaxCoins() {
@@ -128,9 +130,10 @@ static void testVideoActionsMaxCoins() {
     assert(!res.value.videoLiked);
     assert(res.value.videoCoins == 2);
     assert(res.value.items[0].title == "点赞");
-    assert(res.value.items[1].next.id == "video-coin-done");
-    assert(res.value.items[1].title == "已投 2 币");
-    assert(res.value.items[1].subtitle == "已达投币上限");
+    assert(res.value.items[1].next.id == "video-triple");
+    assert(res.value.items[2].next.id == "video-coin-done");
+    assert(res.value.items[2].title == "已投 2 币");
+    assert(res.value.items[2].subtitle == "已达投币上限");
 }
 
 static void testLikeAndCoinWrites() {
@@ -156,26 +159,34 @@ static void testLikeAndCoinWrites() {
     assert(svc.write(likeW, s));
     assert(calls[1].body == "csrf=tok987&aid=170001&like=2");
 
+    // Triple
+    CommunityWrite tripleW;
+    tripleW.action = CommunityAction::TripleVideo;
+    tripleW.id = "170001";
+    assert(svc.write(tripleW, s));
+    assert(calls[2].url == "https://api.bilibili.com/x/web-interface/archive/like/triple");
+    assert(calls[2].body == "csrf=tok987&aid=170001");
+
     // Coin x1
     CommunityWrite coinW;
     coinW.action = CommunityAction::CoinVideo;
     coinW.id = "170001";
     coinW.multiply = 1;
     assert(svc.write(coinW, s));
-    assert(calls[2].url == "https://api.bilibili.com/x/web-interface/coin/add");
-    assert(calls[2].body == "csrf=tok987&aid=170001&multiply=1&select_like=0");
+    assert(calls[3].url == "https://api.bilibili.com/x/web-interface/coin/add");
+    assert(calls[3].body == "csrf=tok987&aid=170001&multiply=1&select_like=0");
 
     // Coin x2
     coinW.multiply = 2;
     assert(svc.write(coinW, s));
-    assert(calls[3].body == "csrf=tok987&aid=170001&multiply=2&select_like=0");
+    assert(calls[4].body == "csrf=tok987&aid=170001&multiply=2&select_like=0");
 
     // Logged out fails with LoginRequired without making a request.
     Session empty;
     auto err = svc.write(coinW, empty);
     assert(!err);
     assert(err.error.kind == ErrorKind::LoginRequired);
-    assert(calls.size() == 4);
+    assert(calls.size() == 5);
 }
 
 static void testErrorMessages() {

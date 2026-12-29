@@ -35,6 +35,8 @@ namespace {
 
 constexpr size_t kGridColumns = 2;
 constexpr size_t kPageSize = 6;
+constexpr size_t kRecommendPageSize = 12;
+constexpr size_t kHotsPageSize = 12;
 
 size_t appendUniqueCards(std::vector<VideoCard>& target, std::vector<VideoCard>& source) {
     size_t added = 0;
@@ -96,7 +98,7 @@ std::string normalizePicture(std::string picture, bool thumbnail) {
     if (picture.rfind("//", 0) == 0) picture = "https:" + picture;
     else if (picture.rfind("http://", 0) == 0) picture.replace(0, 7, "https://");
     if (!picture.empty() && picture.find('@') == std::string::npos && thumbnail)
-        picture += "@288w_162h_1c.jpg";
+        picture += "@224w_126h_1c.jpg";
     return picture;
 }
 
@@ -117,12 +119,15 @@ int parseDurationText(const std::string& text) {
     return total * 60 + part;
 }
 
-void prewarmCardGlyphs(const std::vector<VideoCard>& list, int bodySz) {
+void prewarmCardGlyphs(const std::vector<VideoCard>& list, int bodySz, bool compactOnly = false) {
     bitmapPrewarmBegin();
-    for (const auto& card : list) {
-        bitmapPrewarmAdd(card.title, bodySz);
+    const size_t limit = std::min<size_t>(list.size(), 12);
+    for (size_t i = 0; i < limit; ++i) {
+        const auto& card = list[i];
+        if (!compactOnly) bitmapPrewarmAdd(card.title, bodySz);
         bitmapPrewarmAdd(card.title, 12);
         bitmapPrewarmAdd(card.author, 12);
+        if (!card.rcmdReason.empty()) bitmapPrewarmAdd(card.rcmdReason, 12);
     }
     bitmapPrewarmCommit();
 }
@@ -143,22 +148,25 @@ void prewarmBrowseGlyphs(const BrowsePage& page, int bodySz) {
     bitmapPrewarmCommit();
 }
 
-void prewarmDetailGlyphs(const VideoDetailView& d, int bodySz) {
+void prewarmDetailGlyphs(const VideoDetailView& d, int bodySz, bool compactOnly = false) {
     bitmapPrewarmBegin();
-    bitmapPrewarmAdd(d.card.title, 16);
-    bitmapPrewarmAdd(d.card.title, bodySz);
-    bitmapPrewarmAdd(d.card.author, bodySz);
+    bitmapPrewarmAdd(d.card.title, 12);
     bitmapPrewarmAdd(d.card.author, 12);
-    bitmapPrewarmAdd(d.description, bodySz);
-    bitmapPrewarmAdd(d.description, 12);
-    for (const auto& p : d.pages) {
-        bitmapPrewarmAdd(p.title, bodySz);
-        bitmapPrewarmAdd(p.title, 12);
+    if (!compactOnly) {
+        bitmapPrewarmAdd(d.card.title, 16);
+        bitmapPrewarmAdd(d.card.title, bodySz);
+        bitmapPrewarmAdd(d.card.author, bodySz);
+        bitmapPrewarmAdd(d.description, bodySz);
+        bitmapPrewarmAdd(d.description, 12);
+        for (const auto& p : d.pages) {
+            bitmapPrewarmAdd(p.title, bodySz);
+            bitmapPrewarmAdd(p.title, 12);
+        }
     }
-    bitmapPrewarmAdd(d.collection.title, bodySz);
-    for (const auto& ep : d.collection.episodes) {
-        bitmapPrewarmAdd(ep.title, bodySz);
-        bitmapPrewarmAdd(ep.title, 12);
+    const size_t relLimit = std::min<size_t>(d.related.size(), 6);
+    for (size_t i = 0; i < relLimit; ++i) {
+        bitmapPrewarmAdd(d.related[i].title, 12);
+        bitmapPrewarmAdd(d.related[i].author, 12);
     }
     bitmapPrewarmCommit();
 }
@@ -184,6 +192,10 @@ VideoCard fromRecommend(const bilibili::RecommendVideoResult& item) {
     card.picture = normalizePicture(item.pic, true);
     card.duration = item.duration;
     card.views = static_cast<uint64_t>(item.stat.view);
+    card.danmaku = static_cast<uint64_t>(item.stat.danmaku);
+    card.pubdate = static_cast<int64_t>(item.pubdate);
+    if (!item.rcmd_reason.content.empty()) card.rcmdReason = cleanTitle(item.rcmd_reason.content);
+    else if (item.is_followed) card.rcmdReason = "已关注";
     return card;
 }
 
@@ -197,6 +209,9 @@ VideoCard fromHots(const bilibili::HotsAllVideoResult& item) {
     card.picture = normalizePicture(item.pic, true);
     card.duration = item.duration;
     card.views = static_cast<uint64_t>(item.stat.view);
+    card.danmaku = static_cast<uint64_t>(item.stat.danmaku);
+    card.pubdate = static_cast<int64_t>(item.pubdate);
+    if (!item.rcmd_reason.content.empty()) card.rcmdReason = cleanTitle(item.rcmd_reason.content);
     return card;
 }
 
@@ -459,7 +474,7 @@ void App::init() {
         logError("last-error.txt", authError_);
     }
     loadCachedCards();
-    prewarmCardGlyphs(recommend_, preferences_.bodySize);
+    prewarmCardGlyphs(recommend_, preferences_.bodySize, preferences_.shellLayout());
     status_ = recommend_.empty() ? "推荐 · 按 " BTN_SQUARE " 搜索，" BTN_TRIANGLE " 刷新" : "缓存首页 · 联网后自动刷新";
 #ifdef BILI_UI_FIXTURE
     loadUiFixture();
@@ -517,6 +532,7 @@ void App::refresh() {
         return;
     }
     if (root().tab == Tab::Recommend) {
+        if (!recommend_.empty()) ++recommendRefreshSeed_;
         recommendPage_ = 1;
         startRecommend();
     } else if (root().tab == Tab::Hots) {
@@ -738,14 +754,15 @@ void App::moveSelection(int dx, int dy) {
         // Tiles style: the Mine grid handles LEFT itself (right column to left column), so only
         // its left edge falls through here.
         const bool mineGrid = screen() == Screen::Mine && preferences_.homeStyle == HomeStyle::Tiles;
-        if (dx < 0 && !mineGrid && (screen() == Screen::Mine || root().tab == Tab::Search || root().selection % kGridColumns == 0)) {
+        const size_t gridCols = homeColumns();
+        if (dx < 0 && !mineGrid && (screen() == Screen::Mine || root().tab == Tab::Search || root().selection % gridCols == 0)) {
             if (preferences_.tileHome()) return;  // the tile theme has no sidebar; back returns to the tiles
             navigation_.current().focus = FocusArea::Navigation;
             root().navigationSelection = root().tab == Tab::Mine ? 2 : 0;
             return;
         }
         if (screen() == Screen::Home && root().tab != Tab::Search && dy < 0 &&
-            root().selection < (preferences_.metro() ? 1 : kGridColumns)) {
+            root().selection < gridCols) {
             if (loadPrevPage()) return;
             navigation_.current().focus = FocusArea::Categories;
             return;
@@ -775,11 +792,45 @@ void App::moveSelection(int dx, int dy) {
         return;
     }
     if (screen() == Screen::Detail) {
-        if (detailState().detail.pages.empty()) return;
-        int value = static_cast<int>(detailState().part) + dx + dy;
+        auto& state = detailState();
+        if (preferences_.shellLayout()) {
+            if (dx != 0) {
+                state.action = std::max(0, std::min(4, state.action + dx));
+                state.likeHolding = false;
+                state.likeHoldPct = 0;
+                return;
+            }
+            if (dy != 0 && !state.detail.pages.empty()) {
+                int value = static_cast<int>(state.part) + dy;
+                if (value < 0) value = 0;
+                if (value >= static_cast<int>(state.detail.pages.size())) value = static_cast<int>(state.detail.pages.size()) - 1;
+                state.part = static_cast<size_t>(value);
+            }
+            return;
+        }
+        const bool hasRelated = !state.detail.related.empty();
+        if (hasRelated && dx > 0) {
+            state.relatedFocus = true;
+            return;
+        }
+        if (hasRelated && dx < 0) {
+            state.relatedFocus = false;
+            return;
+        }
+        if (hasRelated && (state.relatedFocus || state.detail.pages.size() <= 1)) {
+            if (dy != 0) {
+                state.relatedFocus = true;
+                int value = static_cast<int>(state.relatedSelection) + dy;
+                value = std::max(0, std::min(value, static_cast<int>(state.detail.related.size()) - 1));
+                state.relatedSelection = static_cast<size_t>(value);
+            }
+            return;
+        }
+        if (state.detail.pages.empty()) return;
+        int value = static_cast<int>(state.part) + dx + dy;
         if (value < 0) value = 0;
-        if (value >= static_cast<int>(detailState().detail.pages.size())) value = static_cast<int>(detailState().detail.pages.size()) - 1;
-        detailState().part = static_cast<size_t>(value);
+        if (value >= static_cast<int>(state.detail.pages.size())) value = static_cast<int>(state.detail.pages.size()) - 1;
+        state.part = static_cast<size_t>(value);
         return;
     }
     if (screen() == Screen::Mine) {
@@ -805,8 +856,7 @@ void App::moveSelection(int dx, int dy) {
     }
     const auto& list = activeCards();
     if (list.empty()) return;
-    // The Metro style shows the home tabs as a single-column list.
-    const int columns = preferences_.metro() ? 1 : static_cast<int>(kGridColumns);
+    const int columns = static_cast<int>(homeColumns());
     int value = static_cast<int>(root().selection);
     if (dx < 0 && value % columns != 0) --value;
     if (dx > 0 && value % columns != columns - 1 && value + 1 < static_cast<int>(list.size())) ++value;
@@ -836,7 +886,26 @@ void App::activate() {
         return;
     }
     if (screen() == Screen::Detail) {
-        requestPlayback();
+        if (preferences_.shellLayout()) {
+            const int act = detailState().action;
+            if (act == 1) return; // Handled by short-press / long-press hold in updateDetailLikeHold().
+            if (act == 2 || act == 3) {
+                openVideoActions();
+                return;
+            }
+            if (act == 4) {
+                startMusic();
+                return;
+            }
+            requestPlayback(false, false);
+            return;
+        }
+        if (detailState().relatedFocus &&
+            detailState().relatedSelection < detailState().detail.related.size()) {
+            openRelatedVideo(detailState().relatedSelection);
+            return;
+        }
+        requestPlayback(false, false);
         return;
     }
     if (screen() == Screen::Mine) {
@@ -1002,6 +1071,10 @@ void App::back() {
     if (navigation_.pop()) {
         coverDirty_ = true;
         status_ = "已返回";
+        if (screen() == Screen::Detail && detailState().loaded &&
+            !detailState().detail.card.bvid.empty() && !navigation_.current().playbackFailed) {
+            requestPlayback(false, true);
+        }
     } else if (screen() == Screen::Mine) {
         setTab(Tab::Recommend);
         if (preferences_.tileHome()) openHub();
@@ -1334,12 +1407,30 @@ void App::musicKey(MusicKey key) {
     }
 }
 
-void App::requestPlayback(bool fromStart) {
+void App::requestPlayback(bool fromStart, bool inDetail) {
     if (busy() || !detailState().loaded || detailState().detail.card.bvid.empty()) return;
     playbackPaused_ = false;
+    playbackInDetail_ = inDetail;
+    playbackAllowMiniReturn_ = (screen() == Screen::Detail);
     VideoCard card = selectedDetailCard();
     if (fromStart || (card.duration > 0 && card.startMs >= card.duration * 1000LL)) card.startMs = 0;
     startPlay(card);
+}
+
+void App::openRelatedVideo(size_t index) {
+    if (busy() || playbackReady_ || screen() != Screen::Detail) return;
+    if (index >= detailState().detail.related.size()) return;
+    VideoCard card = detailState().detail.related[index];
+    if (card.bvid.empty()) return;
+    // Replace the top Detail route in-place so hopping across related videos
+    // never grows the navigation stack unboundedly.
+    auto& page = detailState();
+    page = DetailRoute{};
+    page.detail.card = card;
+    navigation_.current().playbackFailed = false;
+    navigation_.current().error = {};
+    jobCard_ = card;
+    startJob(Job::Detail);
 }
 
 void App::rememberHistory(const VideoCard& card) {
@@ -1380,8 +1471,8 @@ void App::startSearch() {
 
 bool App::startPrefetchIfWanted() {
     // Start loading the next page while the reader is still a few rows away from the end.
-    constexpr size_t kLookahead = 5;
-    if (busy_ || coverActive_ || queuedJob_ != Job::None || playbackReady_ || !network_ready() ||
+    constexpr size_t kLookahead = 6;
+    if (busy_ || queuedJob_ != Job::None || playbackReady_ || !network_ready() ||
         tileHubVisible() || tileLaunching() || navigation_.current().playbackFailed ||
         navigation_.current().error)
         return false;
@@ -1423,6 +1514,7 @@ bool App::startPrefetchIfWanted() {
     } else {
         return false;
     }
+    if (coverActive_) return false;
     prefetch_ = true;
     prefetchPromoted_ = false;
     startJob(job);
@@ -1540,10 +1632,13 @@ void App::updateCoverQueue() {
                          isPgcPosterPage(browseState().page.request.kind);
     const bool videoGrid = hasBrowse() && preferences_.homeStyle == HomeStyle::Tiles &&
                            isVideoListPage(browseState().page);
+    const size_t cols = (screen() == Screen::Home && root().tab != Tab::Search) ? homeColumns() : kGridColumns;
     const bool grid = (screen() == Screen::Home && root().tab != Tab::Search && !preferences_.metro()) || videoGrid;
     // Include the preceding row while the selected row scrolls into view.
-    const size_t first = posters ? selected / 4 * 4 : grid ? (selected >= 2 ? (selected / 2 - 1) * 2 : 0)
-                                                          : (selected > 2 ? selected - 2 : 0);
+    const size_t first = posters ? selected / 4 * 4
+                       : grid    ? (selected >= cols ? (selected / cols - 1) * cols : 0)
+                                 : (selected > 2 ? selected - 2 : 0);
+    const size_t coverLimit = (screen() == Screen::Home && cols >= 3) ? 9 : kPageSize;
     if (!coverDirty_ && coverScreen_ == screen() && coverTab_ == root().tab &&
         coverPage_ == first && coverDepth_ == navigation_.size() &&
         coverSearchView_ == root().searchView &&
@@ -1564,7 +1659,7 @@ void App::updateCoverQueue() {
     }
     if (!preferences_.showCovers || playbackReady_ || queuedJob_ != Job::None || pgcFilterOpen()) return;
     auto enqueue = [&](const std::string &key, std::string url) {
-        if (key.empty() || url.empty() || url.size() > 4096 || coverQueue_.size() >= kPageSize) return;
+        if (key.empty() || url.empty() || url.size() > 4096 || coverQueue_.size() >= coverLimit) return;
         if (std::any_of(coverQueue_.begin(), coverQueue_.end(), [&](const CoverRequest &c) {
                 return c.key == key;
             })) return;
@@ -1572,10 +1667,13 @@ void App::updateCoverQueue() {
     };
     if (screen() == Screen::Detail) {
         enqueue(detailState().detail.card.bvid, normalizePicture(detailState().detail.card.picture, true));
+        for (size_t i = 0; i < detailState().detail.related.size() && i < 5; ++i)
+            enqueue(detailState().detail.related[i].bvid,
+                    normalizePicture(detailState().detail.related[i].picture, true));
     } else if (screen() == Screen::Home && root().tab != Tab::Mine &&
                (root().tab != Tab::Search || root().searchView == SearchView::Results)) {
         const auto &list = cards();
-        for (size_t i = first; i < list.size() && i < first + kPageSize; ++i)
+        for (size_t i = first; i < list.size() && i < first + coverLimit; ++i)
             enqueue(list[i].bvid, normalizePicture(list[i].picture, true));
     } else if (screen() == Screen::Mine) {
         const size_t total = history_.size() + later_.size();
@@ -1831,9 +1929,11 @@ void App::joinJob() {
 }
 
 size_t App::homeColumns() const {
-    return root().tab == Tab::Search
-        ? (preferences_.homeStyle == HomeStyle::Tiles ? kGridColumns : 1)
-        : (preferences_.metro() ? 1 : kGridColumns);
+    if (root().tab == Tab::Search)
+        return preferences_.homeStyle == HomeStyle::Tiles ? kGridColumns : 1;
+    if (preferences_.metro()) return 1;
+    if (preferences_.shellLayout()) return 3;
+    return kGridColumns;
 }
 
 const WindowSync& App::windowSync() const {
@@ -2180,12 +2280,21 @@ void App::commitJob(bool isPrefetch, bool promoted) {
         detailState().detail = std::move(stagedDetail_);
         detailState().loaded = true;
         detailState().part = 0;
+        detailState().relatedSelection = 0;
+        detailState().relatedFocus = false;
         detailState().collectionCursor = -1;
         for (size_t i = 0; i < detailState().detail.pages.size(); ++i)
             if (detailState().detail.pages[i].cid == detailState().detail.card.cid) detailState().part = i;
         const bool hasCol = !detailState().detail.collection.episodes.empty();
         status_ = "视频详情 · " + std::string(preferences_.confirmButton()) + " 播放" +
                   (hasCol ? " · " BTN_L " 合集" : "") + " · " BTN_R " 评论 · " BTN_SQUARE " 稍后观看";
+        if (!detailState().autoPlayDone && !detailState().detail.card.bvid.empty() &&
+            !navigation_.current().playbackFailed) {
+            detailState().autoPlayDone = true;
+            job_ = Job::None;
+            requestPlayback(false, true);
+            return;
+        }
     } else if (job_ == Job::Comments) {
         auto& state = commentsState();
         if (dir == PageDirection::Replace || state.window.activePages() == 0) {
@@ -2240,6 +2349,8 @@ void App::commitJob(bool isPrefetch, bool promoted) {
             playbackCard_ = jobCard_;
             playbackEpisode_ = playbackSeason_ = 0;
         } else {
+            playbackInDetail_ = false;
+            playbackAllowMiniReturn_ = false;
             playbackCard_ = {};
             playbackCard_.bvid = jobMedia_.bvid;
             playbackCard_.aid = jobMedia_.aid;
@@ -2375,15 +2486,18 @@ void App::runJob() {
         jobResult_ = transfer_cancel ? -1 : 0;
     } else if (job_ == Job::Recommend) {
         const int page = prefetch_ ? pfPage_ : jobPage_;
+        const int freshIdx = (recommendRefreshSeed_ - 1) * 4 + page;
         bool responded = false;
         bilibili::BilibiliClient::get_recommend(
-            page, static_cast<int>(kPageSize), page == 1 ? 3 : 4, "V1", 3, 2,
+            freshIdx, static_cast<int>(kRecommendPageSize), freshIdx == 1 ? 3 : 4, "V1", 3, 4,
             [&](bilibili::RecommendVideoListResultWrapper result) {
                 for (const auto& item : result.item) {
                     VideoCard card = fromRecommend(item);
                     if (!card.bvid.empty()) stagedCards_.push_back(std::move(card));
                 }
-                stagedHasMore_ = stagedCards_.size() >= kPageSize;
+                // Non-video items (live/ad/bangumi) have empty bvid and are filtered out;
+                // never treat a filtered page shorter than ps as end-of-feed.
+                stagedHasMore_ = !result.item.empty();
                 responded = true;
             },
             [&](const std::string& message, int code) {
@@ -2404,7 +2518,7 @@ void App::runJob() {
                     card.views = static_cast<uint64_t>(fallback.videos[i].views);
                     stagedCards_.push_back(std::move(card));
                 }
-                stagedHasMore_ = fallback.count >= static_cast<int>(kPageSize);
+                stagedHasMore_ = fallback.count > 0;
                 responded = !stagedCards_.empty();
                 if (responded) jobError_.clear();
             }
@@ -2418,7 +2532,7 @@ void App::runJob() {
         const int page = prefetch_ ? pfPage_ : jobPage_;
         bool responded = false;
         bilibili::BilibiliClient::get_hots_all(
-            page, static_cast<int>(kPageSize),
+            page, static_cast<int>(kHotsPageSize),
             [&](bilibili::HotsAllVideoListResult result, bool noMore) {
                 for (const auto& item : result) {
                     VideoCard card = fromHots(item);
@@ -2483,10 +2597,17 @@ void App::runJob() {
             params.emplace_back("aid", std::to_string(jobCard_.aid));
         }
         AppError detailErr = BilibiliApi{}.getStream(
-            bilibili::Api::Detail, params, false, ErrorOperation::Request,
+            bilibili::Api::DetailAll, params, false, ErrorOperation::Request,
             [&](const HttpResponse &resp, StreamApiMeta &meta) {
                 parseVideoDetailStream(resp, stagedDetail_, meta);
             });
+        if (detailErr && !transfer_cancel) {
+            detailErr = BilibiliApi{}.getStream(
+                bilibili::Api::Detail, params, false, ErrorOperation::Request,
+                [&](const HttpResponse &resp, StreamApiMeta &meta) {
+                    parseVideoDetailStream(resp, stagedDetail_, meta);
+                });
+        }
         if (detailErr) {
             jobTypedError_ = detailErr;
             jobError_ = errorMessage(detailErr);
@@ -2496,6 +2617,7 @@ void App::runJob() {
         if (stagedDetail_.card.bvid.empty()) stagedDetail_.card.bvid = jobCard_.bvid;
         if (!stagedDetail_.card.aid) stagedDetail_.card.aid = jobCard_.aid;
         if (stagedDetail_.card.mid.empty()) stagedDetail_.card.mid = jobCard_.mid;
+        if (stagedDetail_.card.rcmdReason.empty()) stagedDetail_.card.rcmdReason = jobCard_.rcmdReason;
         stagedDetail_.card.cid = stagedDetail_.pages.empty() ? jobCard_.cid : stagedDetail_.pages[0].cid;
         stagedDetail_.card.title = cleanTitle(stagedDetail_.card.title.empty() ? jobCard_.title : stagedDetail_.card.title);
         if (stagedDetail_.card.author.empty()) stagedDetail_.card.author = jobCard_.author;
@@ -2503,6 +2625,11 @@ void App::runJob() {
             stagedDetail_.card.picture.empty() ? jobCard_.picture : stagedDetail_.card.picture, true);
         if (!stagedDetail_.card.duration) stagedDetail_.card.duration = jobCard_.duration;
         for (auto &ep : stagedDetail_.collection.episodes) ep.title = cleanTitle(ep.title);
+        for (auto &rel : stagedDetail_.related) {
+            rel.title = cleanTitle(rel.title);
+            rel.picture = normalizePicture(rel.picture, true);
+            if (!rel.rcmdReason.empty()) rel.rcmdReason = cleanTitle(rel.rcmdReason);
+        }
         if (stagedDetail_.pages.empty() && jobCard_.cid) {
             stagedDetail_.pages.push_back({jobCard_.cid, stagedDetail_.card.title, stagedDetail_.card.duration});
         }
@@ -2594,10 +2721,11 @@ void App::runJob() {
     }
     if (jobResult_ == 0 && !transfer_cancel) {
         const int bodySz = preferences_.bodySize;
+        const bool compact = preferences_.shellLayout();
         if (job_ == Job::Recommend || job_ == Job::Hots || job_ == Job::Search) {
-            prewarmCardGlyphs(stagedCards_, bodySz);
+            prewarmCardGlyphs(stagedCards_, bodySz, compact && job_ != Job::Search);
         } else if (job_ == Job::Detail) {
-            prewarmDetailGlyphs(stagedDetail_, bodySz);
+            prewarmDetailGlyphs(stagedDetail_, bodySz, compact);
         } else if (job_ == Job::Browse) {
             prewarmBrowseGlyphs(stagedBrowse_, bodySz);
         } else if (job_ == Job::Comments) {
@@ -2621,6 +2749,8 @@ void App::seekPlayback(int64_t positionMs, bool paused, int quality) {
     bili_finish_playback(&playback_);
     playback_ = BiliPlayback{};
     playbackReady_ = false;
+    playbackInDetail_ = false;
+    playbackAllowMiniReturn_ = (screen() == Screen::Detail);
     playbackPaused_ = paused;
     playbackCard_.startMs = std::max<int64_t>(0, positionMs);
     if (playbackEpisode_) {
@@ -2644,6 +2774,8 @@ void App::finishPlayback(int error, unsigned frames, int eof, int cancelled, Psp
     }
     urlRefreshed_ = false;
     playbackPaused_ = false;
+    playbackInDetail_ = false;
+    playbackAllowMiniReturn_ = false;
     playbackOverlayCid_ = 0;
     const int cacheResult = bili_finish_playback(&playback_);
     playbackReady_ = false;

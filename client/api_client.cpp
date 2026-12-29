@@ -334,9 +334,13 @@ void BilibiliClient::get_recommend(int index, int num, int freshType, std::strin
                                    const ErrorCallback& error) {
     Params params = {
         {"fresh_idx", std::to_string(index)},
+        {"fresh_idx_1h", std::to_string(index)},
+        {"brush", std::to_string(index)},
         {"ps", std::to_string(num)},
         {"feed_version", feedVersion},
         {"fresh_type", std::to_string(freshType)},
+        {"homepage_ver", "1"},
+        {"web_location", "1430650"},
         {"plat", "1"},
     };
     if (feedVersion == "V1") {

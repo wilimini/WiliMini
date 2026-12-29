@@ -204,7 +204,24 @@ public:
     void scrollComments(int amount);
     void setCommentScrollLimit(int limit) { commentsState().scrollLimit = limit; }
     void toggleLater();
-    void requestPlayback(bool fromStart = false);
+    void requestPlayback(bool fromStart = false, bool inDetail = false);
+    void openRelatedVideo(size_t index);
+    bool playbackInDetail() const { return playbackInDetail_; }
+    bool playbackAllowMiniReturn() const { return playbackAllowMiniReturn_; }
+    bool detailRelatedFocus() const { return detailState().relatedFocus; }
+    size_t detailRelatedSelection() const { return detailState().relatedSelection; }
+    int detailAction() const { return screen() == Screen::Detail ? detailState().action : 0; }
+    bool detailLiked() const { return screen() == Screen::Detail && detailState().liked; }
+    int detailCoins() const { return screen() == Screen::Detail ? detailState().coins : 0; }
+    bool detailFav() const { return screen() == Screen::Detail && detailState().fav; }
+    int detailLikeHoldPct() const { return screen() == Screen::Detail ? detailState().likeHoldPct : 0; }
+    int detailLikePulsePct() const { return screen() == Screen::Detail ? detailState().likePulsePct : 0; }
+    int detailLikePulseKind() const { return screen() == Screen::Detail ? detailState().likePulseKind : 0; }
+    void updateDetailLikeHold(bool confirmHeld, uint64_t nowUs);
+    void toggleDetailLike(uint64_t nowUs);
+    void triggerDetailTriple(uint64_t nowUs);
+    std::string authCsrf() const;
+    size_t homeGridColumns() const { return homeColumns(); }
     // Music mode: audio only, the parts of the open video as a queue. Starts from the detail page.
     enum class MusicKey { Confirm, Previous, Next, SeekBack, SeekForward, Up, Down, Repeat, Queue, Lyrics };
     void startMusic();
@@ -414,6 +431,7 @@ private:
     uint64_t searchGeneration_ = 0, jobSearchGeneration_ = 0, stagedSearchGeneration_ = 0;
 
     int recommendPage_ = 1;
+    int recommendRefreshSeed_ = 1;
     int hotsPage_ = 1;
     int searchPage_ = 1;
     SlidingWindow recommendWindow_;
@@ -435,6 +453,8 @@ private:
     std::vector<CommentItem> stagedComments_;
     BiliPlayback playback_{};
     bool playbackReady_ = false;
+    bool playbackInDetail_ = false;
+    bool playbackAllowMiniReturn_ = false;
     bool playbackPaused_ = false;
     bool urlRefreshed_ = false;
     int playbackQuality_ = 16;

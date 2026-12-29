@@ -6,8 +6,8 @@
 #include <string.h>
 
 /* Platform-independent input and virtual clock. Caller serializes access. */
-enum { PC_CONFIRM=1, PC_BACK=2, PC_PAUSE=4, PC_PANEL=8, PC_LEFT=16, PC_RIGHT=32, PC_REWIND=64, PC_FORWARD=128, PC_UP=256, PC_DOWN=512, PC_DANMAKU=1024 };
-enum { PC_NONE, PC_EXIT, PC_SEEK, PC_QUALITY };
+enum { PC_CONFIRM=1, PC_BACK=2, PC_PAUSE=4, PC_PANEL=8, PC_LEFT=16, PC_RIGHT=32, PC_REWIND=64, PC_FORWARD=128, PC_UP=256, PC_DOWN=512, PC_DANMAKU=1024, PC_SELECT=2048 };
+enum { PC_NONE, PC_EXIT, PC_SEEK, PC_QUALITY, PC_ACTION };
 enum { PC_PLAYING, PC_FOOTER, PC_MENU, PC_VALUES };
 #define PC_SPEED_COUNT 6
 static const int pc_speed_values[PC_SPEED_COUNT] = {50, 75, 100, 125, 150, 200};
@@ -31,6 +31,16 @@ typedef struct {
     int jog_engaged, jog_active;
     float jog_angle, jog_accum, jog_speed;
     int64_t jog_last_us;
+    int mini_mode, started_mini, mini_focus, mini_selected, related_count, exit_action;
+    int mini_tab, mini_desc_scroll, mini_comment_selected, comment_count;
+    int mini_comment_expanded, mini_comment_detail_scroll;
+    int mini_action, has_collection;
+    int mini_like_holding, mini_like_hold_consumed;
+    int mini_like_hold_pct, mini_like_pulse_pct, mini_like_pulse_kind;
+    int mini_like_seq, mini_like_cmd;
+    int64_t mini_like_hold_start, mini_like_pulse_until;
+    unsigned mini_vdir;
+    int64_t mini_vrepeat_at;
 } PlaybackControls;
 static inline int64_t pc_clock(const PlaybackControls *s, int64_t now) {
     return (s->paused ? s->paused_at : now) - s->paused_total;
@@ -61,10 +71,227 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
     }
     unsigned pressed = buttons & ~s->previous;
     s->previous = buttons;
+    if (s->mini_mode) {
+        if (s->mini_like_pulse_until > now) {
+            const int64_t total = s->mini_like_pulse_kind == 2 ? 700000 : 350000;
+            const int64_t rem = s->mini_like_pulse_until - now;
+            int pct = (int)((rem * 100) / total);
+            if (pct > 100) pct = 100;
+            if (pct < 0) pct = 0;
+            s->mini_like_pulse_pct = pct;
+        } else {
+            s->mini_like_pulse_pct = 0;
+            s->mini_like_pulse_kind = 0;
+            s->mini_like_pulse_until = 0;
+        }
+        if (pressed & PC_BACK) {
+            if (s->mini_comment_expanded) {
+                s->mini_comment_expanded = 0;
+                s->mini_comment_detail_scroll = 0;
+                return PC_NONE;
+            }
+            s->exit_action = PSP_VIDEO_EXIT_NONE;
+            return PC_EXIT;
+        }
+        if (pressed & PC_PAUSE) {
+            pc_pause(s, now);
+            return PC_NONE;
+        }
+        /* Landscape-native continuous vertical flow:
+         * - L / R purely switch bottom tabs: [合集(-1)] <-> 简介(0) <-> 评论(1) <-> 推荐(2)
+         * - LEFT / RIGHT at top (mini_focus == 0) move focus across [全屏 | 赞 | 币 | 收藏 | 音乐];
+         *   while scrolled down (mini_focus == 1), LEFT / RIGHT also switch tabs cleanly
+         * - SELECT starts audio-only Music Player; DOWN/UP collapse & expand header */
+        const int min_tab = s->has_collection ? -1 : 0;
+        if (pressed & PC_FORWARD) {
+            if (s->mini_tab < 2) {
+                ++s->mini_tab;
+                s->mini_comment_expanded = 0;
+                s->mini_comment_detail_scroll = 0;
+            }
+            return PC_NONE;
+        }
+        if (pressed & PC_REWIND) {
+            if (s->mini_tab > min_tab) {
+                --s->mini_tab;
+                s->mini_comment_expanded = 0;
+                s->mini_comment_detail_scroll = 0;
+            }
+            return PC_NONE;
+        }
+        if (pressed & PC_RIGHT) {
+            if (!s->mini_focus) {
+                if (s->mini_action < 4) ++s->mini_action;
+            } else if (s->mini_tab < 2) {
+                ++s->mini_tab;
+                s->mini_comment_expanded = 0;
+                s->mini_comment_detail_scroll = 0;
+            }
+            return PC_NONE;
+        }
+        if (pressed & PC_LEFT) {
+            if (!s->mini_focus) {
+                if (s->mini_action > 0) --s->mini_action;
+            } else if (s->mini_tab > min_tab) {
+                --s->mini_tab;
+                s->mini_comment_expanded = 0;
+                s->mini_comment_detail_scroll = 0;
+            }
+            return PC_NONE;
+        }
+        if (pressed & PC_SELECT) {
+            s->exit_action = PSP_VIDEO_EXIT_MUSIC;
+            return PC_ACTION;
+        }
+        if (pressed & PC_DANMAKU) {
+            s->exit_action = PSP_VIDEO_EXIT_LATER;
+            return PC_ACTION;
+        }
+        if (pressed & PC_PANEL) {
+            s->exit_action = PSP_VIDEO_EXIT_SPACE;
+            return PC_ACTION;
+        }
+        unsigned vdir = buttons & (PC_UP | PC_DOWN);
+        if (vdir) {
+            if (vdir != s->mini_vdir || now >= s->mini_vrepeat_at) {
+                if (vdir == PC_DOWN) {
+                    if (!s->mini_focus) {
+                        s->mini_focus = 1;
+                    } else if (s->mini_tab == 0) {
+                        if (s->mini_desc_scroll < 40) ++s->mini_desc_scroll;
+                    } else if (s->mini_tab == 1) {
+                        if (s->mini_comment_expanded) {
+                            if (s->mini_comment_detail_scroll < 32) ++s->mini_comment_detail_scroll;
+                        } else if (s->mini_comment_selected + 1 < s->comment_count) {
+                            ++s->mini_comment_selected;
+                        }
+                    } else if (s->mini_tab == 2) {
+                        if (s->mini_selected + 1 < s->related_count) ++s->mini_selected;
+                    }
+                } else { /* PC_UP */
+                    if (s->mini_focus) {
+                        if (s->mini_tab == 0) {
+                            if (s->mini_desc_scroll > 0) --s->mini_desc_scroll;
+                            else s->mini_focus = 0;
+                        } else if (s->mini_tab == 1) {
+                            if (s->mini_comment_expanded) {
+                                if (s->mini_comment_detail_scroll > 0) --s->mini_comment_detail_scroll;
+                                else s->mini_comment_expanded = 0;
+                            } else if (s->mini_comment_selected > 0) {
+                                --s->mini_comment_selected;
+                            } else {
+                                s->mini_focus = 0;
+                            }
+                        } else if (s->mini_tab == 2) {
+                            if (s->mini_selected > 0) --s->mini_selected;
+                            else s->mini_focus = 0;
+                        }
+                    }
+                }
+                s->mini_vrepeat_at = now + (vdir != s->mini_vdir ? 300000 : 130000);
+            }
+        }
+        s->mini_vdir = vdir;
+        if (!s->mini_focus && s->mini_action == 1) {
+            if (buttons & PC_CONFIRM) {
+                if (!s->mini_like_holding && !s->mini_like_hold_consumed) {
+                    s->mini_like_holding = 1;
+                    s->mini_like_hold_start = now;
+                    s->mini_like_hold_pct = 0;
+                } else if (s->mini_like_holding) {
+                    const int64_t elapsed = now >= s->mini_like_hold_start ? (now - s->mini_like_hold_start) : 0;
+                    if (elapsed >= 1200000) {
+                        s->mini_like_holding = 0;
+                        s->mini_like_hold_consumed = 1;
+                        s->mini_like_hold_pct = 0;
+                        s->mini_like_cmd = 2;
+                        ++s->mini_like_seq;
+                        s->mini_like_pulse_kind = 2;
+                        s->mini_like_pulse_until = now + 700000;
+                        s->mini_like_pulse_pct = 100;
+                    } else if (elapsed >= 220000) {
+                        int pct = (int)(((elapsed - 220000) * 100) / 980000);
+                        if (pct < 1) pct = 1;
+                        if (pct > 100) pct = 100;
+                        s->mini_like_hold_pct = pct;
+                    }
+                }
+            } else {
+                if (s->mini_like_holding) {
+                    const int64_t elapsed = now >= s->mini_like_hold_start ? (now - s->mini_like_hold_start) : 0;
+                    s->mini_like_holding = 0;
+                    s->mini_like_hold_pct = 0;
+                    if (elapsed < 300000) {
+                        s->mini_like_cmd = 1;
+                        ++s->mini_like_seq;
+                        s->mini_like_pulse_kind = 1;
+                        s->mini_like_pulse_until = now + 350000;
+                        s->mini_like_pulse_pct = 100;
+                    }
+                }
+                s->mini_like_hold_consumed = 0;
+            }
+        } else {
+            s->mini_like_holding = 0;
+            s->mini_like_hold_pct = 0;
+            if (!(buttons & PC_CONFIRM)) s->mini_like_hold_consumed = 0;
+        }
+        if (pressed & PC_CONFIRM) {
+            if (s->mini_tab == -1 && s->has_collection) {
+                s->exit_action = PSP_VIDEO_EXIT_ACTIONS;
+                return PC_ACTION;
+            }
+            if (!s->mini_focus) {
+                if (s->mini_action == 1) {
+                    return PC_NONE; /* Short-press like / long-press triple handled above. */
+                }
+                if (s->mini_action == 2 || s->mini_action == 3) {
+                    s->exit_action = PSP_VIDEO_EXIT_ACTIONS;
+                    return PC_ACTION;
+                }
+                if (s->mini_action == 4) {
+                    s->exit_action = PSP_VIDEO_EXIT_MUSIC;
+                    return PC_ACTION;
+                }
+                /* Expand smoothly into fullscreen without restarting the decoder. */
+                s->mini_mode = 0;
+                s->visible = 1;
+                s->hide_at = now + 3000000;
+                return PC_NONE;
+            }
+            if (s->mini_tab == 2 && s->related_count > 0) {
+                s->exit_action = PSP_VIDEO_EXIT_RELATED;
+                return PC_ACTION;
+            }
+            if (s->mini_tab == 1 && s->comment_count > 0) {
+                /* Expand/collapse full comment & sub-replies inline without stopping playback! */
+                s->mini_comment_expanded = !s->mini_comment_expanded;
+                s->mini_comment_detail_scroll = 0;
+                return PC_NONE;
+            }
+            /* Expand smoothly into fullscreen without restarting the decoder. */
+            s->mini_mode = 0;
+            s->visible = 1;
+            s->hide_at = now + 3000000;
+            return PC_NONE;
+        }
+        s->direction = 0;
+        return PC_NONE;
+    }
     unsigned direction = buttons & (PC_LEFT | PC_RIGHT);
     if (pressed & PC_BACK) {
         if (s->menu_open) { s->menu_open--; s->visible = s->menu_open != PC_PLAYING; s->hide_at = now + 3000000; return PC_NONE; }
-        if (!s->seeking) return PC_EXIT;
+        if (!s->seeking) {
+            if (s->started_mini) {
+                /* Shrink smoothly back to Plan C Detail mini-player. */
+                s->mini_mode = 1;
+                s->mini_focus = 0;
+                s->visible = 0;
+                s->direction = 0;
+                return PC_NONE;
+            }
+            return PC_EXIT;
+        }
         s->seeking = 0; s->commit_at = 0; s->direction = direction;
         s->jog_active = 0; s->jog_accum = 0.0f;
         s->hide_at = now + 3000000;
@@ -188,7 +415,7 @@ static inline int pc_input(PlaybackControls *s, unsigned buttons, int64_t now) {
 /* Analog stick jog-wheel scrubbing: push to the rim and rotate clockwise to
  * seek forward, counter-clockwise to seek backward; release to commit. */
 static inline void pc_analog(PlaybackControls *s, int lx, int ly, int64_t now) {
-    if (!s->armed || !s->seekable || s->menu_open) {
+    if (!s->armed || !s->seekable || s->menu_open || s->mini_mode) {
         s->jog_engaged = 0;
         s->jog_active = 0;
         s->jog_accum = 0.0f;

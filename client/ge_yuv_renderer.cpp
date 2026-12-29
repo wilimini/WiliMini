@@ -70,7 +70,33 @@ void GeYuvRenderer::draw(const PspVideoYuvFrame& frame,
     if (dstX0 + dstW < viewW) {
         fill(dstX0 + dstW, dstY0, viewW - (dstX0 + dstW), dstH, 0xff000000u);
     }
+    drawPlanes(frame, dstX0, dstY0, dstW, dstH);
+}
 
+void GeYuvRenderer::drawInBox(const PspVideoYuvFrame& frame,
+                              int boxX, int boxY, int boxW, int boxH) const {
+    if (!frame.planes[0] || !frame.planes[1] || !frame.planes[2] ||
+        frame.width <= 1 || frame.height <= 1 || boxW <= 1 || boxH <= 1) return;
+
+    const auto rect = computeYuvBoxRect(frame.width, frame.height, boxX, boxY, boxW, boxH);
+    const int dstX0 = rect.x;
+    const int dstY0 = rect.y;
+    const int dstW = rect.w;
+    const int dstH = rect.h;
+
+    sceGuDisable(GU_BLEND);
+    if (dstY0 > boxY) fill(boxX, boxY, boxW, dstY0 - boxY, 0xff000000u);
+    if (dstY0 + dstH < boxY + boxH)
+        fill(boxX, dstY0 + dstH, boxW, (boxY + boxH) - (dstY0 + dstH), 0xff000000u);
+    if (dstX0 > boxX) fill(boxX, dstY0, dstX0 - boxX, dstH, 0xff000000u);
+    if (dstX0 + dstW < boxX + boxW)
+        fill(dstX0 + dstW, dstY0, (boxX + boxW) - (dstX0 + dstW), dstH, 0xff000000u);
+
+    drawPlanes(frame, dstX0, dstY0, dstW, dstH);
+}
+
+void GeYuvRenderer::drawPlanes(const PspVideoYuvFrame& frame,
+                               int dstX0, int dstY0, int dstW, int dstH) const {
     auto nextPow2 = [](int v) {
         int p = 16;
         while (p < v && p < 512) p <<= 1;

@@ -50,7 +50,24 @@ int main() {
         assert(r169.x == 0 && r169.y == 60 && r169.w == 720 && r169.h == 360);
     }
 
-    // 4. Host fallback behavior of wili_sys TV helpers
+    // 4. Borderless NewPipe/Bilibili-HD Detail mini-player (8, 8, 296, 166 = 16:9) on LCD
+    {
+        using pspapp::computeYuvBoxRect;
+        // 16:9 video fills 296x166 with <=1px rounding
+        auto b169 = computeYuvBoxRect(640, 360, 8, 8, 296, 166);
+        assert(b169.x >= 8 && b169.y >= 8 && b169.x + b169.w <= 8 + 296 && b169.y + b169.h <= 8 + 166);
+        assert(b169.h == 166 && b169.w >= 295 && b169.w <= 296);
+
+        // 4:3 video pillarboxes inside 296x166
+        auto b43 = computeYuvBoxRect(640, 480, 8, 8, 296, 166);
+        assert(b43.h == 166 && b43.w >= 220 && b43.w <= 222 && b43.x > 8);
+
+        // 21:9 cinema letterboxes inside 296x166
+        auto bWide = computeYuvBoxRect(640, 270, 8, 8, 296, 166);
+        assert(bWide.w == 296 && bWide.h < 166 && bWide.y > 8);
+    }
+
+    // 5. Host fallback behavior of wili_sys TV helpers
     int muted = 1;
     assert(wiliSysGetVolume(&muted) == -1 && muted == 0);
     assert(wiliSysCheckTvCable() == WILI_TV_CABLE_NONE);

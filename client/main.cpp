@@ -302,13 +302,70 @@ int main(int argc, char** argv) {
             } else {
                 ui_restore_lcd();
             }
+            pspapp::DetailMiniInfo miniInfo;
+            const bool allowMini = (app.playbackInDetail() || app.playbackAllowMiniReturn()) &&
+                                   tvOutMode == WILI_TV_OUT_OFF &&
+                                   app.screen() == pspapp::Screen::Detail && app.detailReady();
+            const bool startMini = app.playbackInDetail() && allowMini;
+            if (allowMini) {
+                const auto& d = app.detail();
+                miniInfo.enabled = true;
+                miniInfo.hasCollection = !d.collection.episodes.empty();
+                miniInfo.isLater = app.currentIsLater();
+                miniInfo.author = d.card.author;
+                miniInfo.description = d.description;
+                miniInfo.rcmdReason = d.card.rcmdReason;
+                auto fmtCount = [](uint64_t v) -> std::string {
+                    char buf[32]{};
+                    if (v >= 100000000ULL) std::snprintf(buf, sizeof(buf), "%.1f亿", static_cast<double>(v) / 1e8);
+                    else if (v >= 10000ULL) std::snprintf(buf, sizeof(buf), "%.1f万", static_cast<double>(v) / 1e4);
+                    else std::snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(v));
+                    return buf;
+                };
+                auto fmtDur = [](int sec) -> std::string {
+                    if (sec <= 0) return {};
+                    char buf[24]{};
+                    if (sec >= 3600) std::snprintf(buf, sizeof(buf), "%d:%02d:%02d", sec / 3600, (sec / 60) % 60, sec % 60);
+                    else std::snprintf(buf, sizeof(buf), "%d:%02d", sec / 60, sec % 60);
+                    return buf;
+                };
+                if (d.card.views > 0) miniInfo.stats = fmtCount(d.card.views) + "播放";
+                if (d.danmaku > 0) {
+                    if (!miniInfo.stats.empty()) miniInfo.stats += "  ";
+                    miniInfo.stats += fmtCount(d.danmaku) + "弹幕";
+                }
+                miniInfo.likeCount = d.like;
+                miniInfo.coinCount = d.coin;
+                miniInfo.favCount = d.favorite;
+                miniInfo.csrf = app.authCsrf();
+                miniInfo.likeText = fmtCount(d.like);
+                miniInfo.coinText = fmtCount(d.coin);
+                miniInfo.favText = fmtCount(d.favorite);
+                miniInfo.detailStats = miniInfo.likeText + "赞  " + miniInfo.coinText + "币  " + miniInfo.favText + "收藏";
+                for (const auto& rel : d.related) {
+                    pspapp::MiniRelatedEntry entry;
+                    entry.bvid = rel.bvid;
+                    entry.picture = rel.picture;
+                    entry.title = rel.title;
+                    entry.author = rel.author;
+                    entry.duration = fmtDur(rel.duration);
+                    if (rel.views > 0) entry.views = fmtCount(rel.views);
+                    entry.rcmdReason = rel.rcmdReason;
+                    miniInfo.related.push_back(std::move(entry));
+                    if (miniInfo.related.size() >= 8) break;
+                }
+            }
             auto osd = std::make_unique<pspapp::PlaybackOsd>(
                 app.playbackTitle(), app.preferences(),
                 std::vector<pspapp::DanmakuComment>{}, std::vector<pspapp::SubtitleTrack>{},
-                true, tvOutMode, tvAspect43);
+                true, tvOutMode, tvAspect43, miniInfo);
             osd->enableNetwork(app.playbackCard().bvid, app.playbackCard().cid, app.playbackCard().aid);
             options.presenter = osd->presenter();
             options.start_paused = app.playbackPaused();
+            options.start_mini = startMini ? 1 : 0;
+            options.allow_mini_return = allowMini ? 1 : 0;
+            options.related_count = static_cast<int>(miniInfo.related.size());
+            options.has_collection = miniInfo.hasCollection ? 1 : 0;
             auto settings = app.playerSettings();
             settings.quality = app.playback().quality;
             settings.quality_count = app.playback().quality_count;
@@ -331,7 +388,28 @@ int main(int argc, char** argv) {
                 app.seekPlayback(result.position_ms, result.seek_paused != 0, result.quality_requested);
             else if (result.seek_requested && !exiting && !sleepPending() && error >= 0)
                 app.seekPlayback(result.seek_ms, result.seek_paused != 0);
-            else app.finishPlayback(error, result.frames, result.eof, result.cancelled, result.error_stage, result.position_ms, !exiting && !sleepPending());
+            else {
+                app.finishPlayback(error, result.frames, result.eof, result.cancelled, result.error_stage, result.position_ms, !exiting && !sleepPending());
+                if (!exiting && !sleepPending() && app.screen() == pspapp::Screen::Detail) {
+                    if (result.exit_action == PSP_VIDEO_EXIT_RELATED && result.related_index >= 0) {
+                        app.openRelatedVideo(static_cast<size_t>(result.related_index));
+                    } else if (result.exit_action == PSP_VIDEO_EXIT_COMMENTS) {
+                        app.requestComments();
+                    } else if (result.exit_action == PSP_VIDEO_EXIT_ACTIONS) {
+                        app.shoulder(-1);
+                    } else if (result.exit_action == PSP_VIDEO_EXIT_LATER) {
+                        app.toggleLater();
+                        app.requestPlayback(false, true);
+                    } else if (result.exit_action == PSP_VIDEO_EXIT_SPACE) {
+                        if (app.detailReady() && !app.detail().card.mid.empty())
+                            app.openBrowse({pspapp::BrowseKind::Space, app.detail().card.mid});
+                    } else if (result.exit_action == PSP_VIDEO_EXIT_MUSIC) {
+                        app.startMusic();
+                    } else if (result.exited_from_mini && result.cancelled && !app.playbackFailed()) {
+                        app.back();
+                    }
+                }
+            }
             if (sleepPending()) {
                 network_poll_power();
                 ui_render(app);
@@ -435,12 +513,18 @@ int main(int argc, char** argv) {
             else if (pressed & PSP_CTRL_DOWN) app.musicKey(Key::Down);
         } else if (app.busy()) {
             if (pressed & backButton) app.back();
-            else if (pressed & PSP_CTRL_RTRIGGER) {
+            else if ((pressed & PSP_CTRL_RTRIGGER) && app.screen() != pspapp::Screen::Detail) {
                 app.shoulder(1);
             }
         } else {
+            if (app.screen() == pspapp::Screen::Detail) {
+                app.updateDetailLikeHold((pad.Buttons & confirmButton) != 0, sceKernelGetSystemTimeWide());
+            }
             if (pressed & PSP_CTRL_START) app.openCloudContent();
-            else if (app.playbackFailed() && (pressed & (confirmButton | PSP_CTRL_TRIANGLE))) app.retry();
+            else if (app.playbackFailed() &&
+                     ((pressed & PSP_CTRL_TRIANGLE) ||
+                      ((pressed & confirmButton) &&
+                       (!app.preferences().shellLayout() || app.screen() != pspapp::Screen::Detail || app.detailAction() == 0)))) app.retry();
             else if (pressed & PSP_CTRL_LTRIGGER) app.shoulder(-1);
             else if (pressed & PSP_CTRL_RTRIGGER) app.shoulder(1);
             else if (app.commentPage()) {
@@ -471,7 +555,7 @@ int main(int argc, char** argv) {
                 else if (pressed & PSP_CTRL_DOWN) ui_scroll_browse(app, 1);
             } else if (app.screen() == pspapp::Screen::Detail) {
                 if (pressed & backButton) app.back();
-                else if (pressed & confirmButton) app.requestPlayback();
+                else if (pressed & confirmButton) app.activate();
                 else if (pressed & PSP_CTRL_SQUARE) app.toggleLater();
                 else if (pressed & PSP_CTRL_SELECT) app.startMusic();
                 else if (pressed & PSP_CTRL_TRIANGLE) {

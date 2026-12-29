@@ -128,12 +128,38 @@ void testNoCollectionAndErrorCode() {
     assert(meta.parseOk && meta.hasCode && meta.code == -404 && !meta.hasData);
 }
 
+void testDetailAllWithRelatedCap() {
+    HttpResponse resp;
+    std::string relJson;
+    for (size_t i = 0; i < kMaxRelatedVideos + 6; ++i) {
+        if (i) relJson += ',';
+        relJson += "{\"bvid\":\"BV1rel" + std::to_string(i) + "\",\"aid\":" + std::to_string(5000 + i) +
+                   ",\"cid\":" + std::to_string(6000 + i) + ",\"title\":\"Related " + std::to_string(i) +
+                   "\",\"pic\":\"http://i0.hdslb.com/r.jpg\",\"duration\":" + std::to_string(90 + i) +
+                   ",\"pubdate\":1700000000,\"owner\":{\"mid\":12,\"name\":\"RelUP\"},\"stat\":{\"view\":42000,\"danmaku\":88}" +
+                   (i % 2 == 0 ? ",\"rcmd_reason\":\"10万点赞\"}" : ",\"rcmd_reason\":{\"content\":\"很多人看\"}}");
+    }
+    resp.body = R"({"code":0,"data":{"View":{"bvid":"BV1main","aid":999,"title":"Main Video","desc":"Desc","duration":240,"pubdate":1710000000,"owner":{"mid":88,"name":"MainUP"},"stat":{"view":88888,"danmaku":123,"like":456,"coin":78,"favorite":90},"pages":[{"cid":9991,"part":"P1","duration":240}]},"Card":{"card":{"name":"Ignored"}},"Related":[)" +
+                relJson + R"(]}})";
+    VideoDetailView out;
+    StreamApiMeta meta;
+    parseVideoDetailStream(resp, out, meta);
+    assert(meta.parseOk && meta.hasCode && meta.code == 0 && meta.hasData);
+    assert(out.card.bvid == "BV1main" && out.card.aid == 999 && out.card.pubdate == 1710000000);
+    assert(out.card.author == "MainUP" && out.card.views == 88888 && out.danmaku == 123);
+    assert(out.pages.size() == 1 && out.pages[0].cid == 9991);
+    assert(out.related.size() == kMaxRelatedVideos);
+    assert(out.related[0].bvid == "BV1rel0" && out.related[0].views == 42000 && out.related[0].rcmdReason == "10万点赞");
+    assert(out.related[1].bvid == "BV1rel1" && out.related[1].rcmdReason == "很多人看");
+}
+
 } // namespace
 
 int main() {
     testSingleSectionAndArcSkip();
     testMultiSectionAndLargeWindowSpill();
     testNoCollectionAndErrorCode();
+    testDetailAllWithRelatedCap();
     std::cout << "video_detail_stream_test ok\n";
     return 0;
 }

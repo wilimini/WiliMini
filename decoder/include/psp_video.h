@@ -46,6 +46,15 @@ typedef struct {
     int subtitle_track, subtitle_count; /* 0 is off; tracks are 1-based. */
     int speed_pct; /* Playback speed percent (50, 75, 100, 125, 150, 200; 0 -> 100). */
 } PspVideoSettings;
+typedef enum {
+    PSP_VIDEO_EXIT_NONE = 0,
+    PSP_VIDEO_EXIT_RELATED = 1,
+    PSP_VIDEO_EXIT_COMMENTS = 2,
+    PSP_VIDEO_EXIT_ACTIONS = 3,
+    PSP_VIDEO_EXIT_SPACE = 4,
+    PSP_VIDEO_EXIT_LATER = 5,
+    PSP_VIDEO_EXIT_MUSIC = 6
+} PspVideoExitAction;
 typedef struct {
     int64_t position_ms, duration_ms, preview_ms;
     int paused, controls_visible, seeking, seekable, buffering;
@@ -53,6 +62,20 @@ typedef struct {
     PspVideoSettings settings;
     int startup_stage;
     int menu_value; /* Preview only; settings retain applied values until confirmation. */
+    int mini_mode;        /* 1 = embedded vertical NewPipe-style Detail page, 0 = fullscreen */
+    int mini_focus;       /* 0 = expanded header at top, 1 = scrolled down into content sheet */
+    int mini_selected;    /* 0-based selected index in [推荐] related list */
+    int mini_tab;         /* -1 = 合集 (if has_collection), 0 = 简介, 1 = 评论, 2 = 推荐 */
+    int mini_desc_scroll; /* scroll line offset inside [简介] tab */
+    int mini_comment_selected; /* 0-based selected index in [评论] live comment list */
+    int mini_comment_expanded; /* 1 = inline expanded comment + sub-replies right under video */
+    int mini_comment_detail_scroll; /* scroll offset inside expanded comment + replies */
+    int mini_action;      /* 0=全屏, 1=赞, 2=币, 3=收藏, 4=音乐 (when mini_focus == 0) */
+    int mini_like_hold_pct;  /* 0..100 long-press triple-like charge progress */
+    int mini_like_pulse_pct; /* 100..0 completion burst animation progress */
+    int mini_like_pulse_kind;/* 1=single like, 2=triple like */
+    int mini_like_seq;       /* monotonic counter incremented on inline like/triple trigger */
+    int mini_like_cmd;       /* 1=toggle like, 2=triple like */
 } PspVideoStatus;
 typedef struct {
     void *opaque;
@@ -65,6 +88,7 @@ typedef struct {
     int (*present)(void *opaque, const void *pixels, PspVideoPixelFormat format,
                    const PspVideoStatus *status);
     void (*update_settings)(void *opaque, PspVideoSettings *settings);
+    int (*mini_comment_count)(void *opaque);
 } PspVideoPresenter;
 typedef struct {
     const char *path;     /* seekable local MP4, unused when source is set */
@@ -88,6 +112,10 @@ typedef struct {
     int diagnostic_profile; /* Nonzero enables sampled H.264 timings; adds overhead. */
     const PspVideoPresenter *presenter; /* required by the native backend */
     int start_paused;
+    int start_mini;        /* 1 = start in Plan C Detail mini-player mode (LCD only) */
+    int allow_mini_return; /* 1 = Back from fullscreen shrinks back to Detail mini-player */
+    int related_count;     /* number of related videos selectable in mini-player */
+    int has_collection;    /* 1 = show [合集] tab to the left of [简介] */
     const PspVideoSettings *settings;
     /* Optional host cancellation flag; remains valid until play returns.
      * Publish with an atomic store. Controller thread owns source cancellation. */
@@ -110,6 +138,9 @@ typedef struct {
     int64_t seek_ms;
     int seek_paused;
     int quality_requested;
+    int exit_action;      /* PspVideoExitAction requested from mini-player */
+    int related_index;    /* selected related item when exit_action == PSP_VIDEO_EXIT_RELATED */
+    int exited_from_mini; /* 1 when user pressed Back directly from Detail mini-player */
     /* Negative when ME teardown could not establish safe firmware restoration.
      * This error survives cancellation; the host must not permit suspend. */
     int cleanup_error;

@@ -300,6 +300,13 @@ void App::browseActivate() {
       communityWrite(w);
       return;
     }
+    if (item.next.id == "video-triple") {
+      CommunityWrite w;
+      w.action = CommunityAction::TripleVideo;
+      w.id = frame.page.request.id;
+      communityWrite(w);
+      return;
+    }
     if (item.next.id == "video-coin-1" || item.next.id == "video-coin-2") {
       CommunityWrite w;
       w.action = CommunityAction::CoinVideo;
@@ -760,24 +767,37 @@ void App::commitCommunityWrite() {
     items[3].title = activeComment_.comment.action == 2 ? "取消点踩" : "点踩";
   }
   if (jobWrite_.action == CommunityAction::LikeVideo ||
-      jobWrite_.action == CommunityAction::CoinVideo) {
+      jobWrite_.action == CommunityAction::CoinVideo ||
+      jobWrite_.action == CommunityAction::TripleVideo) {
     for (auto &entry : navigation_.entries()) {
       auto *page = std::get_if<DetailRoute>(&entry.state);
       if (!page || std::to_string(page->detail.card.aid) != jobWrite_.id)
         continue;
       if (jobWrite_.action == CommunityAction::LikeVideo) {
+        page->liked = !jobWrite_.undo;
         if (jobWrite_.undo) {
           if (page->detail.like > 0) --page->detail.like;
         } else {
           ++page->detail.like;
         }
+      } else if (jobWrite_.action == CommunityAction::CoinVideo) {
+        const int add = jobWrite_.multiply == 2 ? 2 : 1;
+        page->coins = std::min(2, page->coins + add);
+        page->detail.coin += static_cast<uint64_t>(add);
       } else {
-        page->detail.coin += static_cast<uint64_t>(jobWrite_.multiply == 2 ? 2 : 1);
+        if (!page->liked) { page->liked = true; ++page->detail.like; }
+        if (page->coins < 2) {
+          const int add = 2 - page->coins;
+          page->coins = 2;
+          page->detail.coin += static_cast<uint64_t>(add);
+        }
+        if (!page->fav) { page->fav = true; ++page->detail.favorite; }
       }
     }
   }
   if (jobWrite_.action == CommunityAction::LikeVideo ||
       jobWrite_.action == CommunityAction::CoinVideo ||
+      jobWrite_.action == CommunityAction::TripleVideo ||
       jobWrite_.action == CommunityAction::LikeDynamic ||
       jobWrite_.action == CommunityAction::Follow ||
       jobWrite_.action == CommunityAction::FollowSeason ||
@@ -791,8 +811,100 @@ void App::commitCommunityWrite() {
     status_ = jobWrite_.undo ? "已取消点赞" : "已点赞";
   else if (jobWrite_.action == CommunityAction::CoinVideo)
     status_ = jobWrite_.multiply == 2 ? "已投 2 币" : "已投 1 币";
+  else if (jobWrite_.action == CommunityAction::TripleVideo)
+    status_ = "一键三连成功";
   else
     status_ = "操作成功";
+}
+
+std::string App::authCsrf() const {
+  const auto &c = sessions_.current().cookies;
+  const auto p = c.find("bili_jct=");
+  if (p == std::string::npos) return {};
+  const auto e = c.find(';', p + 9);
+  return c.substr(p + 9, e == std::string::npos ? std::string::npos : e - (p + 9));
+}
+
+void App::toggleDetailLike(uint64_t nowUs) {
+  if (screen() != Screen::Detail || !detailState().loaded || !detailState().detail.card.aid)
+    return;
+  auto &state = detailState();
+  state.likePulseKind = 1;
+  state.likePulseUntilUs = nowUs + 350000ULL;
+  state.likePulsePct = 100;
+  if (!sessions_.current().valid()) {
+    status_ = "请先登录后点赞";
+    return;
+  }
+  CommunityWrite w;
+  w.action = CommunityAction::LikeVideo;
+  w.id = std::to_string(state.detail.card.aid);
+  w.undo = state.liked;
+  communityWrite(w);
+}
+
+void App::triggerDetailTriple(uint64_t nowUs) {
+  if (screen() != Screen::Detail || !detailState().loaded || !detailState().detail.card.aid)
+    return;
+  auto &state = detailState();
+  state.likePulseKind = 2;
+  state.likePulseUntilUs = nowUs + 700000ULL;
+  state.likePulsePct = 100;
+  if (!sessions_.current().valid()) {
+    status_ = "请先登录后一键三连";
+    return;
+  }
+  CommunityWrite w;
+  w.action = CommunityAction::TripleVideo;
+  w.id = std::to_string(state.detail.card.aid);
+  communityWrite(w);
+}
+
+void App::updateDetailLikeHold(bool confirmHeld, uint64_t nowUs) {
+  if (screen() != Screen::Detail) return;
+  auto &state = detailState();
+  if (state.likePulseUntilUs > nowUs) {
+    const uint64_t total = state.likePulseKind == 2 ? 700000ULL : 350000ULL;
+    const uint64_t rem = state.likePulseUntilUs - nowUs;
+    state.likePulsePct = static_cast<int>(std::min<uint64_t>(100ULL, (rem * 100ULL) / total));
+  } else {
+    state.likePulsePct = 0;
+    state.likePulseKind = 0;
+    state.likePulseUntilUs = 0;
+  }
+  if (!preferences_.shellLayout() || state.action != 1 || busy()) {
+    state.likeHolding = false;
+    state.likeHoldPct = 0;
+    if (!confirmHeld) state.likeHoldConsumed = false;
+    return;
+  }
+  if (confirmHeld) {
+    if (!state.likeHolding && !state.likeHoldConsumed) {
+      state.likeHolding = true;
+      state.likeHoldStartUs = nowUs;
+      state.likeHoldPct = 0;
+    } else if (state.likeHolding) {
+      const uint64_t elapsed = nowUs >= state.likeHoldStartUs ? (nowUs - state.likeHoldStartUs) : 0;
+      if (elapsed >= 1200000ULL) {
+        state.likeHolding = false;
+        state.likeHoldConsumed = true;
+        state.likeHoldPct = 0;
+        triggerDetailTriple(nowUs);
+      } else if (elapsed >= 220000ULL) {
+        state.likeHoldPct = static_cast<int>(
+            std::min<uint64_t>(100ULL, ((elapsed - 220000ULL) * 100ULL) / 980000ULL));
+        if (state.likeHoldPct < 1) state.likeHoldPct = 1;
+      }
+    }
+  } else {
+    if (state.likeHolding) {
+      const uint64_t elapsed = nowUs >= state.likeHoldStartUs ? (nowUs - state.likeHoldStartUs) : 0;
+      state.likeHolding = false;
+      state.likeHoldPct = 0;
+      if (elapsed < 300000ULL) toggleDetailLike(nowUs);
+    }
+    state.likeHoldConsumed = false;
+  }
 }
 
 #if BILI_EXTENDED_FEATURES

@@ -14,6 +14,8 @@ inline constexpr size_t kSeasonWindowSize = 60;
 #endif
 // Maximum collection episodes kept in RAM for VideoDetailView::collection.
 inline constexpr size_t kMaxCollectionEpisodes = BILI_EXTENDED_FEATURES ? 500 : 120;
+// Maximum related videos kept in RAM for VideoDetailView::related (Plan C detail strip).
+inline constexpr size_t kMaxRelatedVideos = 8;
 
 // Pull-parses /pgc/view/pc/season with nlohmann::json::sax_parse (from RAM or a
 // spilled temporary file) without constructing a DOM tree, keeping only episodes

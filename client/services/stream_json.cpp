@@ -318,7 +318,7 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
     bool string(string_t &v) override {
         if (!skip_ && !stack_.empty()) {
             const C top = stack_.back();
-            if (top == C::Data) {
+            if (top == C::View) {
                 if (key_ == "bvid") out_.card.bvid = v;
                 else if (key_ == "pic") out_.card.picture = v;
                 else if (key_ == "title") out_.card.title = v;
@@ -335,6 +335,16 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
             } else if (top == C::Episode) {
                 if (key_ == "bvid") ep_.bvid = v;
                 else if (key_ == "title") ep_.title = v;
+            } else if (top == C::RelItem) {
+                if (key_ == "bvid") rel_.bvid = v;
+                else if (key_ == "pic") rel_.picture = v;
+                else if (key_ == "title") rel_.title = v;
+                else if (key_ == "rcmd_reason") rel_.rcmdReason = v;
+            } else if (top == C::RelOwner) {
+                if (key_ == "name") rel_.author = v;
+                else if (key_ == "mid") rel_.mid = v;
+            } else if (top == C::RelReason) {
+                if (key_ == "content") rel_.rcmdReason = v;
             }
         }
         key_.clear();
@@ -352,10 +362,11 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         key_.clear();
         if (stack_.empty()) { stack_.push_back(C::Root); return true; }
         const C top = stack_.back();
-        if (top == C::Root && k == "data") { meta_.hasData = true; stack_.push_back(C::Data); }
-        else if (top == C::Data && k == "owner") stack_.push_back(C::Owner);
-        else if (top == C::Data && k == "stat") stack_.push_back(C::Stat);
-        else if (top == C::Data && k == "ugc_season") stack_.push_back(C::Season);
+        if (top == C::Root && k == "data") { meta_.hasData = true; stack_.push_back(C::View); }
+        else if (top == C::View && k == "View") stack_.push_back(C::View);
+        else if (top == C::View && k == "owner") stack_.push_back(C::Owner);
+        else if (top == C::View && k == "stat") stack_.push_back(C::Stat);
+        else if (top == C::View && k == "ugc_season") stack_.push_back(C::Season);
         else if (top == C::Pages) { page_ = {}; stack_.push_back(C::Page); }
         else if (top == C::Sections) { sectionTitle_.clear(); ++sectionCount_; stack_.push_back(C::Section); }
         else if (top == C::Episodes) {
@@ -365,6 +376,16 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
             epPageDur_ = 0;
             stack_.push_back(C::Episode);
         } else if (top == C::Episode && k == "page") stack_.push_back(C::EpPage);
+        else if (top == C::Related) {
+            if (out_.related.size() < kMaxRelatedVideos) {
+                rel_ = {};
+                stack_.push_back(C::RelItem);
+            } else {
+                skip_ = 1;
+            }
+        } else if (top == C::RelItem && k == "owner") stack_.push_back(C::RelOwner);
+        else if (top == C::RelItem && k == "stat") stack_.push_back(C::RelStat);
+        else if (top == C::RelItem && k == "rcmd_reason") stack_.push_back(C::RelReason);
         else skip_ = 1;
         return true;
     }
@@ -376,6 +397,9 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         stack_.pop_back();
         if (done == C::Page) {
             out_.pages.push_back(std::move(page_));
+        } else if (done == C::RelItem) {
+            if (!rel_.bvid.empty() && !rel_.title.empty() && out_.related.size() < kMaxRelatedVideos)
+                out_.related.push_back(std::move(rel_));
         } else if (done == C::Episode) {
             if (ep_.cid == 0) ep_.cid = epPageCid_;
             ep_.duration = epPageDur_;
@@ -410,7 +434,8 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         key_.clear();
         if (stack_.empty()) { skip_ = 1; return true; }
         const C top = stack_.back();
-        if (top == C::Data && k == "pages") stack_.push_back(C::Pages);
+        if (top == C::View && k == "pages") stack_.push_back(C::Pages);
+        else if (top == C::View && k == "Related") stack_.push_back(C::Related);
         else if (top == C::Season && k == "sections") stack_.push_back(C::Sections);
         else if (top == C::Section && k == "episodes") stack_.push_back(C::Episodes);
         else skip_ = 1;
@@ -428,21 +453,25 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
     }
 
   private:
-    enum class C { Root, Data, Owner, Stat, Pages, Page, Season, Sections, Section, Episodes, Episode, EpPage };
+    enum class C {
+        Root, View, Owner, Stat, Pages, Page, Season, Sections, Section, Episodes, Episode, EpPage,
+        Related, RelItem, RelOwner, RelStat, RelReason
+    };
 
     void onInt(int64_t v) {
         if (skip_ || stack_.empty()) return;
         const C top = stack_.back();
         if (top == C::Root && key_ == "code") { meta_.code = static_cast<int>(v); meta_.hasCode = true; }
-        else if (top == C::Data) {
+        else if (top == C::View) {
             if (key_ == "aid" && v >= 0) out_.card.aid = static_cast<uint64_t>(v);
             else if (key_ == "duration" && v >= 0) out_.card.duration = static_cast<int>(v);
+            else if (key_ == "pubdate" && v > 0) out_.card.pubdate = v;
         } else if (top == C::Owner) {
             if (key_ == "mid" && v >= 0) out_.card.mid = std::to_string(v);
         } else if (top == C::Stat) {
             const uint64_t u = v > 0 ? static_cast<uint64_t>(v) : 0;
             if (key_ == "view") out_.card.views = u;
-            else if (key_ == "danmaku") out_.danmaku = u;
+            else if (key_ == "danmaku") { out_.danmaku = u; out_.card.danmaku = u; }
             else if (key_ == "like") out_.like = u;
             else if (key_ == "coin") out_.coin = u;
             else if (key_ == "favorite") out_.favorite = u;
@@ -458,6 +487,17 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         } else if (top == C::EpPage) {
             if (key_ == "cid" && v >= 0) epPageCid_ = static_cast<uint64_t>(v);
             else if (key_ == "duration" && v >= 0) epPageDur_ = static_cast<int>(v);
+        } else if (top == C::RelItem) {
+            if (key_ == "aid" && v >= 0) rel_.aid = static_cast<uint64_t>(v);
+            else if (key_ == "cid" && v >= 0) rel_.cid = static_cast<uint64_t>(v);
+            else if (key_ == "duration" && v >= 0) rel_.duration = static_cast<int>(v);
+            else if (key_ == "pubdate" && v > 0) rel_.pubdate = v;
+        } else if (top == C::RelOwner) {
+            if (key_ == "mid" && v >= 0) rel_.mid = std::to_string(v);
+        } else if (top == C::RelStat) {
+            const uint64_t u = v > 0 ? static_cast<uint64_t>(v) : 0;
+            if (key_ == "view") rel_.views = u;
+            else if (key_ == "danmaku") rel_.danmaku = u;
         }
     }
 
@@ -465,14 +505,15 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         if (skip_ || stack_.empty()) return;
         const C top = stack_.back();
         if (top == C::Root && key_ == "code") { meta_.code = static_cast<int>(v); meta_.hasCode = true; }
-        else if (top == C::Data) {
+        else if (top == C::View) {
             if (key_ == "aid") out_.card.aid = v;
             else if (key_ == "duration") out_.card.duration = static_cast<int>(v);
+            else if (key_ == "pubdate") out_.card.pubdate = static_cast<int64_t>(v);
         } else if (top == C::Owner) {
             if (key_ == "mid") out_.card.mid = std::to_string(v);
         } else if (top == C::Stat) {
             if (key_ == "view") out_.card.views = v;
-            else if (key_ == "danmaku") out_.danmaku = v;
+            else if (key_ == "danmaku") { out_.danmaku = v; out_.card.danmaku = v; }
             else if (key_ == "like") out_.like = v;
             else if (key_ == "coin") out_.coin = v;
             else if (key_ == "favorite") out_.favorite = v;
@@ -488,6 +529,16 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
         } else if (top == C::EpPage) {
             if (key_ == "cid") epPageCid_ = v;
             else if (key_ == "duration") epPageDur_ = static_cast<int>(v);
+        } else if (top == C::RelItem) {
+            if (key_ == "aid") rel_.aid = v;
+            else if (key_ == "cid") rel_.cid = v;
+            else if (key_ == "duration") rel_.duration = static_cast<int>(v);
+            else if (key_ == "pubdate") rel_.pubdate = static_cast<int64_t>(v);
+        } else if (top == C::RelOwner) {
+            if (key_ == "mid") rel_.mid = std::to_string(v);
+        } else if (top == C::RelStat) {
+            if (key_ == "view") rel_.views = v;
+            else if (key_ == "danmaku") rel_.danmaku = v;
         }
     }
 
@@ -501,6 +552,7 @@ class VideoDetailSax : public nlohmann::json_sax<nlohmann::json> {
     bool foundCurrent_ = false;
     VideoPart page_;
     VideoCollectionEpisode ep_;
+    VideoCard rel_;
     std::deque<VideoCollectionEpisode> episodes_;
 };
 

@@ -185,5 +185,109 @@ int main(void) {
     }
     assert(s.seeking && s.preview_ms >= 600000); /* > 10 minutes in 1 fast turn */
 
+    /* Continuous vertical NewPipe Detail controls: scroll collapse/expand, tab switching, fullscreen round-trip. */
+    init(&s);
+    s.mini_mode = 1;
+    s.started_mini = 1;
+    s.related_count = 4;
+    s.comment_count = 5;
+    s.mini_focus = 0;
+    s.mini_tab = 0;
+    s.mini_selected = 0;
+    s.mini_comment_selected = 0;
+    t = 1200000;
+    /* Down collapses top player into reading mode (mini_focus = 1); second Down scrolls description. */
+    assert(pc_input(&s, PC_DOWN, t) == PC_NONE);
+    assert(s.mini_mode == 1 && s.mini_focus == 1 && s.mini_desc_scroll == 0);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_DOWN, t) == PC_NONE);
+    assert(s.mini_desc_scroll == 1);
+    /* Right / Left switch tabs live while scrolled down: 详情(0) <-> 评论(1) <-> 推荐(2). */
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_RIGHT, t) == PC_NONE);
+    assert(s.mini_tab == 1 && s.mini_focus == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_DOWN, t) == PC_NONE);
+    assert(s.mini_comment_selected == 1 && s.mini_comment_expanded == 0);
+    /* Confirm on 评论 expands comment + sub-replies INLINE (no separate screen, playback continues!). */
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_comment_expanded == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_DOWN, t) == PC_NONE);
+    assert(s.mini_comment_detail_scroll == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_BACK, t) == PC_NONE);
+    assert(s.mini_comment_expanded == 0 && s.mini_mode == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_RIGHT, t) == PC_NONE);
+    assert(s.mini_tab == 2);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_DOWN, t) == PC_NONE);
+    assert(s.mini_selected == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_ACTION);
+    assert(s.exit_action == PSP_VIDEO_EXIT_RELATED && s.mini_selected == 1);
+    /* Up scrolls back to 0, then re-expands top theatre player (mini_focus = 0). */
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_UP, t) == PC_NONE);
+    assert(s.mini_selected == 0 && s.mini_focus == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_UP, t) == PC_NONE);
+    assert(s.mini_focus == 0);
+    /* Confirm at top expands smoothly to fullscreen; Back shrinks back to vertical Detail. */
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_mode == 0 && s.visible == 1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_BACK, t) == PC_NONE);
+    assert(s.mini_mode == 1 && s.mini_focus == 0);
+    /* L/R switch tabs including [合集(-1)] left of [简介(0)]; LEFT/RIGHT at top selects triple actions; SELECT opens Music. */
+    s.has_collection = 1;
+    s.mini_tab = 0;
+    s.mini_focus = 0;
+    s.mini_action = 0;
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_REWIND, t) == PC_NONE);
+    assert(s.mini_tab == -1);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_FORWARD, t) == PC_NONE);
+    assert(s.mini_tab == 0);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_RIGHT, t) == PC_NONE);
+    assert(s.mini_action == 1);
+    /* Short press on Like triggers inline like toggle without exiting playback. */
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_like_holding == 1 && s.mini_like_hold_pct == 0 && s.mini_like_seq == 0);
+    t += 120000; assert(pc_input(&s, 0, t) == PC_NONE);
+    assert(s.mini_like_seq == 1 && s.mini_like_cmd == 1 && s.mini_like_pulse_kind == 1);
+    /* Mid-hold release cancels triple-like charge without toggling like. */
+    t += 400000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    t += 600000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_like_hold_pct > 20 && s.mini_like_hold_pct < 80);
+    t += 50000; assert(pc_input(&s, 0, t) == PC_NONE);
+    assert(s.mini_like_hold_pct == 0 && s.mini_like_seq == 1);
+    /* Full 1.2s long-press triggers inline triple-like with completion pulse. */
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    t += 700000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_like_hold_pct >= 45 && s.mini_like_seq == 1);
+    t += 550000; assert(pc_input(&s, PC_CONFIRM, t) == PC_NONE);
+    assert(s.mini_like_seq == 2 && s.mini_like_cmd == 2 && s.mini_like_pulse_kind == 2 && s.mini_like_pulse_pct == 100);
+    t += 50000; pc_input(&s, 0, t);
+    /* Coin tile still opens VideoActions. */
+    t += 50000; assert(pc_input(&s, PC_RIGHT, t) == PC_NONE);
+    assert(s.mini_action == 2);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_CONFIRM, t) == PC_ACTION);
+    assert(s.exit_action == PSP_VIDEO_EXIT_ACTIONS);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_SELECT, t) == PC_ACTION);
+    assert(s.exit_action == PSP_VIDEO_EXIT_MUSIC);
+    t += 50000; pc_input(&s, 0, t);
+    t += 50000; assert(pc_input(&s, PC_BACK, t) == PC_EXIT);
+    assert(s.exit_action == PSP_VIDEO_EXIT_NONE && s.mini_mode == 1);
+
     puts("playback controls: PASS");
 }

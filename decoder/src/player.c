@@ -149,19 +149,26 @@ static int video_cancel_thread(SceSize size, void *arg) {
             if (pad.Buttons & PSP_CTRL_UP) keys |= PC_UP;
             if (pad.Buttons & PSP_CTRL_DOWN) keys |= PC_DOWN;
             if (pad.Buttons & PSP_CTRL_SQUARE) keys |= PC_DANMAKU;
+            if (pad.Buttons & PSP_CTRL_SELECT) keys |= PC_SELECT;
             if (pad.Buttons & PSP_CTRL_LTRIGGER) keys |= PC_REWIND;
             if (pad.Buttons & PSP_CTRL_RTRIGGER) keys |= PC_FORWARD;
             /* Seek keys stay live while a native seek is in flight so repeated
              * presses accumulate; only the pre-play stages ignore them. */
             const int seek_allowed = video_stage == PSP_VIDEO_STAGE_PLAY &&
                                      !(playback_seeking && !native_seek_enabled);
-            if (!seek_allowed)
-                keys &= ~(PC_LEFT | PC_RIGHT | PC_REWIND | PC_FORWARD);
             int chained = 0;
             sceKernelWaitSema(controls_lock, 1, NULL);
+            if (!seek_allowed && !controls.mini_mode)
+                keys &= ~(PC_LEFT | PC_RIGHT | PC_REWIND | PC_FORWARD);
             if (presenter && presenter->update_settings) presenter->update_settings(presenter->opaque, &controls.settings);
+            if (presenter && presenter->mini_comment_count) {
+                controls.comment_count = presenter->mini_comment_count(presenter->opaque);
+                if (controls.comment_count <= 0) controls.mini_comment_selected = 0;
+                else if (controls.mini_comment_selected >= controls.comment_count)
+                    controls.mini_comment_selected = controls.comment_count - 1;
+            }
             const int64_t input_now = sceKernelGetSystemTimeWide();
-            if (seek_allowed) pc_analog(&controls, pad.Lx, pad.Ly, input_now);
+            if (seek_allowed && !controls.mini_mode) pc_analog(&controls, pad.Lx, pad.Ly, input_now);
             else pc_analog(&controls, 128, 128, input_now);
             int action = pc_input(&controls, keys, input_now);
 #if BILI_EXTENDED_FEATURES
@@ -188,7 +195,7 @@ static int video_cancel_thread(SceSize size, void *arg) {
             if (action == PC_SEEK && !chained) {
                 if (native_seek_enabled) begin_playback_seek(); else psp_video_stop();
             }
-            else if (action == PC_EXIT || action == PC_QUALITY) psp_video_stop();
+            else if (action == PC_EXIT || action == PC_QUALITY || action == PC_ACTION) psp_video_stop();
         } else if (pad.Buttons & cancel_button) psp_video_stop();
         sceKernelDelayThreadCB(10000);
     }
@@ -270,7 +277,13 @@ static int present_video(const void *pixels, PspVideoPixelFormat format) {
         controls.paused, controls.visible, controls.seeking, controls.seekable, playback_seeking,
         controls.menu_open, controls.menu_row,
         controls.settings.quality_count > 0 ? controls.settings.qualities[controls.quality_index] : 0,
-        controls.settings, video_stage, controls.menu_value};
+        controls.settings, video_stage, controls.menu_value,
+        controls.mini_mode, controls.mini_focus, controls.mini_selected,
+        controls.mini_tab, controls.mini_desc_scroll, controls.mini_comment_selected,
+        controls.mini_comment_expanded, controls.mini_comment_detail_scroll,
+        controls.mini_action,
+        controls.mini_like_hold_pct, controls.mini_like_pulse_pct,
+        controls.mini_like_pulse_kind, controls.mini_like_seq, controls.mini_like_cmd};
     sceKernelSignalSema(controls_lock, 1);
     return presenter->present(presenter->opaque, pixels, format, &status);
 }
@@ -1005,6 +1018,11 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         if (controls_lock < 0) return controls_lock;
         pc_init(&controls, sceKernelGetSystemTimeWide(), options->start_paused);
         controls.position_ms = options->start_ms > 0 ? options->start_ms : 0;
+        controls.mini_mode = options->start_mini != 0;
+        controls.started_mini = (options->start_mini != 0 || options->allow_mini_return != 0);
+        controls.related_count = options->related_count > 0 ? options->related_count : 0;
+        controls.has_collection = options->has_collection != 0;
+        if (controls.mini_mode) controls.visible = 0;
         if (options->settings) controls.settings = *options->settings;
 #if BILI_EXTENDED_FEATURES
         controls.settings.speed_pct = pc_speed_normalize(controls.settings.speed_pct);
@@ -1095,7 +1113,12 @@ int psp_video_play(const PspVideoOptions *options, PspVideoResult *result)
         result->seek_ms = seek_target_ms;
         result->seek_paused = controls_lock >= 0 ? controls.paused : seek_paused;
         result->quality_requested = quality_requested;
-        if (controls_lock >= 0) result->settings = controls.settings;
+        if (controls_lock >= 0) {
+            result->settings = controls.settings;
+            result->exit_action = controls.exit_action;
+            result->related_index = controls.mini_selected;
+            result->exited_from_mini = (controls.mini_mode != 0 && controls.exit_action == PSP_VIDEO_EXIT_NONE);
+        }
     }
     if (controls_lock >= 0) sceKernelDeleteSema(controls_lock);
     controls_lock = -1; presenter = NULL;

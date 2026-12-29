@@ -27,10 +27,13 @@ struct VideoCard {
     std::string author;
     std::string picture;
     std::string mid;
+    std::string rcmdReason;
     uint64_t aid = 0;
     uint64_t cid = 0;
     uint64_t seasonId = 0;
     uint64_t views = 0;
+    uint64_t danmaku = 0;
+    int64_t pubdate = 0;
     int duration = 0;
     int64_t startMs = 0;
 };
@@ -64,6 +67,7 @@ struct VideoDetailView {
     std::string description;
     std::vector<VideoPart> pages;
     VideoCollection collection;
+    std::vector<VideoCard> related;
     uint64_t danmaku = 0;
     uint64_t like = 0;
     uint64_t coin = 0;
@@ -111,8 +115,22 @@ struct DetailRoute {
     static constexpr Screen kind = Screen::Detail;
     VideoDetailView detail;
     size_t part = 0;
+    size_t relatedSelection = 0;
     int collectionCursor = -1; // pre-selected episode when opening L collection (-1 = current)
+    int action = 0;            // 0=全屏, 1=赞, 2=币, 3=收藏, 4=音乐 (Material detail layout)
+    bool liked = false;
+    int coins = 0;
+    bool fav = false;
+    int likeHoldPct = 0;       // 0..100 long-press triple-like charge progress
+    int likePulsePct = 0;      // 100..0 completion burst animation progress
+    int likePulseKind = 0;     // 1=single like, 2=triple like
+    uint64_t likeHoldStartUs = 0;
+    uint64_t likePulseUntilUs = 0;
+    bool likeHolding = false;
+    bool likeHoldConsumed = false;
     bool loaded = false;
+    bool autoPlayDone = false;
+    bool relatedFocus = false;
 };
 struct CommentsRoute {
     static constexpr Screen kind = Screen::Comments;

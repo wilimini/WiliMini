@@ -102,6 +102,7 @@ struct BrowsePage {
 enum class CommunityAction {
   LikeVideo,
   CoinVideo,
+  TripleVideo,
   LikeDynamic,
   LikeComment,
   HateComment,

@@ -1,4 +1,5 @@
 #include "ui.hpp"
+#include "detail_layout.hpp"
 #include <wili_log.h>
 #include <wili_sys.h>
 #include "ge_yuv_renderer.hpp"
@@ -8,6 +9,7 @@
 #include "title_font.hpp"
 #include "comment_layout.hpp"
 #include "assets/wiliwili/sidebar.hpp"
+#include "assets/detail_icons.generated.hpp"
 #include "settings_pages.hpp"
 #include "pinyin_ime.hpp"
 #include "preferences.hpp"
@@ -20,6 +22,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <malloc.h>
 #include <atomic>
 #include <mutex>
@@ -47,9 +50,13 @@ namespace {
 
 constexpr int kWidth = 480;
 constexpr int kHeight = 272;
-constexpr int kCoverWidth = 288;
-constexpr int kCoverHeight = 162;
-constexpr int kMaxCovers = 10;
+constexpr int kCoverWidth = 224;
+constexpr int kCoverHeight = 126;
+#if BILI_EXTENDED_FEATURES
+constexpr int kMaxCovers = 20;
+#else
+constexpr int kMaxCovers = 12;
+#endif
 
 constexpr uint32_t color(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     return (static_cast<uint32_t>(a) << 24) | (static_cast<uint32_t>(b) << 16) |
@@ -1207,6 +1214,81 @@ void drawButtonIcon(uint32_t cp, int size, int x, int y, uint32_t shade, int cli
                  clipLeft, clipTop, clipRight, clipBottom);
 }
 
+// Official wiliwili/Bilibili 14x14 monochrome icons (0=Like, 1=Coin, 2=Collection)
+// rasterized from pinned wiliwili SVGs in client/assets/detail_icons.generated.hpp.
+void drawDetailVectorIcon(int kind, int x, int y, uint32_t tint, float scale = 1.0f) {
+    if (kind < 0 || kind > 2) return;
+    const uint32_t key = (6u << 28) | static_cast<uint32_t>(kind);
+    const SpriteRef* ref = maskSprite(key);
+    if (!ref) {
+        ref = addMaskSprite(key, detail_icons::kSize, detail_icons::kSize, detail_icons::alpha[kind]);
+    }
+    if (!ref) return;
+    if (std::fabs(scale - 1.0f) < 0.01f) {
+        drawMask(*ref, x, y, tint);
+        return;
+    }
+    const int dw = std::max(4, static_cast<int>(std::lround(ref->w * scale)));
+    const int dh = std::max(4, static_cast<int>(std::lround(ref->h * scale)));
+    const int dx = x + (ref->w - dw) / 2;
+    const int dy = y + (ref->h - dh) / 2;
+    geSprite(maskAtlas.tex(TexKind::Mask8, true), dx, dy, dw, dh, ref->u, ref->v, ref->w, ref->h,
+             tint | 0xff000000u, 0, 0, kWidth, kHeight);
+}
+
+// Smooth GPU hollow shockwave ring strictly clipped to (clipX, clipY, clipW, clipH).
+void drawClippedShockwaveRing(float cx, float cy, float radius, float thickness, uint32_t rgba,
+                              int clipX, int clipY, int clipW, int clipH) {
+    if (radius <= 0.5f || thickness <= 0.1f || (rgba >> 24) == 0) return;
+    geEmit();
+    sceGuScissor(std::max(0, clipX), std::max(0, clipY),
+                 std::min(kWidth, clipX + clipW), std::min(kHeight, clipY + clipH));
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    constexpr int kSegs = 28;
+    struct RingVtx { uint32_t col; float x, y, z; };
+    auto* v = static_cast<RingVtx*>(sceGuGetMemory((kSegs + 1) * 2 * sizeof(RingVtx)));
+    const float rIn = std::max(0.0f, radius - thickness * 0.5f);
+    const float rOut = radius + thickness * 0.5f;
+    for (int i = 0; i <= kSegs; ++i) {
+        const float a = static_cast<float>(i) * (6.2831853f / static_cast<float>(kSegs));
+        const float ca = std::cos(a), sa = std::sin(a);
+        v[i * 2]     = {rgba, cx + ca * rOut, cy + sa * rOut, 0.0f};
+        v[i * 2 + 1] = {rgba, cx + ca * rIn,  cy + sa * rIn,  0.0f};
+    }
+    sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   (kSegs + 1) * 2, nullptr, v);
+    sceGuScissor(0, 0, kWidth, kHeight);
+    pendingTex = TexState{};
+}
+
+float detailTripleSpringScale(int holdPct, int pulsePct) {
+    if (holdPct > 55) {
+        const float u = static_cast<float>(holdPct - 55) / 45.0f;
+        return 1.0f - 0.14f * u; // Subtle pre-compression before pop
+    }
+    if (pulsePct > 0) {
+        const float t = static_cast<float>(100 - pulsePct) / 100.0f;
+        if (t < 0.22f) {
+            const float u = t / 0.22f;
+            const float e = 1.0f - (1.0f - u) * (1.0f - u);
+            return 0.86f + 0.48f * e; // Pop 0.86 -> 1.34
+        }
+        if (t < 0.46f) {
+            const float u = (t - 0.22f) / 0.24f;
+            return 1.34f - 0.42f * u; // Rebound 1.34 -> 0.92
+        }
+        if (t < 0.72f) {
+            const float u = (t - 0.46f) / 0.26f;
+            return 0.92f + 0.14f * u; // Settle 0.92 -> 1.06
+        }
+        const float u = (t - 0.72f) / 0.28f;
+        return 1.06f - 0.06f * u; // Rest 1.06 -> 1.00
+    }
+    return 1.0f;
+}
+
 // The sidebar icons are 22x22 ARGB4444 bitmaps. They are scaled to `size` once, with the same
 // nearest-neighbour mapping the CPU renderer used, and cached either as an alpha mask (tinted when
 // drawn) or as a 4444 colour bitmap.
@@ -1354,6 +1436,25 @@ std::string formatCount(uint64_t value) {
     else
         std::snprintf(text, sizeof(text), "%llu", static_cast<unsigned long long>(value));
     return text;
+}
+
+std::string formatRelativeAge(int64_t pubdate) {
+    if (pubdate <= 0) return {};
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    if (now <= pubdate) return "刚刚";
+    const int64_t diff = now - pubdate;
+    if (diff < 3600) return std::to_string(std::max<int64_t>(1, diff / 60)) + "分钟前";
+    if (diff < 86400) return std::to_string(diff / 3600) + "小时前";
+    if (diff < 172800) return "昨天";
+    if (diff < 86400 * 30) return std::to_string(diff / 86400) + "天前";
+    if (diff < 86400 * 365) return std::to_string(diff / (86400 * 30)) + "个月前";
+    return std::to_string(diff / (86400 * 365)) + "年前";
+}
+
+bool isCompactPlanBHome(const pspapp::App& app) {
+    return app.preferences().shellLayout() && !app.utilityPage() &&
+           app.screen() == pspapp::Screen::Home &&
+           app.tab() != pspapp::Tab::Mine && app.tab() != pspapp::Tab::Search;
 }
 
 // Decodes a JPEG from an in-memory buffer, scaling it (nearest neighbour after libjpeg's DCT
@@ -1668,8 +1769,10 @@ void drawHeader(const pspapp::App& app) {
     const bool mat = app.preferences().shellLayout();
     const bool navFocus = !tile && app.focusArea() == pspapp::FocusArea::Navigation;
     const int activeNav = app.utilityPage() ? 4 : navFocus ? app.navigationSelection() : app.tab() == pspapp::Tab::Mine ? 2 : 0;
+    const bool compactHomeBar = isCompactPlanBHome(app);
     if (mat) {
-        const bool hasTabs = !app.utilityPage() && app.tab() != pspapp::Tab::Mine && app.tab() != pspapp::Tab::Search;
+        // Keep the full-height 42px Material Navigation Rail consistent across every shell screen,
+        // and use a uniform 28px Top App Bar (inline Material tabs on Home).
         if (shellTheme == ShellTheme::Aero) {
             drawAeroGlassBar(0, 0, 42, 247, kMatRailBg | 0xff000000u, kPanelRaised | 0xff000000u);
             fillRect(42, 0, 1, 247, kMatOutline);
@@ -1690,7 +1793,7 @@ void drawHeader(const pspapp::App& app) {
                 : (icon == activeNav ? kPink : kTextDim);
             drawSidebarIcon(icon, 11, iconY[icon], 19, true, tint);
         }
-        drawMaterialAppBar(43, kWidth - 43, hasTabs ? 50 : 28, kMatAppBar);
+        drawMaterialAppBar(43, kWidth - 43, 28, kMatAppBar);
     } else if (!tile) {
         for (int icon = 0; icon < 5; ++icon)
             drawSidebarIcon(icon, 6, iconY[icon], 19, app.preferences().darkTheme, kTextDim);
@@ -1720,8 +1823,10 @@ void drawHeader(const pspapp::App& app) {
         if (!mat) fillRect(38, 26, 430, 1, kLine);
         return;
     }
-    drawText(left, mat ? 5 : 3, 0.9f, mat ? kMatOnAppBar : kText,
-             app.tab() == pspapp::Tab::Mine ? "我的" : app.tab() == pspapp::Tab::Search ? "搜索" : "首页", 290);
+    if (!compactHomeBar) {
+        drawText(left, mat ? 5 : 3, 0.9f, mat ? kMatOnAppBar : kText,
+                 app.tab() == pspapp::Tab::Mine ? "我的" : app.tab() == pspapp::Tab::Search ? "搜索" : "首页", 290);
+    }
     if (!mat) fillRect(38, 26, 430, 1, kLine);
     if (app.tab() == pspapp::Tab::Search) {
         if (app.searchView() == pspapp::SearchView::Results) {
@@ -1790,30 +1895,30 @@ void drawHeader(const pspapp::App& app) {
             if (shellTheme == ShellTheme::AppleHig) {
                 // iOS/macOS segmented control track + sliding elevated capsule thumb.
                 const int trackW = (tabXs[3] + tabWs[3]) - left + 4;
-                fillRounded(left - 2, 27, trackW, 20, 6, kPanelRaised);
-                fillRounded(ix, 29, iw, 16, 5, catFocus ? kPink : kMatFocusTabFill);
+                fillRounded(left - 2, 4, trackW, 20, 6, kPanelRaised);
+                fillRounded(ix, 6, iw, 16, 5, catFocus ? kPink : kMatFocusTabFill);
                 for (int i = 0; i < 4; ++i) {
                     const uint32_t ink = (i == activeTab && catFocus) ? kMatOnPrimary
                                        : (i == activeTab) ? kText : kTextDim;
-                    drawText(tabXs[i], 30, 0.5f, ink, labels[i], tabWs[i], true);
+                    drawText(tabXs[i], 7, 0.5f, ink, labels[i], tabWs[i], true);
                 }
             } else if (shellTheme == ShellTheme::Aero) {
-                fillRounded(ix, 28, iw, 19, 3, kMatFocusRing);
-                drawAeroGlassBar(ix + 1, 29, std::max(0, iw - 2), 17, kPanel | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
+                fillRounded(ix, 5, iw, 19, 3, kMatFocusRing);
+                drawAeroGlassBar(ix + 1, 6, std::max(0, iw - 2), 17, kPanel | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
                 for (int i = 0; i < 4; ++i) {
                     const bool active = i == activeTab;
-                    drawText(tabXs[i], 31, 0.5f, active ? kMatOnPrimaryContainer : kMatAppBarDim, labels[i], tabWs[i], true);
+                    drawText(tabXs[i], 8, 0.5f, active ? kMatOnPrimaryContainer : kMatAppBarDim, labels[i], tabWs[i], true);
                 }
             } else {
                 for (int i = 0; i < 4; ++i) {
                     const bool active = i == activeTab;
                     const uint32_t tabInk = active ? (dark ? kPink : kMatOnAppBar) : kMatAppBarDim;
                     if (active && catFocus)
-                        geSprite(TexState{}, tabXs[i], 29, tabWs[i], 21, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
-                    drawText(tabXs[i], 32, 0.5f, tabInk, labels[i], tabWs[i], true);
+                        geSprite(TexState{}, tabXs[i], 4, tabWs[i], 22, 0, 0, dark ? color(255, 255, 255, 31) : color(255, 255, 255, 61));
+                    drawText(tabXs[i], 7, 0.5f, tabInk, labels[i], tabWs[i], true);
                 }
                 const uint32_t barColor = dark ? kPink : kMatOnAppBar;
-                fillRect(ix, 48, iw, 2, barColor);
+                fillRect(ix, 25, iw, 3, barColor);
             }
         } else {
             for (int i = 0; i < 4; ++i) {
@@ -1846,6 +1951,22 @@ void drawFooter(const pspapp::App& app) {
                                                                           : pspapp::TextId::hint_music,
                                  {{"confirm", confirm}, {"back", back}});
         drawText(28, 254, 0.46f, color(255, 255, 255, 118), hint, 428);
+        return;
+    }
+    if (app.screen() == pspapp::Screen::Detail && app.preferences().shellLayout()) {
+        // Authentic Material 2 bottom bar matching PlaybackOsd — context-aware confirm hint, zero dots.
+        fillRect(0, pspapp::detail_layout::kFooterY - 1, kWidth, 1, kLine);
+        fillRect(0, pspapp::detail_layout::kFooterY, kWidth, kHeight - pspapp::detail_layout::kFooterY, kPanel);
+        const int act = app.detailAction();
+        const char* actLabel = act == 1 ? " 点赞/长按三连"
+                             : act == 2 ? " 投币"
+                             : act == 3 ? " 收藏"
+                             : act == 4 ? " 音乐"
+                             : " 全屏";
+        const std::string detailHint = !app.detailReady()
+            ? ("正在加载…  " + std::string(back) + " 返回")
+            : (BTN_LEFT_RIGHT " 选操作  " + std::string(confirm) + actLabel + "  " BTN_L BTN_R " 切页  " BTN_SQUARE " 稍后  " + std::string(back) + " 返回");
+        drawText(pspapp::detail_layout::kMarginX, pspapp::detail_layout::kFooterY + 1, 0.46f, kTextDim, detailHint, 464);
         return;
     }
     if (app.preferences().shellLayout()) {
@@ -2008,6 +2129,17 @@ void drawFooter(const pspapp::App& app) {
         }
     }
     const uint32_t hintInk = (shellTheme == ShellTheme::Aero) ? kMatOnAppBar : kTextDim;
+    if (isCompactPlanBHome(app) && !app.busy() && app.focusArea() == pspapp::FocusArea::Content &&
+        !app.cards().empty() && nowTicks >= statusUntil && !app.playbackFailed()) {
+        const auto& focused = app.cards()[std::min(app.selection(), app.cards().size() - 1)];
+        const std::string keys = std::string(confirm) + " 播放   " BTN_SQUARE " 搜索   " BTN_TRIANGLE " 刷新";
+        const int kw = bitmapMeasure(keys, 12);
+        const int titleRight = std::max(60, kWidth - kw - 18);
+        drawText(12, 255, 0.46f, (shellTheme == ShellTheme::Aero) ? kMatOnAppBar : kText,
+                 focused.title, titleRight - 12);
+        drawText(kWidth - kw - 10, 255, 0.46f, hintInk, keys, kw + 4);
+        return;
+    }
     drawText(12, 255, 0.46f, hintInk, hint, 456);
 }
 
@@ -3523,35 +3655,88 @@ void drawCardGrid(const pspapp::App& app) {
         return;
     }
 
-    syncFixedWindow(app, 2, mat ? 160 : 162);
-    const size_t row = app.selection() / 2;
     if (mat) {
-        const int scroll = updateScroll(row ? static_cast<float>(row * 160 - 40) : 0.0f);
-        constexpr int clipTop = 53;
+        // Material Design 2 3x2 card grid next to the permanent 42px Navigation Rail:
+        // 43..480 (437px) = 7px margin + 3 * 137px cards + 2 * 6px gutters + 7px margin.
+        // Full-bleed top media: 137 x 77 px (137 / 77 = 1.779, exact 16:9 ratio).
+        constexpr int kCols = 3;
+        constexpr int kCardW = 137;
+        constexpr int kCardH = 104;
+        constexpr int kCovH = 77;
+        constexpr int kColStride = 143;  // 6px horizontal gutter
+        constexpr int kRowStride = 108;  // 4px vertical gutter
+        constexpr int kStartX = 50;
+        constexpr int kStartY = 32;
+        constexpr int clipTop = 29;
         constexpr int clipBottom = 246;
+        syncFixedWindow(app, kCols, kRowStride);
+        const size_t row = app.selection() / kCols;
+        const size_t totalRows = (cards.size() + kCols - 1) / kCols;
+        float targetScroll = 0.0f;
+        if (totalRows > 2 && row > 0) {
+            const size_t topRow = std::min(row, totalRows - 2);
+            targetScroll = static_cast<float>(topRow * kRowStride);
+        }
+        const int scroll = updateScroll(targetScroll);
+        const int focused = app.focusArea() == pspapp::FocusArea::Content ? static_cast<int>(app.selection()) : -1;
+
         for (size_t index = 0; index < cards.size(); ++index) {
-            const int x = 54 + static_cast<int>(index % 2) * 212;
-            const int y = 57 + static_cast<int>(index / 2) * 160 - scroll;
-            if (y >= clipBottom || y + 150 <= clipTop) continue;
-            const int focused = app.focusArea() == pspapp::FocusArea::Content ? static_cast<int>(app.selection()) : -1;
+            const int x = kStartX + static_cast<int>(index % kCols) * kColStride;
+            const int y = kStartY + static_cast<int>(index / kCols) * kRowStride - scroll;
+            if (y >= clipBottom || y + kCardH <= clipTop) continue;
             const bool selected = static_cast<int>(index) == focused;
-            drawMaterialCardLift(x, y, 202, 150, 4, materialLift(static_cast<int>(index), focused), clipTop, clipBottom);
-            drawCover(cards[index].bvid, x + 4, y + 4, 194, 104, false, clipTop, clipBottom);
-            if (cards[index].duration > 0 && y + 90 >= clipTop && y + 104 <= clipBottom) {
-                const std::string duration = formatDuration(cards[index].duration);
-                const int badgeWidth = static_cast<int>(duration.size()) * 6 + 8;
-                fillRoundedClipped(x + 195 - badgeWidth, y + 91, badgeWidth, 14, shellRadius(3),
-                                   color(0, 0, 0, 195), clipTop, clipBottom);
-                drawText(x + 195 - badgeWidth + 4, y + 91, 0.42f, color(255, 255, 255), duration, badgeWidth - 5,
-                         false, clipTop, clipBottom);
+            const auto& card = cards[index];
+
+            // Pure Material 2 elevation + Primary Container wash on focus (no raw border box).
+            drawMaterialCardLift(x, y, kCardW, kCardH, 4, materialLift(static_cast<int>(index), focused), clipTop, clipBottom);
+            drawCover(card.bvid, x, y, kCardW, kCovH, false, clipTop, clipBottom);
+
+            // Bottom cover dark scrim: views left, duration right (mirrors wiliwili video_card.xml).
+            if (y + kCovH - 14 >= clipTop && y + kCovH <= clipBottom) {
+                geSprite(TexState{}, x, y + kCovH - 14, kCardW, 14, 0, 0, color(0, 0, 0, 165),
+                         0, clipTop, kWidth, clipBottom);
+                if (card.views > 0) {
+                    drawText(x + 5, y + kCovH - 14, 0.42f, color(255, 255, 255),
+                             formatCount(card.views), 78, false, clipTop, clipBottom);
+                }
+                if (card.duration > 0) {
+                    const std::string dur = formatDuration(card.duration);
+                    const int dw = bitmapMeasure(dur, 12);
+                    drawText(x + kCardW - dw - 5, y + kCovH - 14, 0.42f, color(255, 255, 255), dur, dw + 4,
+                             false, clipTop, clipBottom);
+                }
             }
-            drawText(x + 8, y + 111, 0.7f, selected ? kPink : kText, cards[index].title, 186, false, clipTop, clipBottom);
-            std::string meta = cards[index].author;
-            if (cards[index].views > 0) meta += "  ·  " + formatCount(cards[index].views);
-            drawText(x + 8, y + 131, 0.51f, kTextDim, meta, 186, false, clipTop, clipBottom);
+
+            // Clean Material 2 single-line title + optional inline reason chip + author below media.
+            drawText(x + 6, y + kCovH + 2, 0.45f, selected ? kPink : kText, card.title, kCardW - 12,
+                     false, clipTop, clipBottom);
+            int metaX = x + 6;
+            const int metaY = y + kCovH + 15;
+            if (!card.rcmdReason.empty() && metaY >= clipTop && metaY + 12 <= clipBottom) {
+                const int chipW = std::min(56, bitmapMeasure(card.rcmdReason, 12) + 6);
+                fillRoundedClipped(metaX, metaY, chipW, 12, shellRadius(2), kMatPrimaryContainer, clipTop, clipBottom);
+                drawText(metaX + 3, metaY, 0.42f, kMatOnPrimaryContainer, card.rcmdReason, chipW - 6,
+                         false, clipTop, clipBottom);
+                metaX += chipW + 4;
+            }
+            const int metaAvail = (x + kCardW - 6) - metaX;
+            if (metaAvail > 16) {
+                std::string meta = card.author;
+                if (card.rcmdReason.empty()) {
+                    const std::string age = formatRelativeAge(card.pubdate);
+                    if (!age.empty()) {
+                        if (!meta.empty()) meta += "  ";
+                        meta += age;
+                    }
+                }
+                drawText(metaX, metaY, 0.42f, kTextDim, meta, metaAvail, false, clipTop, clipBottom);
+            }
         }
         return;
     }
+
+    syncFixedWindow(app, 2, 162);
+    const size_t row = app.selection() / 2;
 
     const int scroll = updateScroll(row ? static_cast<float>(row * 162 - 42) : 0.0f);
 
@@ -4419,83 +4604,157 @@ void drawDetail(const pspapp::App& app) {
 }
 
 void drawDetailMaterial(const pspapp::App& app) {
+    // Authentic WiliMini Material Design 2 landscape-native Detail layout: shares every
+    // coordinate, surface elevation, rounded card, custom BTN_* icon, and 三连 strip
+    // with PlaybackOsd::drawMiniPlayer so loading -> playing is 100% seamless.
+    namespace dl = pspapp::detail_layout;
     const auto& detail = app.detail();
-    drawDetailTabs(app, 1);
+    const char* confirm = app.preferences().confirmButton();
 
-    drawMaterialCard(12, 34, 456, 82, 4, false);
-    drawCover(detail.card.bvid, 18, 39, 128, 72, true);
-    drawWrapped(156, 37, 0.9f, kText, detail.card.title, 304, 2, 19);
-    const std::string upLabel = "UP " + detail.card.author;
-    const int upW = std::min(220, bitmapMeasure(upLabel, 12) + 12);
-    fillRounded(156, 77, upW, 17, shellTheme == ShellTheme::Aero ? 3 : 8, kMatFocus);
-    drawText(162, 80, 0.5f, kText, upLabel, upW - 12);
-    const std::string stats = formatCount(detail.card.views) + " 播放  ·  " + formatCount(detail.danmaku) + " 弹幕";
-    drawText(156, 97, 0.5f, kTextDim, stats, 304);
-
-    // Action row: raised/pill/glossy primary button + outlined/secondary actions.
-    const std::string playText = std::string(app.preferences().confirmButton()) + (app.detailStartMs() > 0 ? " 继续" : " 播放");
-    const int playW = std::max(72, bitmapMeasure(playText, 12) + 20);
-    const int btnR = shellRadius(4);
-    if (shellTheme == ShellTheme::Material || shellTheme == ShellTheme::Aero)
-        fillRounded(12, 124, playW, 21, btnR, kMatShadowStrong);
-    fillRounded(12, 122, playW, 21, btnR, kPink);
-    if (shellTheme == ShellTheme::Aero) {
-        geSprite(TexState{}, 13, 123, playW - 2, 10, 0, 0, color(255, 255, 255, 58));
-        drawOutlineClipped(12, 122, playW, 21, 1, kMatFocusRing, 0, kHeight);
+    // 1. Flush-left 280x158 (exact 16:9) video card with 1dp Material drop shadow.
+    if (shellTheme != ShellTheme::AppleHig) {
+        fillRect(dl::kExpVideoX, dl::kExpVideoY + dl::kExpVideoH, dl::kExpVideoW, 1, kMatShadow);
     }
-    drawText(12, 126, 0.5f, kMatOnPrimary, playText, playW, true);
+    drawCover(detail.card.bvid, dl::kExpVideoX, dl::kExpVideoY, dl::kExpVideoW, dl::kExpVideoH, true);
+    geSprite(TexState{}, dl::kExpVideoX, dl::kExpVideoY + dl::kExpVideoH - 18, dl::kExpVideoW, 18, 0, 0, color(0, 0, 0, 140));
+    fillRect(dl::kExpVideoX, dl::kExpVideoY + dl::kExpVideoH - 2, dl::kExpVideoW, 2, color(255, 255, 255, 68));
 
-    const int upBtnX = 12 + playW + 8;
-    const std::string upBtnText = BTN_TRIANGLE " UP主";
-    const int upBtnW = std::max(64, bitmapMeasure(upBtnText, 12) + 18);
-    // M2 outlined buttons: 12% outline, label in the primary colour.
-    drawMaterialOutlinedRect(upBtnX, 122, upBtnW, 21, 4, kMatOutline, kPanel);
-    drawText(upBtnX, 126, 0.5f, kPink, upBtnText, upBtnW, true);
+    const std::string statusLabel = app.busy() ? "正在准备播放…"
+        : app.playbackFailed() ? (app.detailAction() == 0 ? ("播放失败  " + std::string(confirm) + " 重试") : "播放失败")
+        : (app.detailAction() == 0 ? (std::string(confirm) + " 全屏") : "");
+    if (detail.card.duration > 0) {
+        const std::string dur = "00:00 / " + formatDuration(detail.card.duration);
+        drawText(dl::kExpVideoX + 6, dl::kExpVideoY + dl::kExpVideoH - 17, 0.45f, color(255, 255, 255), dur, 140);
+    }
+    {
+        const int sw = bitmapMeasure(statusLabel, 12);
+        drawText(dl::kExpVideoX + dl::kExpVideoW - sw - 6, dl::kExpVideoY + dl::kExpVideoH - 17, 0.45f, color(255, 255, 255), statusLabel, sw + 4);
+    }
 
-    const int laterX = upBtnX + upBtnW + 8;
-    const bool later = app.currentIsLater();
-    const std::string laterText = later ? BTN_SQUARE " 已稍后" : BTN_SQUARE " 稍后";
-    const int laterW = std::max(72, bitmapMeasure(laterText, 12) + 18);
-    drawMaterialOutlinedRect(laterX, 122, laterW, 21, 4, kMatOutline,
-                             later ? kMatPrimaryContainer : kPanel);
-    drawText(laterX, 126, 0.5f, kPink, laterText, laterW, true);
+    // 2. Right-side video header + Material 2 三连 tiles + Primary/Music buttons (x = 296..472).
+    drawWrapped(dl::kExpSideX, 4, 0.7f, kText, detail.card.title, dl::kExpSideW, 2, 19);
+    drawText(dl::kExpSideX, 46, 0.45f, kText, std::string(BTN_TRIANGLE " ") + detail.card.author, dl::kExpSideW);
+    std::string stats;
+    if (detail.card.views > 0) stats += formatCount(detail.card.views) + "播放";
+    if (detail.danmaku > 0) {
+        if (!stats.empty()) stats += "  ";
+        stats += formatCount(detail.danmaku) + "弹幕";
+    }
+    if (!stats.empty()) drawText(dl::kExpSideX, 64, 0.45f, kTextDim, stats, dl::kExpSideW);
 
-    const int statX = laterX + laterW + 10;
-    if (statX < 458)
-        drawText(statX, 126, 0.5f, kTextDim, formatCount(detail.like) + " 赞 · " + formatCount(detail.favorite) + " 收藏",
-                 468 - statX);
+    const int activeAction = app.detailAction();
+    const bool liked = app.detailLiked();
+    const bool coined = app.detailCoins() > 0;
+    const bool faved = app.detailFav();
+    const int holdPct = app.detailLikeHoldPct();
+    const int pulsePct = app.detailLikePulsePct();
+    const int pulseKind = app.detailLikePulseKind();
 
-    drawText(14, 148, 0.5f, kTextDim, detail.description.empty() ? "暂无简介" : detail.description, 452);
-
-    drawMaterialCard(12, 166, 456, 77, 4, false);
-    drawText(22, 172, 0.5f, kPink, "分 P  " + std::to_string(detail.pages.size()), 120);
-    drawText(128, 172, 0.5f, kTextDim, BTN_UP_DOWN " 选择分集", 250);
-    fillRect(20, 188, 440, 1, kLine);
-    if (!detail.pages.empty()) {
-        size_t first = app.detailPart() > 1 ? app.detailPart() - 1 : 0;
-        if (detail.pages.size() > 1 && first + 2 > detail.pages.size()) first = detail.pages.size() - 2;
-        for (size_t row = 0; row < 2 && first + row < detail.pages.size(); ++row) {
-            const size_t index = first + row;
-            const int y = 194 + static_cast<int>(row) * 26;
-            const bool selected = index == app.detailPart();
-            if (selected) {
-                if (shellTheme == ShellTheme::Aero) {
-                    drawAeroGlassBar(14, y - 2, 452, 22, kMatAppBar | 0xff000000u, kMatPrimaryContainer | 0xff000000u);
-                    drawOutlineClipped(14, y - 2, 452, 22, 1, kMatFocusRing, 0, kHeight);
-                } else if (shellTheme == ShellTheme::AppleHig) {
-                    fillRounded(16, y - 2, 448, 22, 6, kMatPrimaryContainer);
-                } else {
-                    fillRect(13, y - 2, 454, 22, kMatPrimaryContainer);
-                }
+    auto drawTripleCard = [&](int tileIdx, int x, int y, int w, int h, int iconKind, const std::string& val, bool active, bool focused) {
+        const bool charging = holdPct > 0;
+        const bool pulsing = pulsePct > 0 && (pulseKind == 2 || (pulseKind == 1 && tileIdx == 0));
+        drawMaterialCard(x, y, w, h, 4, focused || active || charging || pulsing);
+        if (charging) {
+            // Subtle translucent pink breathing tint inside the card (no water-level line).
+            const uint8_t glowA = static_cast<uint8_t>(16 + (holdPct * 34) / 100);
+            geSprite(TexState{}, x + 1, y + 1, w - 2, h - 2, 0, 0, color(251, 114, 153, glowA));
+        } else if (pulsing) {
+            const float t = static_cast<float>(100 - pulsePct) / 100.0f;
+            // Soft translucent Material glow fade inside the card (no square border flash).
+            if (t < 0.65f) {
+                const float fade = 1.0f - (t / 0.65f);
+                const uint8_t bgA = static_cast<uint8_t>(fade * 58.0f);
+                geSprite(TexState{}, x + 1, y + 1, w - 2, h - 2, 0, 0, color(251, 114, 153, bgA));
             }
-            drawText(28, y, 0.7f, selected ? kMatOnPrimaryContainer : kText,
-                     "P" + std::to_string(index + 1) + "  " + detail.pages[index].title, 370);
-            drawText(406, y + 2, 0.5f, selected ? kMatOnPrimaryContainer : kTextDim,
-                     formatDuration(detail.pages[index].duration), 52);
+            // Primary expanding hollow shockwave ring (strictly clipped inside the 56x36 card!).
+            if (t < 0.78f) {
+                const float u = t / 0.78f;
+                const float ease = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+                const float rad = 5.0f + ease * 27.0f;
+                const float thick = 2.8f - u * 2.3f;
+                const uint8_t ringA = static_cast<uint8_t>((1.0f - u) * 225.0f);
+                drawClippedShockwaveRing(static_cast<float>(x + w / 2), static_cast<float>(y + 11),
+                                         rad, thick, color(251, 114, 153, ringA),
+                                         x + 1, y + 1, w - 2, h - 2);
+            }
+            // Secondary warm-gold inner shimmer ring for triple-like.
+            if (pulseKind == 2 && t > 0.08f && t < 0.82f) {
+                const float u = (t - 0.08f) / 0.74f;
+                const float ease = 1.0f - (1.0f - u) * (1.0f - u);
+                const float rad = 4.0f + ease * 21.0f;
+                const float thick = 1.8f - u * 1.4f;
+                const uint8_t ringA = static_cast<uint8_t>((1.0f - u) * 175.0f);
+                drawClippedShockwaveRing(static_cast<float>(x + w / 2), static_cast<float>(y + 11),
+                                         rad, thick, color(255, 196, 82, ringA),
+                                         x + 1, y + 1, w - 2, h - 2);
+            }
         }
+        int jx = 0, jy = 0;
+        if (charging && holdPct >= 35) {
+            static const int kJitterX[4] = {-1, 1, 0, -1};
+            static const int kJitterY[4] = {0, -1, 1, 0};
+            const int phase = ((holdPct / 4) + tileIdx) & 3;
+            jx = kJitterX[phase];
+            jy = kJitterY[phase];
+        }
+        const float scale = (charging || pulsing) ? detailTripleSpringScale(charging ? holdPct : 0, pulsing ? pulsePct : 0) : 1.0f;
+        const uint32_t iconCol = (active || focused || charging || pulsing) ? kPink : kText;
+        const uint32_t valCol = (active || focused || charging || pulsing) ? kText : kTextDim;
+        drawDetailVectorIcon(iconKind, x + (w - 14) / 2 + jx, y + 4 + jy, iconCol, scale);
+        drawText(x, y + 19, 0.45f, valCol, val, w, true);
+    };
+    drawTripleCard(0, dl::kExpSideX, 86, 56, 36, 0, formatCount(detail.like), liked, activeAction == 1);
+    drawTripleCard(1, dl::kExpSideX + 60, 86, 56, 36, 1, formatCount(detail.coin), coined, activeAction == 2);
+    drawTripleCard(2, dl::kExpSideX + 120, 86, 56, 36, 2, formatCount(detail.favorite), faved, activeAction == 3);
+
+    auto drawActionBtn = [&](int x, int y, int w, int h, const std::string& label, bool primary, bool focused = false) {
+        const uint32_t bg = primary ? kPink : (focused ? kMatPrimaryContainer : kPanelRaised);
+        const uint32_t fg = primary ? kMatOnPrimary : (focused ? kMatOnPrimaryContainer : kText);
+        if ((primary || focused) && shellTheme != ShellTheme::AppleHig) {
+            fillRounded(x, y + 1, w, h, shellRadius(4), kMatShadow);
+        }
+        fillRounded(x, y, w, h, shellRadius(4), bg);
+        drawText(x, y + (h - 14) / 2, 0.45f, fg, label, w, true);
+    };
+    if (holdPct > 0) {
+        fillRounded(dl::kExpSideX, 130, dl::kExpSideW, 24, shellRadius(4), kMatPrimaryContainer);
+        const int barW = std::max(4, (dl::kExpSideW * holdPct) / 100);
+        fillRounded(dl::kExpSideX, 130, barW, 24, shellRadius(4), color(251, 114, 153, 88));
+        drawText(dl::kExpSideX, 135, 0.45f, kPink, "长按一键三连…", dl::kExpSideW, true);
     } else {
-        drawText(22, 198, 0.7f, kText, detail.card.title, 436);
+        drawActionBtn(dl::kExpSideX, 130, 85, 24, activeAction == 0 ? (std::string(confirm) + " 全屏") : "全屏", activeAction == 0);
+        drawActionBtn(dl::kExpSideX + 91, 130, 85, 24, BTN_SELECT " 音乐", false, activeAction == 4);
     }
+
+    // 3. Full-width Material 2 Tab Bar (y = 166..190): [ 合集 ] | 简介 | 评论 | 推荐
+    {
+        fillRect(0, dl::kExpTabY, dl::kScreenW, dl::kTabH, kPanel);
+        fillRect(0, dl::kExpTabY, dl::kScreenW, 1, kLine);
+        const bool hasCol = !detail.collection.episodes.empty();
+        int tx = dl::kMarginX;
+        auto drawTab = [&](const char* label, bool active) {
+            const int tw = bitmapMeasure(label, 14) + 12;
+            drawText(tx + 6, dl::kExpTabY + 3, 0.7f, active ? kPink : kTextDim, label, tw, false);
+            if (active) fillRect(tx + 4, dl::kExpTabY + dl::kTabH - 2, tw - 8, 2, kPink);
+            tx += tw + 12;
+        };
+        if (hasCol) drawTab("合集", false);
+        drawTab("简介", true);
+        drawTab("评论", false);
+        drawTab("推荐", false);
+        const std::string cue = BTN_L BTN_R " 切页  " BTN_DOWN " 下翻";
+        const int cw = bitmapMeasure(cue, 12);
+        drawText(dl::kScreenW - dl::kMarginX - cw, dl::kExpTabY + 4, 0.45f, kTextDim, cue, cw + 4);
+        if (shellTheme == ShellTheme::AppleHig) fillRect(0, dl::kExpTabY + dl::kTabH - 1, dl::kScreenW, 1, kLine);
+        else drawMaterialShadowDown(0, dl::kExpTabY + dl::kTabH, dl::kScreenW);
+    }
+
+    // 4. Full-width elevated Material 2 [简介] card below tabs (x = 8..472, w = 464).
+    drawMaterialCard(dl::kMarginX, dl::kExpContentY, dl::kContentW, 58, 4, false);
+    const std::string desc = detail.description.empty()
+        ? (app.busy() ? "正在加载视频详情与评论…" : "暂无视频简介")
+        : detail.description;
+    drawWrapped(dl::kMarginX + 10, dl::kExpContentY + 4, 0.45f, kText, desc, dl::kContentW - 20, dl::kExpDescLines, dl::kDescLineH);
 }
 
 void drawMine(const pspapp::App& app) {

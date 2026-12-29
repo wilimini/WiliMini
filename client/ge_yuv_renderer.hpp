@@ -41,6 +41,17 @@ inline YuvViewportRect computeYuvViewportRect(
     return {(viewW - dstW) / 2, (viewH - dstH) / 2, dstW, dstH};
 }
 
+/* Computes aspect-ratio-preserving destination rectangle inside an arbitrary
+ * sub-box (boxX, boxY, boxW, boxH) on a display whose pixels have aspect
+ * ratio (dispAspectW : dispAspectH) for (480x270 = 1:1 square pixels on LCD). */
+inline YuvViewportRect computeYuvBoxRect(
+    int srcW, int srcH,
+    int boxX, int boxY, int boxW, int boxH) {
+    if (boxW <= 1 || boxH <= 1) return {boxX, boxY, std::max(0, boxW), std::max(0, boxH)};
+    const auto inner = computeYuvViewportRect(srcW, srcH, boxW, boxH, boxH, boxW, boxH);
+    return {boxX + inner.x, boxY + inner.y, inner.w, inner.h};
+}
+
 /* Converts a YUV420P frame to RGBA8888 with the GE: each plane is a T8 texture
  * looked up through a CLUT (Y replaces; U and V add and subtract their
  * contributions in two passes each), drawn with bilinear scaling and
@@ -57,9 +68,14 @@ public:
               int viewW = 480, int viewH = 272,
               int contentH = 270,
               int dispAspectW = 480, int dispAspectH = 270) const;
+    /* Draws letterboxed YUV420P inside an arbitrary sub-rectangle without
+     * overwriting pixels outside (boxX, boxY, boxW, boxH). */
+    void drawInBox(const PspVideoYuvFrame& frame,
+                   int boxX, int boxY, int boxW, int boxH) const;
 
 private:
     alignas(16) unsigned int clut_[5][256]{};
     static void fill(int x, int y, int w, int h, unsigned color);
+    void drawPlanes(const PspVideoYuvFrame& frame, int dstX0, int dstY0, int dstW, int dstH) const;
 };
 }

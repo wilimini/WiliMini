@@ -23,7 +23,17 @@ public:
     VideoSimpleStateResult stat;
     RecommendReasonResult rcmd_reason;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HotsAllVideoResult, aid, bvid, cid, pic, title, duration, pubdate, owner, stat);
+inline void from_json(const nlohmann::json& nlohmann_json_j, HotsAllVideoResult& nlohmann_json_t) {
+    if (nlohmann_json_j.contains("rcmd_reason") && !nlohmann_json_j.at("rcmd_reason").is_null()) {
+        nlohmann_json_j.at("rcmd_reason").get_to(nlohmann_json_t.rcmd_reason);
+    }
+    NLOHMANN_JSON_EXPAND(
+        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_FROM, aid, bvid, cid, pic, title, duration, pubdate, owner, stat));
+}
+inline void to_json(nlohmann::json& nlohmann_json_j, const HotsAllVideoResult& nlohmann_json_t) {
+    NLOHMANN_JSON_EXPAND(
+        NLOHMANN_JSON_PASTE(NLOHMANN_JSON_TO, aid, bvid, cid, pic, title, duration, pubdate, owner, stat));
+}
 
 typedef std::vector<HotsAllVideoResult> HotsAllVideoListResult;
 
